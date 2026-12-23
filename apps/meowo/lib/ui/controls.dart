@@ -4,6 +4,7 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
@@ -1085,5 +1086,60 @@ class _MeowoSidebarIndicatorState extends State<MeowoSidebarIndicator>
         ),
       ),
     );
+  }
+}
+
+/// Reports layout height changes of [child] via a post-frame callback without
+/// triggering extra rebuilds when height stays within `0.5px`.
+class MeowoHeightReporter extends SingleChildRenderObjectWidget {
+  const MeowoHeightReporter({
+    super.key,
+    required this.onHeightChanged,
+    required super.child,
+  });
+
+  final ValueChanged<double> onHeightChanged;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderMeowoHeightReporter(onHeightChanged);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    covariant RenderObject renderObject,
+  ) {
+    (renderObject as _RenderMeowoHeightReporter).onHeightChanged =
+        onHeightChanged;
+  }
+}
+
+class _RenderMeowoHeightReporter extends RenderProxyBox {
+  _RenderMeowoHeightReporter(this._onHeightChanged);
+
+  ValueChanged<double> _onHeightChanged;
+  double _lastReportedHeight = -1.0;
+  bool _callbackScheduled = false;
+
+  set onHeightChanged(ValueChanged<double> value) {
+    _onHeightChanged = value;
+  }
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final h = size.height;
+    if ((h - _lastReportedHeight).abs() > 0.5 && !_callbackScheduled) {
+      _callbackScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _callbackScheduled = false;
+        if (!attached) return;
+        final next = size.height;
+        if ((next - _lastReportedHeight).abs() > 0.5) {
+          _lastReportedHeight = next;
+          _onHeightChanged(next);
+        }
+      });
+    }
   }
 }

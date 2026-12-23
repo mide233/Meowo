@@ -29,13 +29,38 @@ void main() {
     await harness.workspace.refresh(awaitReadingProgress: false);
   }
 
-  double searchBarHeight(WidgetTester tester) {
-    final searchFinder = find.byKey(const ValueKey('home-shared-search-bar'));
-    final clipFinder = find.ancestor(
-      of: searchFinder,
-      matching: find.byType(ClipRect),
+  Future<void> seedTodos(TestHarness harness, int count) async {
+    final todo = harness.workspace.todoController;
+    for (var i = 0; i < count; i++) {
+      todo.addTask(title: 'Task $i', myDayDate: todo.today);
+    }
+  }
+
+  Future<void> seedMemos(TestHarness harness, int count) async {
+    final memo = harness.workspace.memoController;
+    for (var i = 0; i < count; i++) {
+      await memo.sendMemo(basicMarkdown: 'Memo entry $i');
+    }
+  }
+
+  bool isSearchCollapsed(WidgetTester tester) {
+    final topBarRect = tester.getRect(
+      find.byKey(const ValueKey('home-shared-top-bar')),
     );
-    return tester.getSize(clipFinder.first).height;
+    final searchRect = tester.getRect(
+      find.byKey(const ValueKey('home-shared-search-bar')),
+    );
+    return searchRect.bottom <= topBarRect.bottom + 1.0;
+  }
+
+  bool isSearchExpanded(WidgetTester tester) {
+    final topBarRect = tester.getRect(
+      find.byKey(const ValueKey('home-shared-top-bar')),
+    );
+    final searchRect = tester.getRect(
+      find.byKey(const ValueKey('home-shared-search-bar')),
+    );
+    return searchRect.top >= topBarRect.bottom - 1.0;
   }
 
   testWidgets(
@@ -78,8 +103,7 @@ void main() {
       await tester.pumpWidget(MeowoApp(workspace: harness.workspace));
       await tester.pumpAndSettle();
 
-      final initialHeight = searchBarHeight(tester);
-      expect(initialHeight, greaterThan(40.0));
+      expect(isSearchExpanded(tester), isTrue);
 
       final scrollView = find.descendant(
         of: find.byType(LibraryScreen),
@@ -89,11 +113,127 @@ void main() {
 
       await tester.drag(scrollView, const Offset(0, -260));
       await tester.pumpAndSettle();
-      expect(searchBarHeight(tester), lessThan(1.0));
+      expect(isSearchCollapsed(tester), isTrue);
 
       await tester.drag(scrollView, const Offset(0, 200));
       await tester.pumpAndSettle();
-      expect(searchBarHeight(tester), closeTo(initialHeight, 1.0));
+      expect(isSearchExpanded(tester), isTrue);
+    },
+  );
+
+  testWidgets(
+    'Offstage To Do and Memo tabs never bounce collapsed Library search bar back open',
+    (tester) async {
+      setPortraitPhone(tester);
+      final harness = (await tester.runAsync(createHarness))!;
+      addTearDown(() => tester.runAsync(harness.dispose));
+      await tester.runAsync(() async {
+        await seedDocuments(harness, 14);
+      });
+
+      await tester.pumpWidget(MeowoApp(workspace: harness.workspace));
+      await tester.pumpAndSettle();
+
+      // Mount both To Do and Memos offstage inside IndexedStack first.
+      await tester.tap(find.text('To Do'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Memos'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Library'));
+      await tester.pumpAndSettle();
+
+      final scrollView = find.descendant(
+        of: find.byType(LibraryScreen),
+        matching: find.byType(CustomScrollView),
+      );
+      await tester.drag(scrollView, const Offset(0, -300));
+      await tester.pumpAndSettle();
+      expect(isSearchCollapsed(tester), isTrue);
+
+      // Extra settle frames confirm no offstage ScrollMetricsNotification bounces it.
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(isSearchCollapsed(tester), isTrue);
+    },
+  );
+
+  testWidgets(
+    'Small upward nudge while collapsed respects deadzone; deliberate drag expands',
+    (tester) async {
+      setPortraitPhone(tester);
+      final harness = (await tester.runAsync(createHarness))!;
+      addTearDown(() => tester.runAsync(harness.dispose));
+      await tester.runAsync(() => seedDocuments(harness, 18));
+
+      await tester.pumpWidget(MeowoApp(workspace: harness.workspace));
+      await tester.pumpAndSettle();
+
+      final scrollView = find.descendant(
+        of: find.byType(LibraryScreen),
+        matching: find.byType(CustomScrollView),
+      );
+      // Scroll deep enough so pixels > _searchBarHeight even after nudging.
+      await tester.drag(scrollView, const Offset(0, -400));
+      await tester.pumpAndSettle();
+      expect(isSearchCollapsed(tester), isTrue);
+
+      // Tiny 12dp upward jitter stays stably collapsed.
+      await tester.drag(scrollView, const Offset(0, 12));
+      await tester.pumpAndSettle();
+      expect(isSearchCollapsed(tester), isTrue);
+
+      // Deliberate upward drag expands cleanly.
+      await tester.drag(scrollView, const Offset(0, 160));
+      await tester.pumpAndSettle();
+      expect(isSearchExpanded(tester), isTrue);
+    },
+  );
+
+  testWidgets(
+    'Portrait To Do list scrolls smoothly with collapsible search bar',
+    (tester) async {
+      setPortraitPhone(tester);
+      final harness = (await tester.runAsync(createHarness))!;
+      addTearDown(() => tester.runAsync(harness.dispose));
+      await tester.runAsync(() => seedTodos(harness, 16));
+
+      await tester.pumpWidget(MeowoApp(workspace: harness.workspace));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('To Do'));
+      await tester.pumpAndSettle();
+      expect(isSearchExpanded(tester), isTrue);
+
+      final scrollView = find.descendant(
+        of: find.byType(TodoScreen),
+        matching: find.byType(CustomScrollView),
+      );
+      expect(scrollView, findsOneWidget);
+
+      await tester.drag(scrollView, const Offset(0, -280));
+      await tester.pumpAndSettle();
+      expect(isSearchCollapsed(tester), isTrue);
+
+      await tester.drag(scrollView, const Offset(0, 200));
+      await tester.pumpAndSettle();
+      expect(isSearchExpanded(tester), isTrue);
+    },
+  );
+
+  testWidgets(
+    'Memo initial auto-scroll to bottom keeps portrait search bar expanded',
+    (tester) async {
+      setPortraitPhone(tester);
+      final harness = (await tester.runAsync(createHarness))!;
+      addTearDown(() => tester.runAsync(harness.dispose));
+      await tester.runAsync(() => seedMemos(harness, 16));
+
+      await tester.pumpWidget(MeowoApp(workspace: harness.workspace));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Memos'));
+      await tester.pumpAndSettle();
+      expect(isSearchExpanded(tester), isTrue);
     },
   );
 
@@ -108,18 +248,17 @@ void main() {
       await tester.pumpWidget(MeowoApp(workspace: harness.workspace));
       await tester.pumpAndSettle();
 
-      final initialHeight = searchBarHeight(tester);
       final scrollView = find.descendant(
         of: find.byType(LibraryScreen),
         matching: find.byType(CustomScrollView),
       );
       await tester.drag(scrollView, const Offset(0, -260));
       await tester.pumpAndSettle();
-      expect(searchBarHeight(tester), lessThan(1.0));
+      expect(isSearchCollapsed(tester), isTrue);
 
       await tester.tap(find.text('To Do'));
       await tester.pumpAndSettle();
-      expect(searchBarHeight(tester), closeTo(initialHeight, 1.0));
+      expect(isSearchExpanded(tester), isTrue);
     },
   );
 
@@ -134,7 +273,6 @@ void main() {
       await tester.pumpWidget(MeowoApp(workspace: harness.workspace));
       await tester.pumpAndSettle();
 
-      final initialHeight = searchBarHeight(tester);
       final searchField = find.descendant(
         of: find.byKey(const ValueKey('home-shared-search-bar')),
         matching: find.byType(TextField),
@@ -149,7 +287,7 @@ void main() {
       );
       await tester.drag(scrollView, const Offset(0, -260));
       await tester.pumpAndSettle();
-      expect(searchBarHeight(tester), closeTo(initialHeight, 1.0));
+      expect(isSearchExpanded(tester), isTrue);
     },
   );
 
@@ -166,7 +304,6 @@ void main() {
       await tester.tap(find.text('To Do'));
       await tester.pumpAndSettle();
 
-      final initialHeight = searchBarHeight(tester);
       final horizontalList = find.descendant(
         of: find.byType(TodoScreen),
         matching: find.byWidgetPredicate(
@@ -177,7 +314,7 @@ void main() {
 
       await tester.drag(horizontalList, const Offset(-200, 0));
       await tester.pumpAndSettle();
-      expect(searchBarHeight(tester), closeTo(initialHeight, 1.0));
+      expect(isSearchExpanded(tester), isTrue);
     },
   );
 }

@@ -22,6 +22,7 @@ class WorkspaceGlobalSearchView extends StatefulWidget {
     required this.query,
     required this.onDismissSearch,
     this.onDismissPreservingQuery,
+    this.topContentInset = 0.0,
     this.bottomContentInset = 0.0,
   });
 
@@ -29,6 +30,7 @@ class WorkspaceGlobalSearchView extends StatefulWidget {
   final String query;
   final VoidCallback onDismissSearch;
   final ValueChanged<String>? onDismissPreservingQuery;
+  final double topContentInset;
   final double bottomContentInset;
 
   @override
@@ -119,54 +121,63 @@ class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
     final Widget body;
     if (_loading && total == 0) {
       stateKey = 'loading';
-      body = const Center(child: CircularProgressIndicator.adaptive());
+      body = Padding(
+        padding: EdgeInsets.only(top: widget.topContentInset),
+        child: const Center(child: CircularProgressIndicator.adaptive()),
+      );
     } else if (_error != null && total == 0) {
       stateKey = 'error';
-      body = Center(
-        key: const ValueKey('global-search-error'),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.error_outline_rounded, size: 40, color: scheme.error),
-              const SizedBox(height: 10),
-              Text(
-                describeError(l10n, _error!),
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-              const SizedBox(height: 12),
-              FilledButton.tonal(
-                onPressed: _runSearch,
-                child: Text(l10n.retry),
-              ),
-            ],
+      body = Padding(
+        padding: EdgeInsets.only(top: widget.topContentInset),
+        child: Center(
+          key: const ValueKey('global-search-error'),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.error_outline_rounded, size: 40, color: scheme.error),
+                const SizedBox(height: 10),
+                Text(
+                  describeError(l10n, _error!),
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 12),
+                FilledButton.tonal(
+                  onPressed: _runSearch,
+                  child: Text(l10n.retry),
+                ),
+              ],
+            ),
           ),
         ),
       );
     } else if (total == 0) {
       stateKey = 'empty';
-      body = Center(
-        key: const ValueKey('global-search-empty'),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.search_off_rounded, size: 40, color: scheme.outline),
-              const SizedBox(height: 10),
-              Text(
-                l10n.searchNoResults,
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 6),
-              Text(
-                l10n.noSearchResultsBody,
-                textAlign: TextAlign.center,
-                style: TextStyle(color: scheme.onSurfaceVariant),
-              ),
-            ],
+      body = Padding(
+        padding: EdgeInsets.only(top: widget.topContentInset),
+        child: Center(
+          key: const ValueKey('global-search-empty'),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.search_off_rounded, size: 40, color: scheme.outline),
+                const SizedBox(height: 10),
+                Text(
+                  l10n.searchNoResults,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  l10n.noSearchResultsBody,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: scheme.onSurfaceVariant),
+                ),
+              ],
+            ),
           ),
         ),
       );
@@ -176,7 +187,7 @@ class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
         key: const ValueKey('global-search-results'),
         padding: EdgeInsets.fromLTRB(
           14,
-          6,
+          6 + widget.topContentInset,
           14,
           28.0 + widget.bottomContentInset,
         ),

@@ -34,6 +34,7 @@ class LibraryScreen extends StatefulWidget {
     this.showPortraitChrome = true,
     this.showWideSidebar = true,
     this.openLocationsSignal,
+    this.topContentInset = 0.0,
     this.bottomContentInset = 0.0,
   });
 
@@ -42,6 +43,7 @@ class LibraryScreen extends StatefulWidget {
   final bool showPortraitChrome;
   final bool showWideSidebar;
   final Listenable? openLocationsSignal;
+  final double topContentInset;
   final double bottomContentInset;
 
   @override
@@ -849,6 +851,8 @@ class LibraryScreenState extends State<LibraryScreen> {
     final docs = workspace.documents;
 
     final destinationSlivers = <Widget>[
+      if (widget.topContentInset > 0)
+        SliverToBoxAdapter(child: SizedBox(height: widget.topContentInset)),
       if (workspace.loadedFolderId != null && !_selecting)
         SliverToBoxAdapter(
           child: _buildFolderHeaderBar(context, wide: false),
@@ -1261,7 +1265,7 @@ class LibraryScreenState extends State<LibraryScreen> {
         child: SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(
             24,
-            24,
+            24 + widget.topContentInset,
             24,
             24 + widget.bottomContentInset,
           ),
@@ -1274,7 +1278,7 @@ class LibraryScreenState extends State<LibraryScreen> {
         key: viewKey,
         padding: EdgeInsets.fromLTRB(
           hPad,
-          4,
+          4 + widget.topContentInset,
           hPad,
           28 + widget.bottomContentInset,
         ),
@@ -1301,7 +1305,7 @@ class LibraryScreenState extends State<LibraryScreen> {
           return GridView.builder(
             padding: EdgeInsets.fromLTRB(
               hPad,
-              6,
+              6 + widget.topContentInset,
               hPad,
               28 + widget.bottomContentInset,
             ),

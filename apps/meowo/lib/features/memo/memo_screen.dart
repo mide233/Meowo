@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
@@ -34,16 +35,22 @@ class MemoScreen extends StatefulWidget {
     this.topTabsBar,
     this.showPortraitChrome = true,
     this.showWideSidebar = true,
+    this.topContentInset = 0.0,
+    this.topHeaderCollapseOffset,
   });
 
   final WorkspaceController workspace;
   final Widget? topTabsBar;
   final bool showPortraitChrome;
   final bool showWideSidebar;
+  final double topContentInset;
+  final ValueListenable<double>? topHeaderCollapseOffset;
 
   @override
   State<MemoScreen> createState() => MemoScreenState();
 }
+
+final ValueNotifier<double> _kZeroHeaderCollapse = ValueNotifier<double>(0.0);
 
 class MemoScreenState extends State<MemoScreen> {
   final TextEditingController _composer = TextEditingController();
@@ -62,6 +69,7 @@ class MemoScreenState extends State<MemoScreen> {
   int _handledFocusGen = 0;
   String? _highlightedMemoId;
   Timer? _highlightTimer;
+  double _portraitPinnedHeaderHeight = 0.0;
   final math.Random _rng = math.Random();
   ThemeData? _cachedStyleTheme;
   MarkdownStyleSheet? _cachedBubbleStyleSheet;
@@ -1259,6 +1267,436 @@ class MemoScreenState extends State<MemoScreen> {
             : const <MemoItemModel>[];
 
         final entries = _timelineEntriesFor(l10n, memos);
+        final usePortraitOverlayHeader =
+            !wide && !widget.showPortraitChrome && widget.topContentInset > 0;
+        final subheaderRow = !wide
+            ? Padding(
+                padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        memoController.pinnedOnly
+                            ? '${l10n.memoPinnedOnly} · ${memoCountText(l10n, memos.length)}'
+                            : memoCountText(l10n, memos.length),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: MeowoType.labelStyle(
+                          scheme.onSurfaceVariant,
+                          tabularFigures: true,
+                        ),
+                      ),
+                    ),
+                    if (!memoController.readOnly && memos.isNotEmpty) ...[
+                      IconButton(
+                        key: const ValueKey('memo-select-toggle'),
+                        tooltip: _selectionMode ? l10n.close : l10n.select,
+                        visualDensity: VisualDensity.compact,
+                        constraints: MeowoControl.toolbarIconConstraints,
+                        onPressed: _selectionMode
+                            ? _exitSelectionMode
+                            : _enterSelectionMode,
+                        icon: Icon(
+                          _selectionMode
+                              ? Icons.close_rounded
+                              : Icons.checklist_rounded,
+                          size: MeowoIconSize.md,
+                          color: _selectionMode ? scheme.primary : null,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                    ],
+                    _buildPinFilterSwitch(context),
+                  ],
+                ),
+              )
+            : null;
+        final selectionHeaderWidget = MeowoReveal(
+          visible: _selectionMode,
+          slideOffset: const Offset(0, -0.2),
+          alignment: Alignment.topCenter,
+          child: _selectionMode
+              ? _buildSelectionHeaderBar(
+                  context,
+                  memos: memos,
+                  selectedMemos: selectedMemos,
+                  wide: wide,
+                )
+              : const SizedBox.shrink(),
+        );
+        final tagStripWidget = _buildTagFilterStrip(context, wide: wide);
+        final tagStripSpacer =
+            (memoController.tags.isNotEmpty ||
+                memoController.selectedTag != null)
+            ? const SizedBox(height: 4)
+            : const SizedBox.shrink();
+        final rediscoverWidget = Builder(
+          builder: (context) {
+            final showRediscover =
+                !_rediscoverDismissed &&
+                MediaQuery.viewInsetsOf(context).bottom == 0 &&
+                memos.length >= 3 &&
+                memoController.query.isEmpty &&
+                memoController.selectedTag == null &&
+                !memoController.pinnedOnly;
+            final textMemos = showRediscover
+                ? [
+                    for (final item in memos)
+                      if (item.basicMarkdown.trim().isNotEmpty ||
+                          item.detailMarkdown.trim().isNotEmpty)
+                        item,
+                  ]
+                : const <MemoItemModel>[];
+            final visible = showRediscover && textMemos.isNotEmpty;
+            Widget card = const SizedBox.shrink();
+            if (visible) {
+              final current = textMemos
+                  .where((item) => item.id == _rediscoverMemoId)
+                  .firstOrNull;
+              final m =
+                  current ?? textMemos[DateTime.now().day % textMemos.length];
+              _rediscoverMemoId = m.id;
+              final rawText = m.basicMarkdown.trim().isNotEmpty
+                  ? m.basicMarkdown.trim()
+                  : m.detailMarkdown.trim();
+              final previewText = rawText
+                  .replaceAll(_kRediscoverImgRe, '')
+                  .replaceAll(_kRediscoverPunctRe, ' ')
+                  .replaceAll(_kRediscoverSpaceRe, ' ')
+                  .trim();
+              card = Padding(
+                padding: EdgeInsets.fromLTRB(hPad, 2, hPad, 6),
+                child: Material(
+                  key: const ValueKey('memo-rediscover-card'),
+                  color: scheme.secondaryContainer.withValues(alpha: 0.42),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(MeowoRadius.md),
+                    side: BorderSide(
+                      color: scheme.primary.withValues(alpha: 0.22),
+                      width: 0.85,
+                    ),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => _openDetail(m),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 6, 4, 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.auto_awesome_outlined,
+                                size: 15,
+                                color: scheme.primary,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                l10n.memoRediscoverTitle,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: scheme.primary,
+                                ),
+                              ),
+                              const Spacer(),
+                              IconButton(
+                                key: const ValueKey(
+                                  'memo-rediscover-shuffle',
+                                ),
+                                tooltip: l10n.memoRediscoverShuffle,
+                                visualDensity: VisualDensity.compact,
+                                constraints: const BoxConstraints(
+                                  minWidth: 32,
+                                  minHeight: 32,
+                                ),
+                                padding: EdgeInsets.zero,
+                                onPressed: () {
+                                  if (textMemos.length <= 1) return;
+                                  final others = textMemos
+                                      .where((x) => x.id != m.id)
+                                      .toList();
+                                  setState(() {
+                                    _rediscoverMemoId =
+                                        others[_rng.nextInt(others.length)].id;
+                                  });
+                                },
+                                icon: const Icon(
+                                  Icons.shuffle_rounded,
+                                  size: 16,
+                                ),
+                              ),
+                              IconButton(
+                                key: const ValueKey(
+                                  'memo-rediscover-close',
+                                ),
+                                tooltip: l10n.close,
+                                visualDensity: VisualDensity.compact,
+                                constraints: const BoxConstraints(
+                                  minWidth: 32,
+                                  minHeight: 32,
+                                ),
+                                padding: EdgeInsets.zero,
+                                onPressed: () => setState(
+                                  () => _rediscoverDismissed = true,
+                                ),
+                                icon: const Icon(
+                                  Icons.close_rounded,
+                                  size: 16,
+                                ),
+                              ),
+                            ],
+                          ),
+                          Text(
+                            previewText.isNotEmpty ? previewText : rawText,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: MeowoType.bodyStyle(
+                              scheme.onSurface,
+                            ).copyWith(height: 1.4),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }
+            return MeowoReveal(
+              visible: visible,
+              slideOffset: const Offset(0, -0.18),
+              alignment: Alignment.topCenter,
+              child: card,
+            );
+          },
+        );
+        final listTopPad =
+            (shortViewport ? 2.0 : 4.0) +
+            (usePortraitOverlayHeader
+                ? widget.topContentInset + _portraitPinnedHeaderHeight
+                : 0.0);
+        final mainFeedContent = memos.isEmpty
+            ? Padding(
+                padding: EdgeInsets.only(
+                  top: usePortraitOverlayHeader
+                      ? widget.topContentInset + _portraitPinnedHeaderHeight
+                      : 0.0,
+                ),
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(28),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          memoController.query.trim().isNotEmpty
+                              ? Icons.search_off_rounded
+                              : Icons.chat_bubble_outline_rounded,
+                          size: 56,
+                          color: scheme.outline,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          memoController.query.trim().isNotEmpty
+                              ? l10n.searchNoResults
+                              : l10n.memoEmptyTitle,
+                          style: Theme.of(context).textTheme.titleMedium,
+                          textAlign: TextAlign.center,
+                        ),
+                        if (memoController.query.trim().isEmpty) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            l10n.memoEmptyBody,
+                            textAlign: TextAlign.center,
+                            style: MeowoType.bodyStyle(
+                              scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              )
+            : ListView.builder(
+                controller: _scroll,
+                padding: EdgeInsets.fromLTRB(
+                  hPad,
+                  listTopPad,
+                  hPad,
+                  shortViewport ? 8 : 16,
+                ),
+                itemCount: entries.length + (memoController.hasMore ? 1 : 0),
+                itemBuilder: (context, rawIndex) {
+                  if (memoController.hasMore && rawIndex == 0) {
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Center(
+                        child: TextButton.icon(
+                          key: const ValueKey('memo-load-earlier'),
+                          onPressed: memoController.loadingMore
+                              ? null
+                              : () => unawaited(memoController.loadMoreOlder()),
+                          icon: memoController.loadingMore
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.history_rounded, size: 16),
+                          label: Text(l10n.memoLoadEarlier),
+                        ),
+                      ),
+                    );
+                  }
+                  final index = rawIndex - (memoController.hasMore ? 1 : 0);
+                  final entry = entries[index];
+                  if (entry.dayLabel != null) {
+                    return Padding(
+                      padding: EdgeInsets.symmetric(
+                        vertical: shortViewport ? 5 : 10,
+                      ),
+                      child: Center(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: MeowoSurface.blockColor(
+                              scheme,
+                            ).withValues(alpha: 0.8),
+                            borderRadius: BorderRadius.circular(
+                              MeowoRadius.pill,
+                            ),
+                          ),
+                          child: Text(
+                            entry.dayLabel!,
+                            style: MeowoType.badgeStyle(
+                              scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }
+                  final memo = entry.memo!;
+                  final isSelected =
+                      _selectionMode && _selectedIds.contains(memo.id);
+                  final isHighlighted = _highlightedMemoId == memo.id;
+                  final nextEntry = index + 1 < entries.length
+                      ? entries[index + 1]
+                      : null;
+                  final groupedWithNext =
+                      nextEntry?.memo != null &&
+                      (nextEntry!.memo!.createdAt - memo.createdAt).abs() <
+                          180000;
+                  final bottomGap = groupedWithNext ? 5.0 : 12.0;
+                  final bubbleCard = _MemoBubbleCard(
+                    key: ValueKey('memo-bubble-${memo.id}'),
+                    memo: memo,
+                    controller: memoController,
+                    styleSheet: bubbleStyleSheet,
+                    timeLabel: _timeLabel(memo.createdAt),
+                    readOnly: memoController.readOnly,
+                    selectionMode: _selectionMode,
+                    selected: isSelected,
+                    highlighted: isHighlighted,
+                    onTap: _selectionMode
+                        ? () => _toggleSelectMemo(memo.id)
+                        : () => _openDetail(memo),
+                    onLongPress: memoController.readOnly
+                        ? null
+                        : () {
+                            if (!_selectionMode) {
+                              _enterSelectionMode(memo.id);
+                            } else {
+                              _toggleSelectMemo(memo.id);
+                            }
+                          },
+                    onWikiLinkTap: (target) => unawaited(
+                      openOrCreateWikiLink(
+                        context,
+                        widget.workspace,
+                        target,
+                      ),
+                    ),
+                    onTogglePin: () => _guard(
+                      () => memoController.togglePinned(memo),
+                    ),
+                    onCopyMarkdown: () {
+                      final combined = memo.detailMarkdown.trim().isNotEmpty
+                          ? '${memo.basicMarkdown}\n\n---\n\n${memo.detailMarkdown}'
+                          : memo.basicMarkdown;
+                      unawaited(
+                        Clipboard.setData(ClipboardData(text: combined)),
+                      );
+                      ScaffoldMessenger.of(context)
+                        ..hideCurrentSnackBar()
+                        ..showSnackBar(SnackBar(content: Text(l10n.copied)));
+                    },
+                    onCreateTodo: () => _createTodoFromMemo(memo),
+                    onTapTag: (tag) => memoController.setTag(
+                      memoController.selectedTag == tag ? null : tag,
+                    ),
+                    onOpenSourceRef: memo.sourceRef != null
+                        ? () => unawaited(_openSourceRef(memo.sourceRef!))
+                        : null,
+                    onPromoteToNote: () => _promoteMemo(memo),
+                    onDelete: () => _confirmDeleteMemo(memo),
+                  );
+                  return KeyedSubtree(
+                    key: _keyForMemo(memo.id),
+                    child: Padding(
+                      padding: EdgeInsets.only(bottom: bottomGap),
+                      child: MeowoSwipeActionTile(
+                        key: ValueKey('memo-swipe-${memo.id}'),
+                        actionRadius: MeowoRadius.lg,
+                        triggerExtent: 68.0,
+                        maxExtent: 112.0,
+                        startAction: (memoController.readOnly || _selectionMode)
+                            ? null
+                            : MeowoSwipeAction(
+                                icon: memo.pinned
+                                    ? Icons.push_pin_outlined
+                                    : Icons.push_pin,
+                                label: memo.pinned
+                                    ? l10n.memoUnpin
+                                    : l10n.memoPin,
+                                backgroundColor: scheme.primaryContainer,
+                                foregroundColor: scheme.onPrimaryContainer,
+                                onTriggered: () async {
+                                  unawaited(HapticFeedback.selectionClick());
+                                  await _guard(
+                                    () => memoController.togglePinned(memo),
+                                  );
+                                },
+                              ),
+                        endAction: (memoController.readOnly || _selectionMode)
+                            ? null
+                            : MeowoSwipeAction(
+                                icon: Icons.delete_outline,
+                                label: l10n.delete,
+                                backgroundColor: scheme.errorContainer,
+                                foregroundColor: scheme.onErrorContainer,
+                                onTriggered: () async {
+                                  unawaited(HapticFeedback.mediumImpact());
+                                  await _confirmDeleteMemo(memo);
+                                },
+                              ),
+                        child: SizedBox(
+                          width: double.infinity,
+                          child: bubbleCard,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              );
 
         return ColoredBox(
           color: MeowoSurface.pageColor(scheme),
@@ -1334,7 +1772,7 @@ class MemoScreenState extends State<MemoScreen> {
                     ],
                   ),
                 ),
-              ] else ...[
+              ] else if (!usePortraitOverlayHeader) ...[
                 if (widget.showPortraitChrome) ...[
                   MeowoHomeTopBar(workspace: widget.workspace),
                   Padding(
@@ -1342,448 +1780,66 @@ class MemoScreenState extends State<MemoScreen> {
                     child: _buildSearchField(context),
                   ),
                 ],
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          memoController.pinnedOnly
-                              ? '${l10n.memoPinnedOnly} · ${memoCountText(l10n, memos.length)}'
-                              : memoCountText(l10n, memos.length),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: MeowoType.labelStyle(
-                            scheme.onSurfaceVariant,
-                            tabularFigures: true,
-                          ),
-                        ),
-                      ),
-                      if (!memoController.readOnly && memos.isNotEmpty) ...[
-                        IconButton(
-                          key: const ValueKey('memo-select-toggle'),
-                          tooltip: _selectionMode ? l10n.close : l10n.select,
-                          visualDensity: VisualDensity.compact,
-                          constraints: MeowoControl.toolbarIconConstraints,
-                          onPressed: _selectionMode
-                              ? _exitSelectionMode
-                              : _enterSelectionMode,
-                          icon: Icon(
-                            _selectionMode
-                                ? Icons.close_rounded
-                                : Icons.checklist_rounded,
-                            size: MeowoIconSize.md,
-                            color: _selectionMode ? scheme.primary : null,
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                      ],
-                      _buildPinFilterSwitch(context),
-                    ],
-                  ),
-                ),
+                subheaderRow!,
               ],
-              MeowoReveal(
-                visible: _selectionMode,
-                slideOffset: const Offset(0, -0.2),
-                alignment: Alignment.topCenter,
-                child: _selectionMode
-                    ? _buildSelectionHeaderBar(
-                        context,
-                        memos: memos,
-                        selectedMemos: selectedMemos,
-                        wide: wide,
-                      )
-                    : const SizedBox.shrink(),
-              ),
-              _buildTagFilterStrip(context, wide: wide),
-              if (memoController.tags.isNotEmpty ||
-                  memoController.selectedTag != null)
-                const SizedBox(height: 4),
-              Builder(
-                builder: (context) {
-                  final showRediscover =
-                      !_rediscoverDismissed &&
-                      MediaQuery.viewInsetsOf(context).bottom == 0 &&
-                      memos.length >= 3 &&
-                      memoController.query.isEmpty &&
-                      memoController.selectedTag == null &&
-                      !memoController.pinnedOnly;
-                  final textMemos = showRediscover
-                      ? [
-                          for (final item in memos)
-                            if (item.basicMarkdown.trim().isNotEmpty ||
-                                item.detailMarkdown.trim().isNotEmpty)
-                              item,
-                        ]
-                      : const <MemoItemModel>[];
-                  final visible = showRediscover && textMemos.isNotEmpty;
-                  Widget card = const SizedBox.shrink();
-                  if (visible) {
-                    final current = textMemos
-                        .where((item) => item.id == _rediscoverMemoId)
-                        .firstOrNull;
-                    final m = current ??
-                        textMemos[DateTime.now().day % textMemos.length];
-                    _rediscoverMemoId = m.id;
-                    final rawText = m.basicMarkdown.trim().isNotEmpty
-                        ? m.basicMarkdown.trim()
-                        : m.detailMarkdown.trim();
-                    final previewText = rawText
-                        .replaceAll(_kRediscoverImgRe, '')
-                        .replaceAll(_kRediscoverPunctRe, ' ')
-                        .replaceAll(_kRediscoverSpaceRe, ' ')
-                        .trim();
-                    card = Padding(
-                      padding: EdgeInsets.fromLTRB(hPad, 2, hPad, 6),
-                      child: Material(
-                        key: const ValueKey('memo-rediscover-card'),
-                        color: scheme.secondaryContainer.withValues(alpha: 0.42),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(MeowoRadius.md),
-                          side: BorderSide(
-                            color: scheme.primary.withValues(alpha: 0.22),
-                            width: 0.85,
-                          ),
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: () => _openDetail(m),
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(12, 6, 4, 8),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Row(
-                                  children: [
-                                    Icon(
-                                      Icons.auto_awesome_outlined,
-                                      size: 15,
-                                      color: scheme.primary,
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      l10n.memoRediscoverTitle,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
-                                        color: scheme.primary,
-                                      ),
-                                    ),
-                                    const Spacer(),
-                                    IconButton(
-                                      key: const ValueKey(
-                                        'memo-rediscover-shuffle',
-                                      ),
-                                      tooltip: l10n.memoRediscoverShuffle,
-                                      visualDensity: VisualDensity.compact,
-                                      constraints: const BoxConstraints(
-                                        minWidth: 32,
-                                        minHeight: 32,
-                                      ),
-                                      padding: EdgeInsets.zero,
-                                      onPressed: () {
-                                        if (textMemos.length <= 1) return;
-                                        final others = textMemos
-                                            .where((x) => x.id != m.id)
-                                            .toList();
-                                        setState(() {
-                                          _rediscoverMemoId = others[
-                                                  _rng.nextInt(others.length)]
-                                              .id;
-                                        });
-                                      },
-                                      icon: const Icon(
-                                        Icons.shuffle_rounded,
-                                        size: 16,
-                                      ),
-                                    ),
-                                    IconButton(
-                                      key: const ValueKey(
-                                        'memo-rediscover-close',
-                                      ),
-                                      tooltip: l10n.close,
-                                      visualDensity: VisualDensity.compact,
-                                      constraints: const BoxConstraints(
-                                        minWidth: 32,
-                                        minHeight: 32,
-                                      ),
-                                      padding: EdgeInsets.zero,
-                                      onPressed: () => setState(
-                                        () => _rediscoverDismissed = true,
-                                      ),
-                                      icon: const Icon(
-                                        Icons.close_rounded,
-                                        size: 16,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                Text(
-                                  previewText.isNotEmpty
-                                      ? previewText
-                                      : rawText,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: MeowoType.bodyStyle(
-                                    scheme.onSurface,
-                                  ).copyWith(height: 1.4),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  }
-                  return MeowoReveal(
-                    visible: visible,
-                    slideOffset: const Offset(0, -0.18),
-                    alignment: Alignment.topCenter,
-                    child: card,
-                  );
-                },
-              ),
+              if (!usePortraitOverlayHeader) ...[
+                selectionHeaderWidget,
+                tagStripWidget,
+                tagStripSpacer,
+                rediscoverWidget,
+              ],
               Expanded(
-                child: memos.isEmpty
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(28),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                memoController.query.trim().isNotEmpty
-                                    ? Icons.search_off_rounded
-                                    : Icons.chat_bubble_outline_rounded,
-                                size: 56,
-                                color: scheme.outline,
-                              ),
-                              const SizedBox(height: 12),
-                              Text(
-                                memoController.query.trim().isNotEmpty
-                                    ? l10n.searchNoResults
-                                    : l10n.memoEmptyTitle,
-                                style: Theme.of(context).textTheme.titleMedium,
-                                textAlign: TextAlign.center,
-                              ),
-                              if (memoController.query.trim().isEmpty) ...[
-                                const SizedBox(height: 6),
-                                Text(
-                                  l10n.memoEmptyBody,
-                                  textAlign: TextAlign.center,
-                                  style: MeowoType.bodyStyle(
-                                    scheme.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      )
-                    : ListView.builder(
-                        controller: _scroll,
-                        padding: EdgeInsets.fromLTRB(
-                          hPad,
-                          shortViewport ? 2 : 4,
-                          hPad,
-                          shortViewport ? 8 : 16,
-                        ),
-                        itemCount:
-                            entries.length + (memoController.hasMore ? 1 : 0),
-                        itemBuilder: (context, rawIndex) {
-                          if (memoController.hasMore && rawIndex == 0) {
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                              child: Center(
-                                child: TextButton.icon(
-                                  key: const ValueKey('memo-load-earlier'),
-                                  onPressed: memoController.loadingMore
-                                      ? null
-                                      : () => unawaited(
-                                          memoController.loadMoreOlder(),
-                                        ),
-                                  icon: memoController.loadingMore
-                                      ? const SizedBox(
-                                          width: 14,
-                                          height: 14,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                          ),
-                                        )
-                                      : const Icon(
-                                          Icons.history_rounded,
-                                          size: 16,
-                                        ),
-                                  label: Text(l10n.memoLoadEarlier),
-                                ),
-                              ),
-                            );
-                          }
-                          final index =
-                              rawIndex - (memoController.hasMore ? 1 : 0);
-                          final entry = entries[index];
-                          if (entry.dayLabel != null) {
-                            return Padding(
-                              padding: EdgeInsets.symmetric(
-                                vertical: shortViewport ? 5 : 10,
-                              ),
-                              child: Center(
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 3,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: MeowoSurface.blockColor(scheme)
-                                        .withValues(alpha: 0.8),
-                                    borderRadius: BorderRadius.circular(
-                                      MeowoRadius.pill,
-                                    ),
-                                  ),
-                                  child: Text(
-                                    entry.dayLabel!,
-                                    style: MeowoType.badgeStyle(
-                                      scheme.onSurfaceVariant,
-                                    ),
+                child: usePortraitOverlayHeader
+                    ? Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          mainFeedContent,
+                          Positioned(
+                            top: 0,
+                            left: 0,
+                            right: 0,
+                            child: ValueListenableBuilder<double>(
+                              valueListenable:
+                                  widget.topHeaderCollapseOffset ??
+                                  _kZeroHeaderCollapse,
+                              child: MeowoHeightReporter(
+                                onHeightChanged: (h) {
+                                  if (!mounted ||
+                                      (h - _portraitPinnedHeaderHeight).abs() <=
+                                          0.5) {
+                                    return;
+                                  }
+                                  setState(
+                                    () => _portraitPinnedHeaderHeight = h,
+                                  );
+                                },
+                                child: ColoredBox(
+                                  color: MeowoSurface.pageColor(scheme),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      subheaderRow!,
+                                      selectionHeaderWidget,
+                                      tagStripWidget,
+                                      tagStripSpacer,
+                                      rediscoverWidget,
+                                    ],
                                   ),
                                 ),
                               ),
-                            );
-                          }
-                          final memo = entry.memo!;
-                          final isSelected =
-                              _selectionMode && _selectedIds.contains(memo.id);
-                          final isHighlighted = _highlightedMemoId == memo.id;
-                          final nextEntry = index + 1 < entries.length
-                              ? entries[index + 1]
-                              : null;
-                          final groupedWithNext =
-                              nextEntry?.memo != null &&
-                              (nextEntry!.memo!.createdAt - memo.createdAt)
-                                      .abs() <
-                                  180000;
-                          final bottomGap = groupedWithNext ? 5.0 : 12.0;
-                          final bubbleCard = _MemoBubbleCard(
-                            key: ValueKey('memo-bubble-${memo.id}'),
-                            memo: memo,
-                            controller: memoController,
-                            styleSheet: bubbleStyleSheet,
-                            timeLabel: _timeLabel(memo.createdAt),
-                            readOnly: memoController.readOnly,
-                            selectionMode: _selectionMode,
-                            selected: isSelected,
-                            highlighted: isHighlighted,
-                            onTap: _selectionMode
-                                ? () => _toggleSelectMemo(memo.id)
-                                : () => _openDetail(memo),
-                            onLongPress: memoController.readOnly
-                                ? null
-                                : () {
-                                    if (!_selectionMode) {
-                                      _enterSelectionMode(memo.id);
-                                    } else {
-                                      _toggleSelectMemo(memo.id);
-                                    }
-                                  },
-                            onWikiLinkTap: (target) => unawaited(
-                              openOrCreateWikiLink(
-                                context,
-                                widget.workspace,
-                                target,
-                              ),
-                            ),
-                            onTogglePin: () => _guard(
-                              () => memoController.togglePinned(memo),
-                            ),
-                            onCopyMarkdown: () {
-                              final combined =
-                                  memo.detailMarkdown.trim().isNotEmpty
-                                      ? '${memo.basicMarkdown}\n\n---\n\n${memo.detailMarkdown}'
-                                      : memo.basicMarkdown;
-                              unawaited(
-                                Clipboard.setData(
-                                  ClipboardData(text: combined),
-                                ),
-                              );
-                              ScaffoldMessenger.of(context)
-                                ..hideCurrentSnackBar()
-                                ..showSnackBar(
-                                  SnackBar(content: Text(l10n.copied)),
+                              builder: (context, collapsePx, child) {
+                                final dy = (widget.topContentInset - collapsePx)
+                                    .clamp(0.0, widget.topContentInset);
+                                return Transform.translate(
+                                  offset: Offset(0, dy),
+                                  child: child,
                                 );
-                            },
-                            onCreateTodo: () => _createTodoFromMemo(memo),
-                            onTapTag: (tag) => memoController.setTag(
-                              memoController.selectedTag == tag ? null : tag,
+                              },
                             ),
-                            onOpenSourceRef: memo.sourceRef != null
-                                ? () => unawaited(
-                                    _openSourceRef(memo.sourceRef!),
-                                  )
-                                : null,
-                            onPromoteToNote: () => _promoteMemo(memo),
-                            onDelete: () => _confirmDeleteMemo(memo),
-                          );
-                          return KeyedSubtree(
-                            key: _keyForMemo(memo.id),
-                            child: Padding(
-                              padding: EdgeInsets.only(bottom: bottomGap),
-                              child: MeowoSwipeActionTile(
-                                key: ValueKey('memo-swipe-${memo.id}'),
-                                actionRadius: MeowoRadius.lg,
-                                triggerExtent: 68.0,
-                                maxExtent: 112.0,
-                                startAction:
-                                    (memoController.readOnly || _selectionMode)
-                                        ? null
-                                        : MeowoSwipeAction(
-                                            icon: memo.pinned
-                                                ? Icons.push_pin_outlined
-                                                : Icons.push_pin,
-                                            label: memo.pinned
-                                                ? l10n.memoUnpin
-                                                : l10n.memoPin,
-                                            backgroundColor:
-                                                scheme.primaryContainer,
-                                            foregroundColor:
-                                                scheme.onPrimaryContainer,
-                                            onTriggered: () async {
-                                              unawaited(
-                                                HapticFeedback.selectionClick(),
-                                              );
-                                              await _guard(
-                                                () => memoController
-                                                    .togglePinned(memo),
-                                              );
-                                            },
-                                          ),
-                                endAction:
-                                    (memoController.readOnly || _selectionMode)
-                                        ? null
-                                        : MeowoSwipeAction(
-                                            icon: Icons.delete_outline,
-                                            label: l10n.delete,
-                                            backgroundColor:
-                                                scheme.errorContainer,
-                                            foregroundColor:
-                                                scheme.onErrorContainer,
-                                            onTriggered: () async {
-                                              unawaited(
-                                                HapticFeedback.mediumImpact(),
-                                              );
-                                              await _confirmDeleteMemo(memo);
-                                            },
-                                          ),
-                                child: SizedBox(
-                                  width: double.infinity,
-                                  child: bubbleCard,
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
+                          ),
+                        ],
+                      )
+                    : mainFeedContent,
               ),
               if (_selectionMode)
                 _buildBatchActionBar(
