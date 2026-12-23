@@ -29,6 +29,7 @@ import '../../ui/tokens.dart';
 import '../editor/wiki_link_helper.dart';
 import 'memo_controller.dart';
 import 'memo_detail_screen.dart';
+import 'memo_menu.dart';
 import 'memo_sketch_sheet.dart';
 
 class MemoScreen extends StatefulWidget {
@@ -2241,57 +2242,28 @@ class _MemoBubbleCard extends StatelessWidget {
                                       }
                                     },
                                     itemBuilder: (context) => [
-                                      PopupMenuItem(
+                                      memoActionMenuItem(
                                         value: 'detail',
-                                        child: MeowoMenuRow(
-                                          icon: Icons.edit_note_rounded,
-                                          label: l10n.memoDetailTitle,
-                                        ),
+                                        icon: Icons.edit_note_rounded,
+                                        label: l10n.memoDetailTitle,
                                       ),
                                       if (!readOnly)
-                                        PopupMenuItem(
+                                        memoActionMenuItem(
                                           value: 'pin',
-                                          child: MeowoMenuRow(
-                                            icon: memo.pinned
-                                                ? Icons.push_pin_outlined
-                                                : Icons.push_pin,
-                                            label: memo.pinned
-                                                ? l10n.memoUnpin
-                                                : l10n.memoPin,
-                                          ),
+                                          icon: memo.pinned
+                                              ? Icons.push_pin_outlined
+                                              : Icons.push_pin,
+                                          label: memo.pinned
+                                              ? l10n.memoUnpin
+                                              : l10n.memoPin,
                                         ),
-                                      PopupMenuItem(
+                                      memoActionMenuItem(
                                         value: 'copy',
-                                        child: MeowoMenuRow(
-                                          icon: Icons.copy_all_outlined,
-                                          label: l10n.memoCopyMarkdown,
-                                        ),
+                                        icon: Icons.copy_all_outlined,
+                                        label: l10n.memoCopyMarkdown,
                                       ),
-                                      if (!readOnly) ...[
-                                        PopupMenuItem(
-                                          value: 'todo',
-                                          child: MeowoMenuRow(
-                                            icon: Icons.add_task_rounded,
-                                            label: l10n.memoCreateTodo,
-                                          ),
-                                        ),
-                                        PopupMenuItem(
-                                          value: 'promote',
-                                          child: MeowoMenuRow(
-                                            icon: Icons.note_add_outlined,
-                                            label: l10n.memoPromoteToNote,
-                                          ),
-                                        ),
-                                        const PopupMenuDivider(),
-                                        PopupMenuItem(
-                                          value: 'delete',
-                                          child: MeowoMenuRow(
-                                            icon: Icons.delete_outline,
-                                            label: l10n.memoDelete,
-                                            destructive: true,
-                                          ),
-                                        ),
-                                      ],
+                                      if (!readOnly)
+                                        ...memoManageMenuEntries(l10n),
                                     ],
                                   ),
                                 ),

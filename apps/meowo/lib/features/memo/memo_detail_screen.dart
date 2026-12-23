@@ -14,7 +14,6 @@ import '../../platform/export_target.dart';
 import '../../ui/anchored_menu.dart';
 import '../../ui/controls.dart';
 import '../../ui/confirm_dialog.dart';
-import '../../ui/home_chrome.dart';
 import '../../ui/motion.dart';
 import '../../ui/rich_markdown_view.dart';
 import '../../ui/source_ref_chip.dart';
@@ -25,6 +24,7 @@ import '../editor/markdown_stats.dart';
 import '../editor/math_composer_bar.dart';
 import '../editor/wiki_link_helper.dart';
 import 'memo_controller.dart';
+import 'memo_menu.dart';
 import 'memo_screen.dart';
 
 class MemoDetailScreen extends StatefulWidget {
@@ -964,45 +964,17 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                         }
                       },
                       itemBuilder: (context) => [
-                        PopupMenuItem(
+                        memoActionMenuItem(
                           value: 'copy',
-                          child: MeowoMenuRow(
-                            icon: Icons.copy_all_outlined,
-                            label: l10n.memoCopyMarkdown,
-                          ),
+                          icon: Icons.copy_all_outlined,
+                          label: l10n.memoCopyMarkdown,
                         ),
-                        PopupMenuItem(
+                        memoActionMenuItem(
                           value: 'exportMd',
-                          child: MeowoMenuRow(
-                            icon: Icons.description_outlined,
-                            label: l10n.exportMarkdown,
-                          ),
+                          icon: Icons.description_outlined,
+                          label: l10n.exportMarkdown,
                         ),
-                        if (!_readOnly) ...[
-                          PopupMenuItem(
-                            value: 'todo',
-                            child: MeowoMenuRow(
-                              icon: Icons.add_task_rounded,
-                              label: l10n.memoCreateTodo,
-                            ),
-                          ),
-                          PopupMenuItem(
-                            value: 'promote',
-                            child: MeowoMenuRow(
-                              icon: Icons.note_add_outlined,
-                              label: l10n.memoPromoteToNote,
-                            ),
-                          ),
-                          const PopupMenuDivider(),
-                          PopupMenuItem(
-                            value: 'delete',
-                            child: MeowoMenuRow(
-                              icon: Icons.delete_outline,
-                              label: l10n.memoDelete,
-                              destructive: true,
-                            ),
-                          ),
-                        ],
+                        if (!_readOnly) ...memoManageMenuEntries(l10n),
                       ],
                     ),
                   ],
