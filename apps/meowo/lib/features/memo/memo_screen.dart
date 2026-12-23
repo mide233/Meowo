@@ -22,6 +22,7 @@ import '../../ui/motion.dart';
 import '../../ui/rich_markdown_view.dart';
 import '../../ui/source_ref_chip.dart';
 import '../../ui/surfaces.dart';
+import '../../ui/text_edit_utils.dart';
 import '../../ui/swipe_action_tile.dart';
 import '../../ui/tokens.dart';
 import '../editor/wiki_link_helper.dart';
@@ -320,38 +321,17 @@ class MemoScreenState extends State<MemoScreen> {
   }
 
   void _wrapComposer(String prefix, String suffix, String placeholder) {
-    final value = _composer.value;
-    final text = value.text;
-    final sel = value.selection;
-    final start = sel.isValid ? sel.start.clamp(0, text.length) : text.length;
-    final end = sel.isValid ? sel.end.clamp(start, text.length) : text.length;
-    final selected = text.substring(start, end);
-    final inner = selected.isEmpty ? placeholder : selected;
-    final nextText =
-        '${text.substring(0, start)}$prefix$inner$suffix${text.substring(end)}';
-    _composer.value = TextEditingValue(
-      text: nextText,
-      selection: TextSelection(
-        baseOffset: start + prefix.length,
-        extentOffset: start + prefix.length + inner.length,
-      ),
+    _composer.value = wrapTextSelection(
+      _composer.value,
+      prefix: prefix,
+      suffix: suffix,
+      placeholder: placeholder,
     );
     _composerFocus.requestFocus();
   }
 
   void _prefixComposerLine(String prefix) {
-    final value = _composer.value;
-    final text = value.text;
-    final sel = value.selection;
-    final cursor = sel.isValid ? sel.start.clamp(0, text.length) : text.length;
-    final lineStart =
-        cursor == 0 ? 0 : (text.lastIndexOf('\n', cursor - 1) + 1);
-    final nextText =
-        '${text.substring(0, lineStart)}$prefix${text.substring(lineStart)}';
-    _composer.value = TextEditingValue(
-      text: nextText,
-      selection: TextSelection.collapsed(offset: cursor + prefix.length),
-    );
+    _composer.value = insertPrefixOnCurrentLine(_composer.value, prefix);
     _composerFocus.requestFocus();
   }
 

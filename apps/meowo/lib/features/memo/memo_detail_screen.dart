@@ -19,6 +19,7 @@ import '../../ui/motion.dart';
 import '../../ui/rich_markdown_view.dart';
 import '../../ui/source_ref_chip.dart';
 import '../../ui/surfaces.dart';
+import '../../ui/text_edit_utils.dart';
 import '../../ui/tokens.dart';
 import '../editor/markdown_stats.dart';
 import '../editor/math_composer_bar.dart';
@@ -311,39 +312,18 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
 
   void _wrapSelection(String prefix, String suffix, String placeholder) {
     final ctrl = _activeEditor;
-    final value = ctrl.value;
-    final text = value.text;
-    final sel = value.selection;
-    final start = sel.isValid ? sel.start.clamp(0, text.length) : text.length;
-    final end = sel.isValid ? sel.end.clamp(start, text.length) : text.length;
-    final selected = text.substring(start, end);
-    final inner = selected.isEmpty ? placeholder : selected;
-    final nextText =
-        '${text.substring(0, start)}$prefix$inner$suffix${text.substring(end)}';
-    ctrl.value = TextEditingValue(
-      text: nextText,
-      selection: TextSelection(
-        baseOffset: start + prefix.length,
-        extentOffset: start + prefix.length + inner.length,
-      ),
+    ctrl.value = wrapTextSelection(
+      ctrl.value,
+      prefix: prefix,
+      suffix: suffix,
+      placeholder: placeholder,
     );
     _scheduleSave();
   }
 
   void _prefixLine(String prefix) {
     final ctrl = _activeEditor;
-    final value = ctrl.value;
-    final text = value.text;
-    final sel = value.selection;
-    final cursor = sel.isValid ? sel.start.clamp(0, text.length) : text.length;
-    final lineStart =
-        cursor == 0 ? 0 : (text.lastIndexOf('\n', cursor - 1) + 1);
-    final nextText =
-        '${text.substring(0, lineStart)}$prefix${text.substring(lineStart)}';
-    ctrl.value = TextEditingValue(
-      text: nextText,
-      selection: TextSelection.collapsed(offset: cursor + prefix.length),
-    );
+    ctrl.value = insertPrefixOnCurrentLine(ctrl.value, prefix);
     _scheduleSave();
   }
 
