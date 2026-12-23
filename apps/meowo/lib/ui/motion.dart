@@ -509,9 +509,12 @@ class _MeowoEntranceFadeSlideState extends State<MeowoEntranceFadeSlide>
   }
 }
 
-/// Unified MD3 dialog route with subtle scale-fade (`0.94 -> 1.0`, 200ms) and
-/// automatic `IgnorePointer` during reverse dismissal so double-tapping a
-/// dialog action button can never accidentally pop the root route.
+/// Unified zero-FBO, unit-scale MD3 dialog route (180ms subtle slide) designed
+/// for steady 60+ fps under Impeller by avoiding both per-frame offscreen
+/// `FadeTransition` SaveLayers and fractional `ScaleTransition` CJK glyph-atlas
+/// thrashing. Includes automatic `IgnorePointer` during reverse dismissal so
+/// double-tapping a dialog action button can never accidentally pop the root
+/// route.
 Future<T?> showMeowoDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -529,26 +532,27 @@ Future<T?> showMeowoDialog<T>({
         : null,
     barrierColor: barrierColor ?? Colors.black.withValues(alpha: 0.36),
     transitionDuration: reduced
-        ? MeowoMotion.exitFast
-        : const Duration(milliseconds: 200),
-    pageBuilder: (dialogContext, _, _) => builder(dialogContext),
+        ? Duration.zero
+        : const Duration(milliseconds: 180),
+    pageBuilder: (dialogContext, _, _) =>
+        RepaintBoundary(child: builder(dialogContext)),
     transitionBuilder: (dialogContext, animation, _, child) {
       final isReversing = animation.status == AnimationStatus.reverse;
       final guarded = IgnorePointer(ignoring: isReversing, child: child);
       if (reduced) {
-        return FadeTransition(opacity: animation, child: guarded);
+        return guarded;
       }
       final curved = animation.drive(
         CurveTween(
           curve: isReversing ? Curves.easeInCubic : Curves.easeOutCubic,
         ),
       );
-      return FadeTransition(
-        opacity: curved,
-        child: ScaleTransition(
-          scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
-          child: guarded,
-        ),
+      return SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(0, 0.05),
+          end: Offset.zero,
+        ).animate(curved),
+        child: guarded,
       );
     },
   );

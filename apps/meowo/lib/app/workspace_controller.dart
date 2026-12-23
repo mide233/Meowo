@@ -1195,7 +1195,7 @@ class WorkspaceController extends ChangeNotifier {
     _notify();
   }
 
-  void syncGesturePrefsFromStorage() {
+  void syncGesturePrefsFromStorage({bool notify = true}) {
     if (_disposed) return;
     try {
       final scribble = decodeBoolSetting(
@@ -1222,7 +1222,7 @@ class WorkspaceController extends ChangeNotifier {
       smartStraightHighlighter = straight;
       multiFingerGestures = multi;
       quickShapeGesture = quick;
-      if (changed) _notify();
+      if (changed && notify) _notify();
     } catch (_) {}
   }
 

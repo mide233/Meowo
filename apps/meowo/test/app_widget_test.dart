@@ -160,6 +160,21 @@ void main() {
     await tester.pumpAndSettle();
     var l10n = l10nOf(tester);
     await tester.tap(find.text(l10n.settings));
+    await tester.pump(const Duration(milliseconds: 60));
+    final dialogFinder = find.byType(AlertDialog);
+    expect(dialogFinder, findsOneWidget);
+    expect(
+      find.ancestor(of: dialogFinder, matching: find.byType(FadeTransition)),
+      findsNothing,
+    );
+    expect(
+      find.ancestor(of: dialogFinder, matching: find.byType(ScaleTransition)),
+      findsNothing,
+    );
+    expect(
+      Theme.of(tester.element(dialogFinder)).dialogTheme.elevation,
+      equals(0),
+    );
     await tester.pumpAndSettle();
     expect(find.text(l10n.settingsLanguage), findsOneWidget);
     await tester.tap(find.widgetWithText(ChoiceChip, l10n.languageChinese));

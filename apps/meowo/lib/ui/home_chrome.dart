@@ -699,7 +699,7 @@ Future<void> showMeowoSettingsDialog(
   BuildContext context,
   WorkspaceController workspace,
 ) async {
-  workspace.syncGesturePrefsFromStorage();
+  workspace.syncGesturePrefsFromStorage(notify: false);
   await showMeowoDialog<void>(
     context: context,
     builder: (dialogContext) => ListenableBuilder(
@@ -799,7 +799,6 @@ Future<void> showMeowoSettingsDialog(
                         width: 0.85,
                       ),
                     ),
-                    clipBehavior: Clip.antiAlias,
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 12,
@@ -890,7 +889,7 @@ Future<void> showMeowoSettingsDialog(
                       horizontal: 10,
                       vertical: 8,
                     ),
-                    child: SelectableText(
+                    child: Text(
                       workspace.libraryRoot,
                       style: MeowoType.captionStyle(scheme.onSurfaceVariant),
                     ),
