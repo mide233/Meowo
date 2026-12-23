@@ -24,6 +24,94 @@ import 'tool_nibs.dart';
 /// [ReaderTopChrome] so switching tabs or modes never shifts the top chrome.
 const double kMeowoWorkspaceTopBarHeight = MeowoControl.topBarHeight;
 
+Widget _buildCompactEditorIcon({
+  Key? key,
+  required String tooltip,
+  required IconData icon,
+  Color? color,
+  required VoidCallback? onPressed,
+}) {
+  return IconButton(
+    key: key,
+    tooltip: tooltip,
+    visualDensity: VisualDensity.compact,
+    padding: EdgeInsets.zero,
+    constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+    onPressed: onPressed,
+    icon: Icon(icon, size: 19, color: color),
+  );
+}
+
+void _handlePageMoreMenuAction(String value, EditorScreenActions actions) {
+  switch (value) {
+    case 'add':
+      actions.onAddPage();
+    case 'duplicate':
+      actions.onDuplicatePage();
+    case 'background':
+      actions.onPickPageBackground();
+    case 'delete':
+      actions.onDeletePage();
+    case 'fit':
+      actions.onFitPage();
+  }
+}
+
+List<PopupMenuEntry<String>> _buildPageMoreMenuItems(
+  BuildContext context,
+  EditorController controller,
+  EditorScreenActions actions,
+) {
+  final l10n = context.l10n;
+  return [
+    PopupMenuItem(
+      value: 'add',
+      enabled: !controller.readOnly,
+      child: MeowoMenuRow(
+        icon: Icons.note_add_outlined,
+        label: l10n.addPage,
+      ),
+    ),
+    PopupMenuItem(
+      value: 'duplicate',
+      enabled: !controller.readOnly && !controller.isBookSourcePage,
+      child: MeowoMenuRow(
+        icon: Icons.content_copy_outlined,
+        label: l10n.duplicatePage,
+      ),
+    ),
+    PopupMenuItem(
+      value: 'background',
+      key: const ValueKey('page-more-background'),
+      enabled: !controller.readOnly && !controller.isBookSourcePage,
+      child: MeowoMenuRow(
+        icon: Icons.wallpaper_outlined,
+        label: l10n.pageBackground,
+      ),
+    ),
+    PopupMenuItem(
+      value: 'delete',
+      enabled:
+          !controller.readOnly &&
+          controller.pages.length > 1 &&
+          !controller.isBookSourcePage,
+      child: MeowoMenuRow(
+        icon: Icons.delete_outline,
+        label: l10n.deletePage,
+        destructive: true,
+      ),
+    ),
+    const PopupMenuDivider(),
+    PopupMenuItem(
+      value: 'fit',
+      child: MeowoMenuRow(
+        icon: Icons.fit_screen_outlined,
+        label: l10n.fitPage,
+      ),
+    ),
+  ];
+}
+
 class EditorScreenActions {
   const EditorScreenActions({
     required this.onBack,
@@ -1728,91 +1816,14 @@ class EditorBottomBar extends StatelessWidget {
             : MediaQuery.sizeOf(context).width;
         final wideDock = paneWidth >= 760;
 
-    Widget compactIcon({
-      Key? key,
-      required String tooltip,
-      required IconData icon,
-      Color? color,
-      required VoidCallback? onPressed,
-    }) {
-      return IconButton(
-        key: key,
-        tooltip: tooltip,
-        visualDensity: VisualDensity.compact,
-        padding: EdgeInsets.zero,
-        constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-        onPressed: onPressed,
-        icon: Icon(icon, size: 19, color: color),
-      );
-    }
-
     Widget buildPageMoreMenu() {
       return MeowoAnchoredMenuButton<String>(
         tooltip: l10n.more,
         icon: const Icon(Icons.more_horiz, size: 19),
         padding: EdgeInsets.zero,
         iconConstraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-        onSelected: (value) {
-          switch (value) {
-            case 'add':
-              actions.onAddPage();
-            case 'duplicate':
-              actions.onDuplicatePage();
-            case 'background':
-              actions.onPickPageBackground();
-            case 'delete':
-              actions.onDeletePage();
-            case 'fit':
-              actions.onFitPage();
-          }
-        },
-        itemBuilder: (context) => [
-          PopupMenuItem(
-            value: 'add',
-            enabled: !controller.readOnly,
-            child: MeowoMenuRow(
-              icon: Icons.note_add_outlined,
-              label: l10n.addPage,
-            ),
-          ),
-          PopupMenuItem(
-            value: 'duplicate',
-            enabled: !controller.readOnly && !controller.isBookSourcePage,
-            child: MeowoMenuRow(
-              icon: Icons.content_copy_outlined,
-              label: l10n.duplicatePage,
-            ),
-          ),
-          PopupMenuItem(
-            value: 'background',
-            key: const ValueKey('page-more-background'),
-            enabled: !controller.readOnly && !controller.isBookSourcePage,
-            child: MeowoMenuRow(
-              icon: Icons.wallpaper_outlined,
-              label: l10n.pageBackground,
-            ),
-          ),
-          PopupMenuItem(
-            value: 'delete',
-            enabled:
-                !controller.readOnly &&
-                controller.pages.length > 1 &&
-                !controller.isBookSourcePage,
-            child: MeowoMenuRow(
-              icon: Icons.delete_outline,
-              label: l10n.deletePage,
-              destructive: true,
-            ),
-          ),
-          const PopupMenuDivider(),
-          PopupMenuItem(
-            value: 'fit',
-            child: MeowoMenuRow(
-              icon: Icons.fit_screen_outlined,
-              label: l10n.fitPage,
-            ),
-          ),
-        ],
+        onSelected: (value) => _handlePageMoreMenuAction(value, actions),
+        itemBuilder: (context) => _buildPageMoreMenuItems(context, controller, actions),
       );
     }
 
@@ -2763,12 +2774,12 @@ class EditorBottomBar extends StatelessWidget {
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                compactIcon(
+                                _buildCompactEditorIcon(
                                   tooltip: l10n.infiniteResetOrigin,
                                   icon: Icons.my_location_outlined,
                                   onPressed: actions.onResetInfiniteOrigin,
                                 ),
-                                compactIcon(
+                                _buildCompactEditorIcon(
                                   tooltip: l10n.fitContent,
                                   icon: Icons.fit_screen_outlined,
                                   onPressed: actions.onFitInfiniteContent,
@@ -2776,7 +2787,7 @@ class EditorBottomBar extends StatelessWidget {
                                 if (controller.pageHasMindmapConnectors &&
                                     !controller.readOnly &&
                                     actions.onRelayoutMindmap != null)
-                                  compactIcon(
+                                  _buildCompactEditorIcon(
                                     key: const ValueKey(
                                       'infinite-relayout-mindmap',
                                     ),
@@ -2786,7 +2797,7 @@ class EditorBottomBar extends StatelessWidget {
                                   ),
                                 if (controller.pageHasMindmapConnectors &&
                                     actions.onStartMindmapPresentation != null)
-                                  compactIcon(
+                                  _buildCompactEditorIcon(
                                     key: const ValueKey(
                                       'infinite-present-mindmap',
                                     ),
@@ -2796,7 +2807,7 @@ class EditorBottomBar extends StatelessWidget {
                                         actions.onStartMindmapPresentation,
                                   ),
                                 if (actions.onToggleMinimap != null)
-                                  compactIcon(
+                                  _buildCompactEditorIcon(
                                     key: const ValueKey(
                                       'infinite-toggle-minimap',
                                     ),
@@ -2809,7 +2820,7 @@ class EditorBottomBar extends StatelessWidget {
                                         : null,
                                     onPressed: actions.onToggleMinimap,
                                   ),
-                                compactIcon(
+                                _buildCompactEditorIcon(
                                   key: const ValueKey('page-background-button'),
                                   tooltip: l10n.pageBackground,
                                   icon: Icons.wallpaper_outlined,
@@ -2823,7 +2834,7 @@ class EditorBottomBar extends StatelessWidget {
                         ),
                       ] else ...[
                         const SizedBox(width: 4),
-                        compactIcon(
+                        _buildCompactEditorIcon(
                           tooltip: l10n.previousPage,
                           icon: Icons.chevron_left,
                           onPressed: controller.previousSummary != null
@@ -2862,7 +2873,7 @@ class EditorBottomBar extends StatelessWidget {
                             ),
                           ),
                         ),
-                        compactIcon(
+                        _buildCompactEditorIcon(
                           tooltip: l10n.nextPage,
                           icon: Icons.chevron_right,
                           onPressed: controller.nextSummary != null
@@ -2870,7 +2881,7 @@ class EditorBottomBar extends StatelessWidget {
                               : null,
                         ),
                         if (!narrowPageBar && controller.meta.isBook)
-                          compactIcon(
+                          _buildCompactEditorIcon(
                             tooltip: l10n.bookSourceHint,
                             icon: Icons.info_outline,
                             onPressed: () =>
@@ -2879,7 +2890,7 @@ class EditorBottomBar extends StatelessWidget {
                         const Spacer(),
                         buildPageMoreMenu(),
                         if (!narrowPageBar)
-                          compactIcon(
+                          _buildCompactEditorIcon(
                             tooltip: l10n.fitPage,
                             icon: Icons.fit_screen_outlined,
                             onPressed: actions.onFitPage,
@@ -3608,35 +3619,17 @@ class EditorFloatingCornerPills extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final infinite = controller.kind == DocumentKind.infinite;
 
-    Widget compactIcon({
-      Key? key,
-      required String tooltip,
-      required IconData icon,
-      Color? color,
-      required VoidCallback? onPressed,
-    }) {
-      return IconButton(
-        key: key,
-        tooltip: tooltip,
-        visualDensity: VisualDensity.compact,
-        padding: EdgeInsets.zero,
-        constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-        onPressed: onPressed,
-        icon: Icon(icon, size: 19, color: color),
-      );
-    }
-
     final Widget trailingPill = _EditorGlassPill(
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (infinite) ...[
-            compactIcon(
+            _buildCompactEditorIcon(
               tooltip: l10n.infiniteResetOrigin,
               icon: Icons.my_location_outlined,
               onPressed: actions.onResetInfiniteOrigin,
             ),
-            compactIcon(
+            _buildCompactEditorIcon(
               tooltip: l10n.fitContent,
               icon: Icons.fit_screen_outlined,
               onPressed: actions.onFitInfiniteContent,
@@ -3644,7 +3637,7 @@ class EditorFloatingCornerPills extends StatelessWidget {
             if (controller.pageHasMindmapConnectors &&
                 !controller.readOnly &&
                 actions.onRelayoutMindmap != null)
-              compactIcon(
+              _buildCompactEditorIcon(
                 key: const ValueKey('infinite-relayout-mindmap'),
                 tooltip: l10n.mindmapRelayoutTree,
                 icon: Icons.account_tree_outlined,
@@ -3652,21 +3645,21 @@ class EditorFloatingCornerPills extends StatelessWidget {
               ),
             if (controller.pageHasMindmapConnectors &&
                 actions.onStartMindmapPresentation != null)
-              compactIcon(
+              _buildCompactEditorIcon(
                 key: const ValueKey('infinite-present-mindmap'),
                 tooltip: l10n.mindmapPresent,
                 icon: Icons.slideshow_outlined,
                 onPressed: actions.onStartMindmapPresentation,
               ),
             if (actions.onToggleMinimap != null)
-              compactIcon(
+              _buildCompactEditorIcon(
                 key: const ValueKey('infinite-toggle-minimap'),
                 tooltip: l10n.spatialMinimap,
                 icon: actions.minimapVisible ? Icons.map : Icons.map_outlined,
                 color: actions.minimapVisible ? scheme.primary : null,
                 onPressed: actions.onToggleMinimap,
               ),
-            compactIcon(
+            _buildCompactEditorIcon(
               key: const ValueKey('page-background-button'),
               tooltip: l10n.pageBackground,
               icon: Icons.wallpaper_outlined,
@@ -3693,69 +3686,10 @@ class EditorFloatingCornerPills extends StatelessWidget {
               ),
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(minWidth: 176, maxWidth: 240),
-              onSelected: (value) {
-                switch (value) {
-                  case 'add':
-                    actions.onAddPage();
-                  case 'duplicate':
-                    actions.onDuplicatePage();
-                  case 'background':
-                    actions.onPickPageBackground();
-                  case 'delete':
-                    actions.onDeletePage();
-                  case 'fit':
-                    actions.onFitPage();
-                }
-              },
-              itemBuilder: (context) => [
-                PopupMenuItem(
-                  value: 'add',
-                  enabled: !controller.readOnly,
-                  child: MeowoMenuRow(
-                    icon: Icons.note_add_outlined,
-                    label: l10n.addPage,
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 'duplicate',
-                  enabled: !controller.readOnly && !controller.isBookSourcePage,
-                  child: MeowoMenuRow(
-                    icon: Icons.content_copy_outlined,
-                    label: l10n.duplicatePage,
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 'background',
-                  key: const ValueKey('page-more-background'),
-                  enabled: !controller.readOnly && !controller.isBookSourcePage,
-                  child: MeowoMenuRow(
-                    icon: Icons.wallpaper_outlined,
-                    label: l10n.pageBackground,
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 'delete',
-                  enabled:
-                      !controller.readOnly &&
-                      controller.pages.length > 1 &&
-                      !controller.isBookSourcePage,
-                  child: MeowoMenuRow(
-                    icon: Icons.delete_outline,
-                    label: l10n.deletePage,
-                    destructive: true,
-                  ),
-                ),
-                const PopupMenuDivider(),
-                PopupMenuItem(
-                  value: 'fit',
-                  child: MeowoMenuRow(
-                    icon: Icons.fit_screen_outlined,
-                    label: l10n.fitPage,
-                  ),
-                ),
-              ],
+              onSelected: (value) => _handlePageMoreMenuAction(value, actions),
+              itemBuilder: (context) => _buildPageMoreMenuItems(context, controller, actions),
             ),
-            compactIcon(
+            _buildCompactEditorIcon(
               tooltip: l10n.fitPage,
               icon: Icons.fit_screen_outlined,
               onPressed: actions.onFitPage,
@@ -3783,7 +3717,7 @@ class EditorFloatingCornerPills extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          compactIcon(
+          _buildCompactEditorIcon(
             tooltip: l10n.previousPage,
             icon: Icons.chevron_left,
             onPressed: controller.previousSummary != null
@@ -3824,14 +3758,14 @@ class EditorFloatingCornerPills extends StatelessWidget {
               ),
             ),
           ),
-          compactIcon(
+          _buildCompactEditorIcon(
             tooltip: l10n.nextPage,
             icon: Icons.chevron_right,
             onPressed: controller.nextSummary != null
                 ? () => controller.turnPage(1)
                 : null,
           ),
-          compactIcon(
+          _buildCompactEditorIcon(
             key: const ValueKey('editor-doc-details-button'),
             tooltip: l10n.documentDetails,
             icon: Icons.info_outline,
