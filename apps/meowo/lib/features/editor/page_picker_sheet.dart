@@ -116,13 +116,28 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
       filteredCount++;
     }
     if (filteredIndex < 0) return;
+    if (filteredIndex == 0) {
+      if (_scrollController.hasClients && _scrollController.offset > 0) {
+        _scrollController.jumpTo(0.0);
+      }
+      _scrolledToCurrent = true;
+      return;
+    }
     final targetContext = _tileKeys['${_listView ? 'list' : 'grid'}:$currentId']?.currentContext;
     if (targetContext != null) {
+      final tileBox = targetContext.findRenderObject() as RenderBox?;
+      final viewBox = _viewKey.currentContext?.findRenderObject() as RenderBox?;
+      final alignment = (tileBox != null &&
+              viewBox != null &&
+              viewBox.size.height > 0 &&
+              tileBox.size.height >= viewBox.size.height - 12)
+          ? 0.0
+          : 0.5;
       _scrolledToCurrent = true;
       unawaited(
         Scrollable.ensureVisible(
           targetContext,
-          alignment: 0.5,
+          alignment: alignment,
           duration: const Duration(milliseconds: 1),
         ),
       );
@@ -135,16 +150,16 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
       }
       return;
     }
+    final shortViewport = MediaQuery.sizeOf(context).height < 520;
+    final padding = shortViewport ? 10.0 : 14.0;
     final double target;
     if (_listView) {
-      const padding = 14.0;
       const itemHeight = 92.0;
       const spacing = 10.0;
-      target =
-          padding +
-          filteredIndex * (itemHeight + spacing) +
-          itemHeight / 2 -
-          box.size.height / 2;
+      final rowTop = padding + filteredIndex * (itemHeight + spacing);
+      target = itemHeight >= box.size.height - 12
+          ? rowTop
+          : rowTop + itemHeight / 2 - box.size.height / 2;
     } else {
       final width = box.size.width;
       final columns = width < 420
@@ -152,17 +167,16 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
           : width < 700
           ? 3
           : 4;
-      const padding = 14.0;
-      const spacing = 12.0;
+      final spacing = shortViewport ? 8.0 : 12.0;
+      final aspectRatio = shortViewport ? 0.78 : 0.68;
       final cellWidth =
           (width - padding * 2 - spacing * (columns - 1)) / columns;
-      final cellHeight = cellWidth / 0.68;
+      final cellHeight = cellWidth / aspectRatio;
       final row = filteredIndex ~/ columns;
-      target =
-          padding +
-          row * (cellHeight + spacing) +
-          cellHeight / 2 -
-          box.size.height / 2;
+      final rowTop = padding + row * (cellHeight + spacing);
+      target = cellHeight >= box.size.height - 12
+          ? rowTop
+          : rowTop + cellHeight / 2 - box.size.height / 2;
     }
     final max = _scrollController.position.maxScrollExtent;
     _scrollController.jumpTo(target.clamp(0.0, max).toDouble());
@@ -815,12 +829,13 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                                   );
                               final itemCount =
                                   entries.length + (showEndDropTarget ? 1 : 0);
+                              final shortViewport = media.size.height < 520;
                               final Widget content;
                               if (_listView) {
                                 content = ListView.separated(
                                   key: _listKey,
                                   controller: _listScrollController,
-                                  padding: const EdgeInsets.all(14),
+                                  padding: EdgeInsets.all(shortViewport ? 10 : 14),
                                   itemCount: itemCount,
                                   separatorBuilder: (_, _) =>
                                       const SizedBox(height: 10),
@@ -843,13 +858,13 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                                 content = GridView.builder(
                                   key: _gridKey,
                                   controller: _gridScrollController,
-                                  padding: const EdgeInsets.all(14),
+                                  padding: EdgeInsets.all(shortViewport ? 10 : 14),
                                   gridDelegate:
                                       SliverGridDelegateWithFixedCrossAxisCount(
                                         crossAxisCount: columns,
-                                        mainAxisSpacing: 12,
-                                        crossAxisSpacing: 12,
-                                        childAspectRatio: 0.68,
+                                        mainAxisSpacing: shortViewport ? 8 : 12,
+                                        crossAxisSpacing: shortViewport ? 8 : 12,
+                                        childAspectRatio: shortViewport ? 0.78 : 0.68,
                                       ),
                                   itemCount: itemCount,
                                   itemBuilder: (context, gridIndex) {
@@ -984,8 +999,14 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
     if (widget.embedded) {
       // Compact, calm inspector header that keeps ~82% of the sidebar for
       // live page thumbnails & list rows instead of stacked form chrome.
+      final shortViewport = MediaQuery.sizeOf(context).height < 520;
       return Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
+        padding: EdgeInsets.fromLTRB(
+          12,
+          shortViewport ? 6 : 8,
+          10,
+          shortViewport ? 6 : 8,
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1129,7 +1150,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                   style: MeowoType.captionStyle(scheme.error),
                 ),
               ),
-            const SizedBox(height: 6),
+            SizedBox(height: shortViewport ? 4 : 6),
             Wrap(
               spacing: 5,
               runSpacing: 5,
@@ -1820,7 +1841,7 @@ class _PageTileState extends State<_PageTile> {
                                     vertical: 2,
                                   ),
                                   decoration: BoxDecoration(
-                                    color: scheme.surfaceContainerLow,
+                                    color: MeowoSurface.blockColor(scheme),
                                     borderRadius: BorderRadius.circular(8),
                                     border: Border.all(
                                       color: scheme.outlineVariant.withValues(
@@ -1976,7 +1997,13 @@ class _PageTileState extends State<_PageTile> {
                             const SizedBox(width: 2),
                             Text(
                               '${summary.annotationCount}',
-                              style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant),
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: scheme.onSurfaceVariant,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
                             ),
                           ],
                         ),
@@ -1997,7 +2024,10 @@ class _PageTileState extends State<_PageTile> {
                             pageToken,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w600),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
                           ),
                         ),
                       ),
@@ -2019,7 +2049,10 @@ class _PageTileState extends State<_PageTile> {
                             pageToken,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w600),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
                           ),
                         ),
                       ),

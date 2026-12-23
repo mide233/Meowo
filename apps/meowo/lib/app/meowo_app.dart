@@ -2136,16 +2136,14 @@ class _TabsBarState extends State<_TabsBar> {
           padding: EdgeInsetsDirectional.symmetric(
             horizontal: widget.showLibraryTab ? 6 : (wideLib ? 24 : 14),
           ),
-          decoration: widget.showLibraryTab
-              ? null
-              : BoxDecoration(
-                  border: Border(
-                    bottom: BorderSide(
-                      color: MeowoSurface.dividerColor(scheme),
-                      width: 0.8,
-                    ),
-                  ),
-                ),
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: MeowoSurface.dividerColor(scheme),
+                width: 0.8,
+              ),
+            ),
+          ),
           child: row,
         ),
       ),

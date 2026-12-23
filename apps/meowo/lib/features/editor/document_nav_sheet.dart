@@ -98,12 +98,16 @@ class DocumentNavPanel extends StatelessWidget {
     };
 
     final isRtl = Directionality.of(context) == TextDirection.rtl;
+    final shortViewport = MediaQuery.sizeOf(context).height < 520;
+    final segmentHeight = shortViewport ? 32.0 : MeowoControl.compactHeight;
     final content = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ConstrainedBox(
-            constraints: const BoxConstraints(
-              minHeight: MeowoControl.inspectorHeaderHeight,
+            constraints: BoxConstraints(
+              minHeight: shortViewport
+                  ? 38.0
+                  : MeowoControl.inspectorHeaderHeight,
             ),
             child: Padding(
               padding: const EdgeInsetsDirectional.fromSTEB(14, 0, 6, 0),
@@ -150,12 +154,12 @@ class DocumentNavPanel extends StatelessWidget {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            padding: EdgeInsets.fromLTRB(12, 0, 12, shortViewport ? 6 : 8),
             child: isBook
                 ? MeowoSegmentedControl<DocumentNavTab>(
                     value: effectiveTab,
                     onChanged: onTabChanged,
-                    height: MeowoControl.compactHeight,
+                    height: segmentHeight,
                     segments: [
                       MeowoSegment(
                         key: const ValueKey('nav-tab-pages'),
@@ -198,7 +202,7 @@ class DocumentNavPanel extends StatelessWidget {
                 ? MeowoSegmentedControl<DocumentNavTab>(
                     value: effectiveTab,
                     onChanged: onTabChanged,
-                    height: MeowoControl.compactHeight,
+                    height: segmentHeight,
                     segments: [
                       MeowoSegment(
                         key: const ValueKey('nav-tab-pages'),
@@ -219,7 +223,7 @@ class DocumentNavPanel extends StatelessWidget {
                 : MeowoSegmentedControl<DocumentNavTab>(
                     value: effectiveTab,
                     onChanged: onTabChanged,
-                    height: MeowoControl.compactHeight,
+                    height: segmentHeight,
                     segments: [
                       MeowoSegment(
                         key: const ValueKey('nav-tab-pages'),

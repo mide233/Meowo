@@ -1261,41 +1261,99 @@ class SelectionBar extends StatelessWidget {
                         }
                       },
                       itemBuilder: (context) => [
-                        PopupMenuItem(value: 'ballpoint', child: Text(l10n.brushBallpoint)),
-                        PopupMenuItem(value: 'fountain', child: Text(l10n.brushFountain)),
-                        PopupMenuItem(value: 'brush', child: Text(l10n.brushCalligraphy)),
-                        PopupMenuItem(value: 'marker', child: Text(l10n.brushMarker)),
-                        PopupMenuItem(value: 'pencil', child: Text(l10n.brushPencil)),
-                        PopupMenuItem(value: 'dashed', child: Text(l10n.brushDashed)),
-                        PopupMenuItem(value: 'tape', child: Text(l10n.brushTape)),
+                        PopupMenuItem(
+                          value: 'ballpoint',
+                          child: MeowoMenuRow(
+                            icon: _brushKindIcon(BrushKind.ballpoint),
+                            label: l10n.brushBallpoint,
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'fountain',
+                          child: MeowoMenuRow(
+                            icon: _brushKindIcon(BrushKind.fountain),
+                            label: l10n.brushFountain,
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'brush',
+                          child: MeowoMenuRow(
+                            icon: _brushKindIcon(BrushKind.brush),
+                            label: l10n.brushCalligraphy,
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'marker',
+                          child: MeowoMenuRow(
+                            icon: _brushKindIcon(BrushKind.marker),
+                            label: l10n.brushMarker,
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'pencil',
+                          child: MeowoMenuRow(
+                            icon: _brushKindIcon(BrushKind.pencil),
+                            label: l10n.brushPencil,
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'dashed',
+                          child: MeowoMenuRow(
+                            icon: _brushKindIcon(BrushKind.dashed),
+                            label: l10n.brushDashed,
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'tape',
+                          child: MeowoMenuRow(
+                            icon: _brushKindIcon(BrushKind.tape),
+                            label: l10n.brushTape,
+                          ),
+                        ),
                         const PopupMenuDivider(),
-                        const PopupMenuItem(value: 'w15', child: Text('1.5 pt')),
-                        const PopupMenuItem(value: 'w25', child: Text('2.5 pt')),
-                        const PopupMenuItem(value: 'w50', child: Text('5.0 pt')),
-                        const PopupMenuItem(value: 'w80', child: Text('8.0 pt')),
+                        const PopupMenuItem(
+                          value: 'w15',
+                          child: MeowoMenuRow(
+                            icon: Icons.line_weight,
+                            label: '1.5 pt',
+                          ),
+                        ),
+                        const PopupMenuItem(
+                          value: 'w25',
+                          child: MeowoMenuRow(
+                            icon: Icons.line_weight,
+                            label: '2.5 pt',
+                          ),
+                        ),
+                        const PopupMenuItem(
+                          value: 'w50',
+                          child: MeowoMenuRow(
+                            icon: Icons.line_weight,
+                            label: '5.0 pt',
+                          ),
+                        ),
+                        const PopupMenuItem(
+                          value: 'w80',
+                          child: MeowoMenuRow(
+                            icon: Icons.line_weight,
+                            label: '8.0 pt',
+                          ),
+                        ),
                         const PopupMenuDivider(),
                         PopupMenuItem(
                           key: const ValueKey('selection-convert-shape'),
                           value: 'toShape',
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.auto_fix_high, size: 17),
-                              const SizedBox(width: 8),
-                              Text(l10n.convertToShape),
-                            ],
+                          child: MeowoMenuRow(
+                            icon: Icons.auto_fix_high,
+                            label: l10n.convertToShape,
                           ),
                         ),
                         PopupMenuItem(
                           key: const ValueKey('selection-save-stamp'),
                           value: 'saveStamp',
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.auto_awesome_outlined, size: 17),
-                              const SizedBox(width: 8),
-                              Text(l10n.stampSaveSelection),
-                            ],
+                          child: MeowoMenuRow(
+                            icon: Icons.auto_awesome_outlined,
+                            label: l10n.stampSaveSelection,
                           ),
                         ),
                       ],
@@ -3607,18 +3665,27 @@ class EditorFloatingCornerPills extends StatelessWidget {
                 PopupMenuItem(
                   value: 'add',
                   enabled: !controller.readOnly,
-                  child: Text(l10n.addPage),
+                  child: MeowoMenuRow(
+                    icon: Icons.note_add_outlined,
+                    label: l10n.addPage,
+                  ),
                 ),
                 PopupMenuItem(
                   value: 'duplicate',
                   enabled: !controller.readOnly && !controller.isBookSourcePage,
-                  child: Text(l10n.duplicatePage),
+                  child: MeowoMenuRow(
+                    icon: Icons.content_copy_outlined,
+                    label: l10n.duplicatePage,
+                  ),
                 ),
                 PopupMenuItem(
                   value: 'background',
                   key: const ValueKey('page-more-background'),
                   enabled: !controller.readOnly && !controller.isBookSourcePage,
-                  child: Text(l10n.pageBackground),
+                  child: MeowoMenuRow(
+                    icon: Icons.wallpaper_outlined,
+                    label: l10n.pageBackground,
+                  ),
                 ),
                 PopupMenuItem(
                   value: 'delete',
@@ -3626,10 +3693,20 @@ class EditorFloatingCornerPills extends StatelessWidget {
                       !controller.readOnly &&
                       controller.pages.length > 1 &&
                       !controller.isBookSourcePage,
-                  child: Text(l10n.deletePage),
+                  child: MeowoMenuRow(
+                    icon: Icons.delete_outline,
+                    label: l10n.deletePage,
+                    destructive: true,
+                  ),
                 ),
                 const PopupMenuDivider(),
-                PopupMenuItem(value: 'fit', child: Text(l10n.fitPage)),
+                PopupMenuItem(
+                  value: 'fit',
+                  child: MeowoMenuRow(
+                    icon: Icons.fit_screen_outlined,
+                    label: l10n.fitPage,
+                  ),
+                ),
               ],
             ),
             compactIcon(
