@@ -87,6 +87,24 @@ class MeowoSelectionHeaderBar extends StatelessWidget {
     );
   }
 }
+/// Persistent top tab bar slot that reveals when tabs are present.
+class MeowoTopTabsReveal extends StatelessWidget {
+  const MeowoTopTabsReveal({super.key, required this.topTabsBar});
+
+  final Widget? topTabsBar;
+
+  @override
+  Widget build(BuildContext context) {
+    return MeowoReveal(
+      visible: topTabsBar != null,
+      slideOffset: const Offset(0, -0.25),
+      alignment: Alignment.topCenter,
+      enterDuration: Duration.zero,
+      child: topTabsBar ?? const SizedBox.shrink(),
+    );
+  }
+}
+
 /// Shared Meowo brand mark used consistently across Library, To Do, Memos,
 /// sheets, and sidebars.
 class MeowoLogo extends StatelessWidget {

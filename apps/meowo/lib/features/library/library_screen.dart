@@ -316,13 +316,7 @@ class LibraryScreenState extends State<LibraryScreen> {
     final mainColumn = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        MeowoReveal(
-          visible: widget.topTabsBar != null,
-          slideOffset: const Offset(0, -0.25),
-          alignment: Alignment.topCenter,
-          enterDuration: Duration.zero,
-          child: widget.topTabsBar ?? const SizedBox.shrink(),
-        ),
+        MeowoTopTabsReveal(topTabsBar: widget.topTabsBar),
         Expanded(child: _buildMain(context, wide: true)),
       ],
     );
@@ -352,13 +346,7 @@ class LibraryScreenState extends State<LibraryScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          MeowoReveal(
-            visible: widget.topTabsBar != null,
-            slideOffset: const Offset(0, -0.25),
-            alignment: Alignment.topCenter,
-            enterDuration: Duration.zero,
-            child: widget.topTabsBar ?? const SizedBox.shrink(),
-          ),
+          MeowoTopTabsReveal(topTabsBar: widget.topTabsBar),
           Expanded(child: _buildMain(context, wide: false)),
         ],
       ),

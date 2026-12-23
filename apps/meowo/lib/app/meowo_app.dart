@@ -2994,13 +2994,7 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  MeowoReveal(
-                    visible: widget.topTabsBar != null,
-                    slideOffset: const Offset(0, -0.25),
-                    alignment: Alignment.topCenter,
-                    enterDuration: Duration.zero,
-                    child: widget.topTabsBar ?? const SizedBox.shrink(),
-                  ),
+                  MeowoTopTabsReveal(topTabsBar: widget.topTabsBar),
                   Expanded(child: body),
                 ],
               ),
@@ -3033,13 +3027,7 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-          MeowoReveal(
-            visible: widget.topTabsBar != null,
-            slideOffset: const Offset(0, -0.25),
-            alignment: Alignment.topCenter,
-            enterDuration: Duration.zero,
-            child: widget.topTabsBar ?? const SizedBox.shrink(),
-          ),
+          MeowoTopTabsReveal(topTabsBar: widget.topTabsBar),
           if (widget.workspace.readOnly) const MeowoReadOnlyBanner(),
           // Shared persistent top bar + search pill: stay rock-steady across
           // Library / To Do / Memos transitions while only the page content
