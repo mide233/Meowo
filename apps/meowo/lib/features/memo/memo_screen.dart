@@ -37,6 +37,7 @@ class MemoScreen extends StatefulWidget {
     this.showWideSidebar = true,
     this.topContentInset = 0.0,
     this.topHeaderCollapseOffset,
+    this.bottomContentInset = 0.0,
   });
 
   final WorkspaceController workspace;
@@ -45,6 +46,7 @@ class MemoScreen extends StatefulWidget {
   final bool showWideSidebar;
   final double topContentInset;
   final ValueListenable<double>? topHeaderCollapseOffset;
+  final double bottomContentInset;
 
   @override
   State<MemoScreen> createState() => MemoScreenState();
@@ -61,16 +63,14 @@ class MemoScreenState extends State<MemoScreen> {
   Timer? _searchDebounce;
   bool _showFormatBar = false;
   bool _didInitialScroll = false;
-  bool _rediscoverDismissed = false;
-  String? _rediscoverMemoId;
   bool _selectionMode = false;
   final Set<String> _selectedIds = {};
   final Map<String, GlobalKey> _memoItemKeys = {};
   int _handledFocusGen = 0;
   String? _highlightedMemoId;
   Timer? _highlightTimer;
-  double _portraitPinnedHeaderHeight = 0.0;
-  final math.Random _rng = math.Random();
+  double _portraitPinnedHeaderHeight = 46.0;
+  double _portraitBottomBarHeight = 104.0;
   ThemeData? _cachedStyleTheme;
   MarkdownStyleSheet? _cachedBubbleStyleSheet;
   List<MemoItemModel>? _cachedTimelineMemos;
@@ -78,10 +78,6 @@ class MemoScreenState extends State<MemoScreen> {
   String? _cachedTimelineTodayLabel;
   String? _cachedTimelineYesterdayLabel;
   List<_TimelineEntry> _cachedTimelineEntries = const [];
-
-  static final RegExp _kRediscoverImgRe = RegExp(r'!\[[^\]]*\]\([^)]*\)');
-  static final RegExp _kRediscoverPunctRe = RegExp(r'[*_`#>-]+');
-  static final RegExp _kRediscoverSpaceRe = RegExp(r'\s+');
 
   MemoController get memoController => widget.workspace.memoController;
 
@@ -547,9 +543,11 @@ class MemoScreenState extends State<MemoScreen> {
     BuildContext context, {
     required List<MemoItemModel> selectedMemos,
     required bool wide,
+    bool floating = false,
   }) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
+    final isLight = scheme.brightness == Brightness.light;
     final hPad = _paneHPad(context, wide: wide);
     final hasSelection = selectedMemos.isNotEmpty;
     final shouldPin = selectedMemos.any((m) => !m.pinned);
@@ -580,10 +578,14 @@ class MemoScreenState extends State<MemoScreen> {
         key: const ValueKey('memo-batch-bar'),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         decoration: BoxDecoration(
-          color: MeowoSurface.cardColor(scheme),
+          color: floating
+              ? MeowoSurface.floatingColor(
+                  scheme,
+                ).withValues(alpha: isLight ? 0.94 : 0.92)
+              : MeowoSurface.cardColor(scheme),
           borderRadius: BorderRadius.circular(20),
           border: MeowoSurface.hairlineBorder(context, strong: true),
-          boxShadow: MeowoSurface.elevatedShadows(context),
+          boxShadow: MeowoSurface.elevatedShadows(context, floating: floating),
         ),
         child: MeowoHorizontalFade(
           fadeColor: MeowoSurface.cardColor(scheme),
@@ -876,9 +878,14 @@ class MemoScreenState extends State<MemoScreen> {
     );
   }
 
-  Widget _buildComposer(BuildContext context, {required bool wide}) {
+  Widget _buildComposer(
+    BuildContext context, {
+    required bool wide,
+    bool floating = false,
+  }) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
+    final isLight = scheme.brightness == Brightness.light;
     final hPad = _paneHPad(context, wide: wide);
     final shortViewport = MediaQuery.sizeOf(context).height < 520;
     final btnConstraints = BoxConstraints(
@@ -900,10 +907,14 @@ class MemoScreenState extends State<MemoScreen> {
           shortViewport ? 4 : 8,
         ),
         decoration: BoxDecoration(
-          color: MeowoSurface.cardColor(scheme),
+          color: floating
+              ? MeowoSurface.floatingColor(
+                  scheme,
+                ).withValues(alpha: isLight ? 0.94 : 0.92)
+              : MeowoSurface.cardColor(scheme),
           borderRadius: BorderRadius.circular(22),
           border: MeowoSurface.hairlineBorder(context, strong: true),
-          boxShadow: MeowoSurface.elevatedShadows(context),
+          boxShadow: MeowoSurface.elevatedShadows(context, floating: floating),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1330,158 +1341,24 @@ class MemoScreenState extends State<MemoScreen> {
                 memoController.selectedTag != null)
             ? const SizedBox(height: 4)
             : const SizedBox.shrink();
-        final rediscoverWidget = Builder(
-          builder: (context) {
-            final showRediscover =
-                !_rediscoverDismissed &&
-                MediaQuery.viewInsetsOf(context).bottom == 0 &&
-                memos.length >= 3 &&
-                memoController.query.isEmpty &&
-                memoController.selectedTag == null &&
-                !memoController.pinnedOnly;
-            final textMemos = showRediscover
-                ? [
-                    for (final item in memos)
-                      if (item.basicMarkdown.trim().isNotEmpty ||
-                          item.detailMarkdown.trim().isNotEmpty)
-                        item,
-                  ]
-                : const <MemoItemModel>[];
-            final visible = showRediscover && textMemos.isNotEmpty;
-            Widget card = const SizedBox.shrink();
-            if (visible) {
-              final current = textMemos
-                  .where((item) => item.id == _rediscoverMemoId)
-                  .firstOrNull;
-              final m =
-                  current ?? textMemos[DateTime.now().day % textMemos.length];
-              _rediscoverMemoId = m.id;
-              final rawText = m.basicMarkdown.trim().isNotEmpty
-                  ? m.basicMarkdown.trim()
-                  : m.detailMarkdown.trim();
-              final previewText = rawText
-                  .replaceAll(_kRediscoverImgRe, '')
-                  .replaceAll(_kRediscoverPunctRe, ' ')
-                  .replaceAll(_kRediscoverSpaceRe, ' ')
-                  .trim();
-              card = Padding(
-                padding: EdgeInsets.fromLTRB(hPad, 2, hPad, 6),
-                child: Material(
-                  key: const ValueKey('memo-rediscover-card'),
-                  color: scheme.secondaryContainer.withValues(alpha: 0.42),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(MeowoRadius.md),
-                    side: BorderSide(
-                      color: scheme.primary.withValues(alpha: 0.22),
-                      width: 0.85,
-                    ),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: () => _openDetail(m),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 6, 4, 8),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Row(
-                            children: [
-                              Icon(
-                                Icons.auto_awesome_outlined,
-                                size: 15,
-                                color: scheme.primary,
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                l10n.memoRediscoverTitle,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: scheme.primary,
-                                ),
-                              ),
-                              const Spacer(),
-                              IconButton(
-                                key: const ValueKey(
-                                  'memo-rediscover-shuffle',
-                                ),
-                                tooltip: l10n.memoRediscoverShuffle,
-                                visualDensity: VisualDensity.compact,
-                                constraints: const BoxConstraints(
-                                  minWidth: 32,
-                                  minHeight: 32,
-                                ),
-                                padding: EdgeInsets.zero,
-                                onPressed: () {
-                                  if (textMemos.length <= 1) return;
-                                  final others = textMemos
-                                      .where((x) => x.id != m.id)
-                                      .toList();
-                                  setState(() {
-                                    _rediscoverMemoId =
-                                        others[_rng.nextInt(others.length)].id;
-                                  });
-                                },
-                                icon: const Icon(
-                                  Icons.shuffle_rounded,
-                                  size: 16,
-                                ),
-                              ),
-                              IconButton(
-                                key: const ValueKey(
-                                  'memo-rediscover-close',
-                                ),
-                                tooltip: l10n.close,
-                                visualDensity: VisualDensity.compact,
-                                constraints: const BoxConstraints(
-                                  minWidth: 32,
-                                  minHeight: 32,
-                                ),
-                                padding: EdgeInsets.zero,
-                                onPressed: () => setState(
-                                  () => _rediscoverDismissed = true,
-                                ),
-                                icon: const Icon(
-                                  Icons.close_rounded,
-                                  size: 16,
-                                ),
-                              ),
-                            ],
-                          ),
-                          Text(
-                            previewText.isNotEmpty ? previewText : rawText,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: MeowoType.bodyStyle(
-                              scheme.onSurface,
-                            ).copyWith(height: 1.4),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            }
-            return MeowoReveal(
-              visible: visible,
-              slideOffset: const Offset(0, -0.18),
-              alignment: Alignment.topCenter,
-              child: card,
-            );
-          },
-        );
+        final usePortraitImmersiveBottom = !wide && !widget.showPortraitChrome;
+        final pageColor = MeowoSurface.pageColor(scheme);
         final listTopPad =
             (shortViewport ? 2.0 : 4.0) +
             (usePortraitOverlayHeader
                 ? widget.topContentInset + _portraitPinnedHeaderHeight
                 : 0.0);
+        final listBottomPad = usePortraitImmersiveBottom
+            ? _portraitBottomBarHeight + widget.bottomContentInset + 10.0
+            : (shortViewport ? 8.0 : 16.0);
         final mainFeedContent = memos.isEmpty
             ? Padding(
                 padding: EdgeInsets.only(
                   top: usePortraitOverlayHeader
                       ? widget.topContentInset + _portraitPinnedHeaderHeight
+                      : 0.0,
+                  bottom: usePortraitImmersiveBottom
+                      ? _portraitBottomBarHeight + widget.bottomContentInset
                       : 0.0,
                 ),
                 child: Center(
@@ -1526,7 +1403,7 @@ class MemoScreenState extends State<MemoScreen> {
                   hPad,
                   listTopPad,
                   hPad,
-                  shortViewport ? 8 : 16,
+                  listBottomPad,
                 ),
                 itemCount: entries.length + (memoController.hasMore ? 1 : 0),
                 itemBuilder: (context, rawIndex) {
@@ -1786,69 +1663,136 @@ class MemoScreenState extends State<MemoScreen> {
                 selectionHeaderWidget,
                 tagStripWidget,
                 tagStripSpacer,
-                rediscoverWidget,
               ],
               Expanded(
-                child: usePortraitOverlayHeader
+                child: (usePortraitOverlayHeader || usePortraitImmersiveBottom)
                     ? Stack(
                         fit: StackFit.expand,
                         children: [
                           mainFeedContent,
-                          Positioned(
-                            top: 0,
-                            left: 0,
-                            right: 0,
-                            child: ValueListenableBuilder<double>(
-                              valueListenable:
-                                  widget.topHeaderCollapseOffset ??
-                                  _kZeroHeaderCollapse,
-                              child: MeowoHeightReporter(
-                                onHeightChanged: (h) {
-                                  if (!mounted ||
-                                      (h - _portraitPinnedHeaderHeight).abs() <=
-                                          0.5) {
-                                    return;
-                                  }
-                                  setState(
-                                    () => _portraitPinnedHeaderHeight = h,
+                          if (usePortraitOverlayHeader)
+                            Positioned(
+                              top: 0,
+                              left: 0,
+                              right: 0,
+                              child: ValueListenableBuilder<double>(
+                                valueListenable:
+                                    widget.topHeaderCollapseOffset ??
+                                    _kZeroHeaderCollapse,
+                                child: MeowoHeightReporter(
+                                  onHeightChanged: (h) {
+                                    if (!mounted ||
+                                        (h - _portraitPinnedHeaderHeight)
+                                                .abs() <=
+                                            0.5) {
+                                      return;
+                                    }
+                                    setState(
+                                      () => _portraitPinnedHeaderHeight = h,
+                                    );
+                                  },
+                                  child: ColoredBox(
+                                    color: pageColor,
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        subheaderRow!,
+                                        selectionHeaderWidget,
+                                        tagStripWidget,
+                                        tagStripSpacer,
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                builder: (context, collapsePx, child) {
+                                  final dy =
+                                      (widget.topContentInset - collapsePx)
+                                          .clamp(0.0, widget.topContentInset);
+                                  return Transform.translate(
+                                    offset: Offset(0, dy),
+                                    child: child,
                                   );
                                 },
-                                child: ColoredBox(
-                                  color: MeowoSurface.pageColor(scheme),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      subheaderRow!,
-                                      selectionHeaderWidget,
-                                      tagStripWidget,
-                                      tagStripSpacer,
-                                      rediscoverWidget,
-                                    ],
+                              ),
+                            ),
+                          if (usePortraitImmersiveBottom) ...[
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              bottom: 0,
+                              height:
+                                  _portraitBottomBarHeight +
+                                  widget.bottomContentInset +
+                                  20.0,
+                              child: IgnorePointer(
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: [
+                                        pageColor.withValues(alpha: 0.0),
+                                        pageColor.withValues(alpha: 0.58),
+                                        pageColor.withValues(alpha: 0.90),
+                                      ],
+                                      stops: const [0.0, 0.55, 1.0],
+                                    ),
                                   ),
                                 ),
                               ),
-                              builder: (context, collapsePx, child) {
-                                final dy = (widget.topContentInset - collapsePx)
-                                    .clamp(0.0, widget.topContentInset);
-                                return Transform.translate(
-                                  offset: Offset(0, dy),
-                                  child: child,
-                                );
-                              },
                             ),
-                          ),
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              bottom: widget.bottomContentInset,
+                              child: MeowoHeightReporter(
+                                onHeightChanged: (h) {
+                                  if (!mounted ||
+                                      (h - _portraitBottomBarHeight).abs() <=
+                                          0.5) {
+                                    return;
+                                  }
+                                  final wasNearBottom =
+                                      _scroll.hasClients &&
+                                      (_scroll.position.maxScrollExtent -
+                                              _scroll.position.pixels) <=
+                                          64.0;
+                                  setState(() => _portraitBottomBarHeight = h);
+                                  if (wasNearBottom) {
+                                    WidgetsBinding.instance
+                                        .addPostFrameCallback(
+                                          (_) => _scrollToBottom(jump: true),
+                                        );
+                                  }
+                                },
+                                child: _selectionMode
+                                    ? _buildBatchActionBar(
+                                        context,
+                                        selectedMemos: selectedMemos,
+                                        wide: wide,
+                                        floating: true,
+                                      )
+                                    : _buildComposer(
+                                        context,
+                                        wide: wide,
+                                        floating: true,
+                                      ),
+                              ),
+                            ),
+                          ],
                         ],
                       )
                     : mainFeedContent,
               ),
-              if (_selectionMode)
-                _buildBatchActionBar(
-                  context,
-                  selectedMemos: selectedMemos,
-                  wide: wide,
-                )
-              else
-                _buildComposer(context, wide: wide),
+              if (!usePortraitImmersiveBottom)
+                if (_selectionMode)
+                  _buildBatchActionBar(
+                    context,
+                    selectedMemos: selectedMemos,
+                    wide: wide,
+                  )
+                else
+                  _buildComposer(context, wide: wide),
             ],
           ),
         );

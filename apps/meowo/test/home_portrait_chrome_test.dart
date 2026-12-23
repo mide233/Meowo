@@ -64,7 +64,7 @@ void main() {
   }
 
   testWidgets(
-    'Portrait Library extends behind floating nav bar while To Do and Memo sit above it',
+    'Portrait Library, To Do, and Memo all extend behind floating nav bar while inputs float above it',
     (tester) async {
       setPortraitPhone(tester);
       final harness = (await tester.runAsync(createHarness))!;
@@ -83,12 +83,20 @@ void main() {
       await tester.tap(find.text('To Do'));
       await tester.pumpAndSettle();
       final todoRect = tester.getRect(find.byType(TodoScreen));
-      expect(todoRect.bottom, lessThanOrEqualTo(navRect.top + 0.5));
+      final quickAddRect = tester.getRect(
+        find.byKey(const ValueKey('todo-quick-add-input')),
+      );
+      expect(todoRect.bottom, equals(915.0));
+      expect(quickAddRect.bottom, lessThanOrEqualTo(navRect.top + 0.5));
 
       await tester.tap(find.text('Memos'));
       await tester.pumpAndSettle();
       final memoRect = tester.getRect(find.byType(MemoScreen));
-      expect(memoRect.bottom, lessThanOrEqualTo(navRect.top + 0.5));
+      final composerRect = tester.getRect(
+        find.byKey(const ValueKey('memo-composer-input')),
+      );
+      expect(memoRect.bottom, equals(915.0));
+      expect(composerRect.bottom, lessThanOrEqualTo(navRect.top + 0.5));
     },
   );
 
@@ -114,6 +122,15 @@ void main() {
       await tester.drag(scrollView, const Offset(0, -260));
       await tester.pumpAndSettle();
       expect(isSearchCollapsed(tester), isTrue);
+
+      final topBarRect = tester.getRect(
+        find.byKey(const ValueKey('home-shared-top-bar')),
+      );
+      final libActionRect = tester.getRect(
+        find.byKey(const ValueKey('library-heading-selector')),
+      );
+      expect(libActionRect.top, greaterThanOrEqualTo(topBarRect.bottom - 1.0));
+      expect(libActionRect.top, lessThan(topBarRect.bottom + 24.0));
 
       await tester.drag(scrollView, const Offset(0, 200));
       await tester.pumpAndSettle();
@@ -214,6 +231,15 @@ void main() {
       await tester.pumpAndSettle();
       expect(isSearchCollapsed(tester), isTrue);
 
+      final topBarRect = tester.getRect(
+        find.byKey(const ValueKey('home-shared-top-bar')),
+      );
+      final todoActionRect = tester.getRect(
+        find.byKey(const ValueKey('todo-heading-selector')),
+      );
+      expect(todoActionRect.top, greaterThanOrEqualTo(topBarRect.bottom - 1.0));
+      expect(todoActionRect.top, lessThan(topBarRect.bottom + 24.0));
+
       await tester.drag(scrollView, const Offset(0, 200));
       await tester.pumpAndSettle();
       expect(isSearchExpanded(tester), isTrue);
@@ -234,6 +260,26 @@ void main() {
       await tester.tap(find.text('Memos'));
       await tester.pumpAndSettle();
       expect(isSearchExpanded(tester), isTrue);
+      expect(find.byKey(const ValueKey('memo-rediscover-card')), findsNothing);
+
+      final listView = find.descendant(
+        of: find.byType(MemoScreen),
+        matching: find.byType(ListView),
+      );
+      await tester.drag(listView.first, const Offset(0, 260));
+      await tester.pumpAndSettle();
+      await tester.drag(listView.first, const Offset(0, -260));
+      await tester.pumpAndSettle();
+      expect(isSearchCollapsed(tester), isTrue);
+
+      final topBarRect = tester.getRect(
+        find.byKey(const ValueKey('home-shared-top-bar')),
+      );
+      final memoActionRect = tester.getRect(
+        find.byKey(const ValueKey('memo-select-toggle')),
+      );
+      expect(memoActionRect.top, greaterThanOrEqualTo(topBarRect.bottom - 1.0));
+      expect(memoActionRect.top, lessThan(topBarRect.bottom + 24.0));
     },
   );
 

@@ -54,7 +54,7 @@ void main() {
       expect(stroke.brush, BrushKind.tape);
     });
 
-    testWidgets('MemoScreen shows Rediscover resurface card with >=3 memos and supports shuffle & dismiss', (tester) async {
+    testWidgets('MemoScreen omits Rediscover resurface card even with >=3 memos', (tester) async {
       final harness = await tester.runAsync(createHarness);
       addTearDown(() async {
         await tester.runAsync(harness!.dispose);
@@ -70,13 +70,6 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const ValueKey('memo-rediscover-card')), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('memo-rediscover-shuffle')));
-      await tester.pump();
-      expect(find.byKey(const ValueKey('memo-rediscover-card')), findsOneWidget);
-
-      await tester.tap(find.byKey(const ValueKey('memo-rediscover-close')));
-      await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('memo-rediscover-card')), findsNothing);
     });
   });

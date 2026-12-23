@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -35,6 +36,7 @@ class LibraryScreen extends StatefulWidget {
     this.showWideSidebar = true,
     this.openLocationsSignal,
     this.topContentInset = 0.0,
+    this.topHeaderCollapseOffset,
     this.bottomContentInset = 0.0,
   });
 
@@ -44,11 +46,14 @@ class LibraryScreen extends StatefulWidget {
   final bool showWideSidebar;
   final Listenable? openLocationsSignal;
   final double topContentInset;
+  final ValueListenable<double>? topHeaderCollapseOffset;
   final double bottomContentInset;
 
   @override
   State<LibraryScreen> createState() => LibraryScreenState();
 }
+
+final ValueNotifier<double> _kZeroLibHeaderCollapse = ValueNotifier<double>(0.0);
 
 class LibraryScreenState extends State<LibraryScreen> {
   final _search = TextEditingController();
@@ -65,6 +70,7 @@ class LibraryScreenState extends State<LibraryScreen> {
   int _destDirection = 1;
   bool _lastListView = false;
   DateTime? _destEntranceCutoff;
+  double _portraitPinnedHeaderHeight = 52.0;
 
   WorkspaceController get workspace => widget.workspace;
 
@@ -850,60 +856,56 @@ class LibraryScreenState extends State<LibraryScreen> {
     final destKey = _loadedDestKey;
     final docs = workspace.documents;
 
-    final destinationSlivers = <Widget>[
-      if (widget.topContentInset > 0)
-        SliverToBoxAdapter(child: SizedBox(height: widget.topContentInset)),
+    final usePortraitOverlayHeader =
+        !widget.showPortraitChrome && widget.topContentInset > 0;
+    final pinnedHeaderWidgets = <Widget>[
       if (workspace.loadedFolderId != null && !_selecting)
-        SliverToBoxAdapter(
-          child: _buildFolderHeaderBar(context, wide: false),
-        ),
-      SliverToBoxAdapter(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
-          child: Row(
-            children: [
-              Expanded(
-                child: Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: MeowoPressScale(
-                    child: Material(
-                      color: Colors.transparent,
+        _buildFolderHeaderBar(context, wide: false),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
+        child: Row(
+          children: [
+            Expanded(
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: MeowoPressScale(
+                  child: Material(
+                    color: Colors.transparent,
+                    borderRadius: BorderRadius.circular(MeowoRadius.sm),
+                    child: InkWell(
+                      key: const ValueKey('library-heading-selector'),
                       borderRadius: BorderRadius.circular(MeowoRadius.sm),
-                      child: InkWell(
-                        key: const ValueKey('library-heading-selector'),
-                        borderRadius: BorderRadius.circular(MeowoRadius.sm),
-                        onTap: _openLocationsSheet,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 4,
-                            vertical: 3,
-                          ),
-                          child: _LibraryHeaderAxisSwitcher(
-                            valueKey: 'narrow-hdr-$destKey-$title',
-                            direction: _destDirection,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    '$title · ${docCountText(l10n, count)}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: MeowoType.labelStyle(
-                                      scheme.onSurface,
-                                      weight: FontWeight.w600,
-                                      tabularFigures: true,
-                                    ),
+                      onTap: _openLocationsSheet,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 3,
+                        ),
+                        child: _LibraryHeaderAxisSwitcher(
+                          valueKey: 'narrow-hdr-$destKey-$title',
+                          direction: _destDirection,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  '$title · ${docCountText(l10n, count)}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: MeowoType.labelStyle(
+                                    scheme.onSurface,
+                                    weight: FontWeight.w600,
+                                    tabularFigures: true,
                                   ),
                                 ),
-                                const SizedBox(width: 2),
-                                Icon(
-                                  Icons.keyboard_arrow_down_rounded,
-                                  size: MeowoIconSize.sm,
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                              ],
-                            ),
+                              ),
+                              const SizedBox(width: 2),
+                              Icon(
+                                Icons.keyboard_arrow_down_rounded,
+                                size: MeowoIconSize.sm,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -911,49 +913,57 @@ class LibraryScreenState extends State<LibraryScreen> {
                   ),
                 ),
               ),
-              _sortButton(context),
-              _viewToggleButton(context),
-              _selectButton(context),
-              if (!workspace.readOnly &&
-                  workspace.loadedFilter != LibraryFilter.trash) ...[
-                const SizedBox(width: 4),
-                _newButton(context, compact: true),
-                const SizedBox(width: 4),
-                _importButton(context, compact: true),
-              ],
+            ),
+            _sortButton(context),
+            _viewToggleButton(context),
+            _selectButton(context),
+            if (!workspace.readOnly &&
+                workspace.loadedFilter != LibraryFilter.trash) ...[
+              const SizedBox(width: 4),
+              _newButton(context, compact: true),
+              const SizedBox(width: 4),
+              _importButton(context, compact: true),
             ],
+          ],
+        ),
+      ),
+      MeowoReveal(
+        visible:
+            workspace.loadedFilter == LibraryFilter.trash &&
+            !_selecting &&
+            !workspace.readOnly &&
+            docs.isNotEmpty,
+        slideOffset: const Offset(0, -0.12),
+        alignment: Alignment.topCenter,
+        child: _buildTrashAction(context, wide: false),
+      ),
+      MeowoReveal(
+        visible: _selecting,
+        slideOffset: const Offset(0, -0.12),
+        alignment: Alignment.topCenter,
+        child: _buildSelectionSection(context, wide: false),
+      ),
+      MeowoReveal(
+        visible: workspace.error != null,
+        slideOffset: const Offset(0, -0.12),
+        alignment: Alignment.topCenter,
+        child: _buildErrorBanner(context, wide: false),
+      ),
+    ];
+
+    final destinationSlivers = <Widget>[
+      if (usePortraitOverlayHeader)
+        SliverToBoxAdapter(
+          child: SizedBox(
+            height: widget.topContentInset + _portraitPinnedHeaderHeight + 4.0,
           ),
-        ),
-      ),
-      SliverToBoxAdapter(
-        child: MeowoReveal(
-          visible:
-              workspace.loadedFilter == LibraryFilter.trash &&
-              !_selecting &&
-              !workspace.readOnly &&
-              docs.isNotEmpty,
-          slideOffset: const Offset(0, -0.12),
-          alignment: Alignment.topCenter,
-          child: _buildTrashAction(context, wide: false),
-        ),
-      ),
-      SliverToBoxAdapter(
-        child: MeowoReveal(
-          visible: _selecting,
-          slideOffset: const Offset(0, -0.12),
-          alignment: Alignment.topCenter,
-          child: _buildSelectionSection(context, wide: false),
-        ),
-      ),
-      SliverToBoxAdapter(
-        child: MeowoReveal(
-          visible: workspace.error != null,
-          slideOffset: const Offset(0, -0.12),
-          alignment: Alignment.topCenter,
-          child: _buildErrorBanner(context, wide: false),
-        ),
-      ),
-      const SliverToBoxAdapter(child: SizedBox(height: 8)),
+        )
+      else ...[
+        if (widget.topContentInset > 0)
+          SliverToBoxAdapter(child: SizedBox(height: widget.topContentInset)),
+        for (final w in pinnedHeaderWidgets) SliverToBoxAdapter(child: w),
+        const SliverToBoxAdapter(child: SizedBox(height: 8)),
+      ],
     ];
 
     Widget scrollBody;
@@ -1076,10 +1086,56 @@ class LibraryScreenState extends State<LibraryScreen> {
           ),
         ],
         Expanded(
-          child: _LibraryDestinationSwitcher(
-            direction: _destDirection,
-            child: scrollBody,
-          ),
+          child: usePortraitOverlayHeader
+              ? Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    _LibraryDestinationSwitcher(
+                      direction: _destDirection,
+                      child: scrollBody,
+                    ),
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      child: ValueListenableBuilder<double>(
+                        valueListenable:
+                            widget.topHeaderCollapseOffset ??
+                            _kZeroLibHeaderCollapse,
+                        child: MeowoHeightReporter(
+                          onHeightChanged: (h) {
+                            if (!mounted ||
+                                (h - _portraitPinnedHeaderHeight).abs() <=
+                                    0.5) {
+                              return;
+                            }
+                            setState(() => _portraitPinnedHeaderHeight = h);
+                          },
+                          child: ColoredBox(
+                            color: MeowoSurface.pageColor(scheme),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: pinnedHeaderWidgets,
+                            ),
+                          ),
+                        ),
+                        builder: (context, collapsePx, child) {
+                          final dy = (widget.topContentInset - collapsePx)
+                              .clamp(0.0, widget.topContentInset);
+                          return Transform.translate(
+                            offset: Offset(0, dy),
+                            child: child,
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                )
+              : _LibraryDestinationSwitcher(
+                  direction: _destDirection,
+                  child: scrollBody,
+                ),
         ),
       ],
     );

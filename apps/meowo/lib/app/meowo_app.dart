@@ -2889,6 +2889,9 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
               showWideSidebar: !widget.wide,
               openLocationsSignal: _libraryLocationsSignal,
               topContentInset: portraitTopInset,
+              topHeaderCollapseOffset: sharedPortraitChrome
+                  ? _searchCollapsePx
+                  : null,
               bottomContentInset: portraitBottomClearance,
             ),
           ),
@@ -2899,16 +2902,17 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
             child: NotificationListener<Notification>(
               onNotification: (n) =>
                   _handleTabNotification(HomeSection.todo, n),
-              child: Padding(
-                padding: EdgeInsets.only(bottom: portraitBottomClearance),
-                child: TodoScreen(
-                  key: _todoKey,
-                  workspace: widget.workspace,
-                  showPortraitChrome: !sharedPortraitChrome,
-                  showWideSidebar: !widget.wide,
-                  openListsSignal: _todoListsSignal,
-                  topContentInset: portraitTopInset,
-                ),
+              child: TodoScreen(
+                key: _todoKey,
+                workspace: widget.workspace,
+                showPortraitChrome: !sharedPortraitChrome,
+                showWideSidebar: !widget.wide,
+                openListsSignal: _todoListsSignal,
+                topContentInset: portraitTopInset,
+                topHeaderCollapseOffset: sharedPortraitChrome
+                    ? _searchCollapsePx
+                    : null,
+                bottomContentInset: portraitBottomClearance,
               ),
             ),
           )
@@ -2920,18 +2924,16 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
             child: NotificationListener<Notification>(
               onNotification: (n) =>
                   _handleTabNotification(HomeSection.memo, n),
-              child: Padding(
-                padding: EdgeInsets.only(bottom: portraitBottomClearance),
-                child: MemoScreen(
-                  key: _memoKey,
-                  workspace: widget.workspace,
-                  showPortraitChrome: !sharedPortraitChrome,
-                  showWideSidebar: !widget.wide,
-                  topContentInset: portraitTopInset,
-                  topHeaderCollapseOffset: sharedPortraitChrome
-                      ? _searchCollapsePx
-                      : null,
-                ),
+              child: MemoScreen(
+                key: _memoKey,
+                workspace: widget.workspace,
+                showPortraitChrome: !sharedPortraitChrome,
+                showWideSidebar: !widget.wide,
+                topContentInset: portraitTopInset,
+                topHeaderCollapseOffset: sharedPortraitChrome
+                    ? _searchCollapsePx
+                    : null,
+                bottomContentInset: portraitBottomClearance,
               ),
             ),
           )

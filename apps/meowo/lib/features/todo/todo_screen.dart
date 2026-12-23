@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -40,6 +41,8 @@ class TodoScreen extends StatefulWidget {
     this.showWideSidebar = true,
     this.openListsSignal,
     this.topContentInset = 0.0,
+    this.topHeaderCollapseOffset,
+    this.bottomContentInset = 0.0,
   });
 
   final WorkspaceController workspace;
@@ -48,10 +51,14 @@ class TodoScreen extends StatefulWidget {
   final bool showWideSidebar;
   final Listenable? openListsSignal;
   final double topContentInset;
+  final ValueListenable<double>? topHeaderCollapseOffset;
+  final double bottomContentInset;
 
   @override
   State<TodoScreen> createState() => TodoScreenState();
 }
+
+final ValueNotifier<double> _kZeroTodoHeaderCollapse = ValueNotifier<double>(0.0);
 
 class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
   final TextEditingController _quickAdd = TextEditingController();
@@ -66,6 +73,8 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
   bool _selectionMode = false;
   final Set<String> _selectedIds = {};
   late String _lastObservedDay;
+  double _portraitPinnedHeaderHeight = 88.0;
+  double _portraitBottomBarHeight = 76.0;
   bool get _showEmbeddedView => todo.showEmbeddedTasks;
   set _showEmbeddedView(bool value) => todo.setShowEmbeddedTasks(value);
   List<EmbeddedMarkdownTask> _allEmbeddedTasks = const [];
@@ -1175,10 +1184,15 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     return MediaQuery.sizeOf(context).width < 960 ? 16 : 28;
   }
 
-  Widget _buildQuickAddBar(BuildContext context, {required bool wide}) {
+  Widget _buildQuickAddBar(
+    BuildContext context, {
+    required bool wide,
+    bool floating = false,
+  }) {
     if (todo.readOnly) return const SizedBox.shrink();
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
+    final isLight = scheme.brightness == Brightness.light;
     final today = todo.today;
     final hPad = _paneHPad(context, wide: wide);
     final showOptions =
@@ -1192,10 +1206,14 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
       child: Container(
         padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
         decoration: BoxDecoration(
-          color: MeowoSurface.cardColor(scheme),
+          color: floating
+              ? MeowoSurface.floatingColor(
+                  scheme,
+                ).withValues(alpha: isLight ? 0.94 : 0.92)
+              : MeowoSurface.cardColor(scheme),
           borderRadius: BorderRadius.circular(22),
           border: MeowoSurface.hairlineBorder(context, strong: true),
-          boxShadow: MeowoSurface.elevatedShadows(context),
+          boxShadow: MeowoSurface.elevatedShadows(context, floating: floating),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1857,9 +1875,11 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     required List<TodoItemModel> selectedItems,
     required String today,
     required bool wide,
+    bool floating = false,
   }) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
+    final isLight = scheme.brightness == Brightness.light;
     final hPad = _paneHPad(context, wide: wide);
     final hasSelection = selectedItems.isNotEmpty;
     final shouldComplete = selectedItems.any((i) => !i.completed);
@@ -1892,10 +1912,14 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
         key: const ValueKey('todo-batch-bar'),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         decoration: BoxDecoration(
-          color: MeowoSurface.cardColor(scheme),
+          color: floating
+              ? MeowoSurface.floatingColor(
+                  scheme,
+                ).withValues(alpha: isLight ? 0.94 : 0.92)
+              : MeowoSurface.cardColor(scheme),
           borderRadius: BorderRadius.circular(20),
           border: MeowoSurface.hairlineBorder(context, strong: true),
-          boxShadow: MeowoSurface.elevatedShadows(context),
+          boxShadow: MeowoSurface.elevatedShadows(context, floating: floating),
         ),
         child: MeowoHorizontalFade(
           fadeColor: MeowoSurface.cardColor(scheme),
@@ -2493,51 +2517,178 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
         if (!embeddedPortraitScroll) selectionHeader,
         Expanded(
           child: embeddedPortraitScroll
-              ? CustomScrollView(
-                  slivers: [
-                    if (widget.topContentInset > 0)
-                      SliverToBoxAdapter(
-                        child: SizedBox(height: widget.topContentInset),
-                      ),
-                    for (final w in portraitHeaderWidgets)
-                      SliverToBoxAdapter(child: w),
-                    SliverToBoxAdapter(child: selectionHeader),
-                    if (_showEmbeddedView)
-                      if (visibleEmbedded.isEmpty)
-                        SliverFillRemaining(
-                          hasScrollBody: false,
-                          child: Padding(
-                            padding: const EdgeInsets.all(28),
-                            child: Center(
-                              child: _buildEmbeddedEmptyContent(context),
+              ? Builder(
+                  builder: (context) {
+                    final pageColor = MeowoSurface.pageColor(scheme);
+                    final hasFloatingBottomBar =
+                        effectiveSelectionMode ||
+                        (!_showEmbeddedView && !todo.readOnly);
+                    final effectiveBottomInset =
+                        widget.bottomContentInset +
+                        (hasFloatingBottomBar ? _portraitBottomBarHeight : 0.0);
+                    return Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        CustomScrollView(
+                          slivers: [
+                            SliverToBoxAdapter(
+                              child: SizedBox(
+                                height:
+                                    widget.topContentInset +
+                                    _portraitPinnedHeaderHeight,
+                              ),
+                            ),
+                            if (_showEmbeddedView)
+                              if (visibleEmbedded.isEmpty)
+                                SliverFillRemaining(
+                                  hasScrollBody: false,
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(28),
+                                    child: Center(
+                                      child: _buildEmbeddedEmptyContent(
+                                        context,
+                                      ),
+                                    ),
+                                  ),
+                                )
+                              else
+                                SliverPadding(
+                                  key: const ValueKey('todo-embedded-list'),
+                                  padding: EdgeInsets.fromLTRB(
+                                    hPad,
+                                    4,
+                                    hPad,
+                                    18,
+                                  ),
+                                  sliver: SliverList.separated(
+                                    itemCount: visibleEmbedded.length,
+                                    separatorBuilder: (_, _) =>
+                                        const SizedBox(height: 8),
+                                    itemBuilder: (context, index) =>
+                                        _buildEmbeddedTaskCard(
+                                          context,
+                                          visibleEmbedded[index],
+                                        ),
+                                  ),
+                                )
+                            else if (active.isEmpty && completed.isEmpty)
+                              SliverToBoxAdapter(
+                                child: Padding(
+                                  padding: EdgeInsets.fromLTRB(
+                                    hPad,
+                                    4,
+                                    hPad,
+                                    16,
+                                  ),
+                                  child: emptyTasksContent,
+                                ),
+                              )
+                            else
+                              ...taskSlivers,
+                            SliverToBoxAdapter(
+                              child: SizedBox(
+                                height: effectiveBottomInset + 12.0,
+                              ),
+                            ),
+                          ],
+                        ),
+                        Positioned(
+                          top: 0,
+                          left: 0,
+                          right: 0,
+                          child: ValueListenableBuilder<double>(
+                            valueListenable:
+                                widget.topHeaderCollapseOffset ??
+                                _kZeroTodoHeaderCollapse,
+                            child: MeowoHeightReporter(
+                              onHeightChanged: (h) {
+                                if (!mounted ||
+                                    (h - _portraitPinnedHeaderHeight).abs() <=
+                                        0.5) {
+                                  return;
+                                }
+                                setState(
+                                  () => _portraitPinnedHeaderHeight = h,
+                                );
+                              },
+                              child: ColoredBox(
+                                color: pageColor,
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    ...portraitHeaderWidgets,
+                                    selectionHeader,
+                                  ],
+                                ),
+                              ),
+                            ),
+                            builder: (context, collapsePx, child) {
+                              final dy = (widget.topContentInset - collapsePx)
+                                  .clamp(0.0, widget.topContentInset);
+                              return Transform.translate(
+                                offset: Offset(0, dy),
+                                child: child,
+                              );
+                            },
+                          ),
+                        ),
+                        if (hasFloatingBottomBar) ...[
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            height: effectiveBottomInset + 20.0,
+                            child: IgnorePointer(
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [
+                                      pageColor.withValues(alpha: 0.0),
+                                      pageColor.withValues(alpha: 0.58),
+                                      pageColor.withValues(alpha: 0.90),
+                                    ],
+                                    stops: const [0.0, 0.55, 1.0],
+                                  ),
+                                ),
+                              ),
                             ),
                           ),
-                        )
-                      else
-                        SliverPadding(
-                          key: const ValueKey('todo-embedded-list'),
-                          padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 18),
-                          sliver: SliverList.separated(
-                            itemCount: visibleEmbedded.length,
-                            separatorBuilder: (_, _) =>
-                                const SizedBox(height: 8),
-                            itemBuilder: (context, index) =>
-                                _buildEmbeddedTaskCard(
-                                  context,
-                                  visibleEmbedded[index],
-                                ),
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: widget.bottomContentInset,
+                            child: MeowoHeightReporter(
+                              onHeightChanged: (h) {
+                                if (!mounted ||
+                                    (h - _portraitBottomBarHeight).abs() <=
+                                        0.5) {
+                                  return;
+                                }
+                                setState(() => _portraitBottomBarHeight = h);
+                              },
+                              child: effectiveSelectionMode
+                                  ? _buildBatchActionBar(
+                                      context,
+                                      selectedItems: selectedTasks,
+                                      today: today,
+                                      wide: wide,
+                                      floating: true,
+                                    )
+                                  : _buildQuickAddBar(
+                                      context,
+                                      wide: wide,
+                                      floating: true,
+                                    ),
+                            ),
                           ),
-                        )
-                    else if (active.isEmpty && completed.isEmpty)
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 16),
-                          child: emptyTasksContent,
-                        ),
-                      )
-                    else
-                      ...taskSlivers,
-                  ],
+                        ],
+                      ],
+                    );
+                  },
                 )
               : (_showEmbeddedView
                     ? _buildEmbeddedTasksBody(
@@ -2552,15 +2703,16 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                       )
                     : CustomScrollView(slivers: taskSlivers)),
         ),
-        if (effectiveSelectionMode)
-          _buildBatchActionBar(
-            context,
-            selectedItems: selectedTasks,
-            today: today,
-            wide: wide,
-          )
-        else if (!_showEmbeddedView)
-          _buildQuickAddBar(context, wide: wide),
+        if (!embeddedPortraitScroll)
+          if (effectiveSelectionMode)
+            _buildBatchActionBar(
+              context,
+              selectedItems: selectedTasks,
+              today: today,
+              wide: wide,
+            )
+          else if (!_showEmbeddedView)
+            _buildQuickAddBar(context, wide: wide),
       ],
     );
   }
