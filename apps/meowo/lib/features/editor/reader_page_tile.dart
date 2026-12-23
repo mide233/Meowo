@@ -107,8 +107,7 @@ class ReaderPageTileState extends State<ReaderPageTile> {
   ui.Picture? _staticPicture;
   _ReaderTileSceneKey? _staticKey;
   int _staticRecordCount = 0;
-  PageModel? _imageIdsPage;
-  List<String> _imageIds = const [];
+  final _pageImages = PageImageCache();
   final _TileLiveInk _liveInk = _TileLiveInk();
   final InkSmoother _smoother = InkSmoother();
   int? _inkPointer;
@@ -151,8 +150,7 @@ class ReaderPageTileState extends State<ReaderPageTile> {
       _staticPicture?.dispose();
       _staticPicture = null;
       _staticKey = null;
-      _imageIdsPage = null;
-      _imageIds = const [];
+      _pageImages.clear();
       _model = controller.peekReaderPage(widget.index);
       _loading = false;
       _error = false;
@@ -231,19 +229,8 @@ class ReaderPageTileState extends State<ReaderPageTile> {
     _startLoad();
   }
 
-  List<String> _cachedImageIds(PageModel page) {
-    if (!identical(_imageIdsPage, page)) {
-      _imageIdsPage = page;
-      _imageIds = collectPageImageIds(page);
-    }
-    return _imageIds;
-  }
-
-  Map<String, ui.Image> _resolveImages(PageModel page) {
-    final ids = _cachedImageIds(page);
-    if (ids.isEmpty) return const {};
-    return resolveCachedImages(controller.assetCache, ids);
-  }
+  Map<String, ui.Image> _resolveImages(PageModel page) =>
+      _pageImages.resolve(controller.assetCache, page);
 
   ui.Picture _pictureFor(
     DocumentMeta document,

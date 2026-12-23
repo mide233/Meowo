@@ -45,6 +45,32 @@ Map<String, ui.Image> resolvePageImages(
   if (ids.isEmpty) return const {};
   return resolveCachedImages(cache, ids);
 }
+/// Remembers the ordered image ids for one page instance and resolves its
+/// currently cached images.
+class PageImageCache {
+  PageModel? _page;
+  List<String> _ids = const [];
+
+  List<String> idsFor(PageModel page) {
+    if (!identical(_page, page)) {
+      _page = page;
+      _ids = collectPageImageIds(page);
+    }
+    return _ids;
+  }
+
+  Map<String, ui.Image> resolve(AssetImageCache cache, PageModel page) {
+    final ids = idsFor(page);
+    if (ids.isEmpty) return const {};
+    return resolveCachedImages(cache, ids);
+  }
+
+  void clear() {
+    _page = null;
+    _ids = const [];
+  }
+}
+
 const String _assetTempPrefix = 'meowo-assets-';
 
 /// Removes stale `meowo-assets-<docId>` extraction directories from

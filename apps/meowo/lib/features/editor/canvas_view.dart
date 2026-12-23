@@ -309,8 +309,7 @@ class CanvasViewState extends State<CanvasView>
   bool _staticBakePending = false;
   Timer? _staticBakeTimer;
   int _staticRecordCount = 0;
-  PageModel? _imageIdsPage;
-  List<String> _imageIds = const [];
+  final _pageImages = PageImageCache();
 
   int _observedSearchNavigationGeneration = 0;
   int _observedViewportFitGeneration = 0;
@@ -657,8 +656,7 @@ class CanvasViewState extends State<CanvasView>
       _resetViewForNewPage(keepZoom: false);
       _resetWheelState();
       _resetRulerGesture();
-      _imageIdsPage = null;
-      _imageIds = const [];
+      _pageImages.clear();
       _lastAnimatedPageId = widget.controller.page?.id;
       _lastAnimatedPageIndex = widget.controller.pageIndex;
       _pageTurnAnimController.value = 1.0;
@@ -1676,19 +1674,8 @@ class CanvasViewState extends State<CanvasView>
     super.dispose();
   }
 
-  List<String> _cachedImageIds(PageModel page) {
-    if (!identical(_imageIdsPage, page)) {
-      _imageIdsPage = page;
-      _imageIds = collectPageImageIds(page);
-    }
-    return _imageIds;
-  }
-
-  Map<String, ui.Image> _resolveImages(PageModel page) {
-    final ids = _cachedImageIds(page);
-    if (ids.isEmpty) return const {};
-    return resolveCachedImages(controller.assetCache, ids);
-  }
+  Map<String, ui.Image> _resolveImages(PageModel page) =>
+      _pageImages.resolve(controller.assetCache, page);
 
   List<ReaderSearchHighlight> _searchHighlightsFor(PageModel page) =>
       collectSearchHighlights(
