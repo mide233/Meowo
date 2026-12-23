@@ -447,11 +447,6 @@ class LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
-  double _paneHPad(BuildContext context, {required bool wide}) {
-    if (!wide) return 14;
-    return MediaQuery.sizeOf(context).width < 960 ? 16 : 28;
-  }
-
   Widget _buildTrashAction(BuildContext context, {required bool wide}) {
     final l10n = context.l10n;
     if (workspace.loadedFilter != LibraryFilter.trash ||
@@ -460,7 +455,7 @@ class LibraryScreenState extends State<LibraryScreen> {
         workspace.documents.isEmpty) {
       return const SizedBox.shrink();
     }
-    final hPad = _paneHPad(context, wide: wide);
+    final hPad = paneHorizontalPadding(context, wide: wide);
     final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: EdgeInsets.fromLTRB(hPad, 2, hPad, 0),
@@ -478,7 +473,7 @@ class LibraryScreenState extends State<LibraryScreen> {
 
   Widget _buildSelectionSection(BuildContext context, {required bool wide}) {
     if (!_selecting) return const SizedBox.shrink();
-    final hPad = _paneHPad(context, wide: wide);
+    final hPad = paneHorizontalPadding(context, wide: wide);
     return Padding(
       padding: EdgeInsets.fromLTRB(hPad, 8, hPad, 0),
       child: _selectionBar(context),
@@ -489,7 +484,7 @@ class LibraryScreenState extends State<LibraryScreen> {
     if (workspace.error == null) return const SizedBox.shrink();
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
-    final hPad = _paneHPad(context, wide: wide);
+    final hPad = paneHorizontalPadding(context, wide: wide);
     return Padding(
       padding: EdgeInsets.fromLTRB(hPad, 10, hPad, 0),
       child: Material(
@@ -588,7 +583,7 @@ class LibraryScreenState extends State<LibraryScreen> {
     final scheme = Theme.of(context).colorScheme;
     final ancestors = workspace.folderAncestors(folder.id);
     final depth = ancestors.length;
-    final hPad = _paneHPad(context, wide: wide);
+    final hPad = paneHorizontalPadding(context, wide: wide);
     return Padding(
       key: const ValueKey('folder-header-bar'),
       padding: wide
@@ -706,7 +701,7 @@ class LibraryScreenState extends State<LibraryScreen> {
     final count = workspace.documents.length;
     final destKey = _loadedDestKey;
     final compactWide = MediaQuery.sizeOf(context).width < 960;
-    final hPad = _paneHPad(context, wide: wide);
+    final hPad = paneHorizontalPadding(context, wide: wide);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1266,7 +1261,7 @@ class LibraryScreenState extends State<LibraryScreen> {
         ),
       );
     } else if (_listView) {
-      final hPad = _paneHPad(context, wide: wide);
+      final hPad = paneHorizontalPadding(context, wide: wide);
       content = ListView.separated(
         key: viewKey,
         padding: EdgeInsets.fromLTRB(
@@ -1287,7 +1282,7 @@ class LibraryScreenState extends State<LibraryScreen> {
         ),
       );
     } else {
-      final hPad = _paneHPad(context, wide: wide);
+      final hPad = paneHorizontalPadding(context, wide: wide);
       content = LayoutBuilder(
         key: viewKey,
         builder: (context, constraints) {

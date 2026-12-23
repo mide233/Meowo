@@ -410,11 +410,6 @@ class MemoScreenState extends State<MemoScreen> {
     });
   }
 
-  double _paneHPad(BuildContext context, {required bool wide}) {
-    if (!wide) return 14;
-    return MediaQuery.sizeOf(context).width < 960 ? 16 : 28;
-  }
-
   Widget _buildSelectionHeaderBar(
     BuildContext context, {
     required List<MemoItemModel> memos,
@@ -425,7 +420,7 @@ class MemoScreenState extends State<MemoScreen> {
     final scheme = Theme.of(context).colorScheme;
     final allSelected =
         memos.isNotEmpty && selectedMemos.length == memos.length;
-    final hPad = _paneHPad(context, wide: wide);
+    final hPad = paneHorizontalPadding(context, wide: wide);
     return Padding(
       padding: EdgeInsets.fromLTRB(hPad, 2, hPad, 6),
       child: Container(
@@ -493,7 +488,7 @@ class MemoScreenState extends State<MemoScreen> {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final isLight = scheme.brightness == Brightness.light;
-    final hPad = _paneHPad(context, wide: wide);
+    final hPad = paneHorizontalPadding(context, wide: wide);
     final hasSelection = selectedMemos.isNotEmpty;
     final shouldPin = selectedMemos.any((m) => !m.pinned);
 
@@ -711,7 +706,7 @@ class MemoScreenState extends State<MemoScreen> {
     final tagStripHeight = MediaQuery.textScalerOf(
       context,
     ).scale(36.0).clamp(36.0, 64.0);
-    final hPad = _paneHPad(context, wide: wide);
+    final hPad = paneHorizontalPadding(context, wide: wide);
     return SizedBox(
       height: tagStripHeight,
       child: MeowoHorizontalFade(
@@ -883,7 +878,7 @@ class MemoScreenState extends State<MemoScreen> {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final isLight = scheme.brightness == Brightness.light;
-    final hPad = _paneHPad(context, wide: wide);
+    final hPad = paneHorizontalPadding(context, wide: wide);
     final shortViewport = MediaQuery.sizeOf(context).height < 520;
     final btnConstraints = BoxConstraints(
       minWidth: 38,
@@ -1252,7 +1247,7 @@ class MemoScreenState extends State<MemoScreen> {
         (widget.showPortraitChrome && width >= 900);
     final compactWide = width < 960;
     final shortViewport = MediaQuery.sizeOf(context).height < 520;
-    final hPad = _paneHPad(context, wide: wide);
+    final hPad = paneHorizontalPadding(context, wide: wide);
 
     return ListenableBuilder(
       listenable: memoController,

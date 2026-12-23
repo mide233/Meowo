@@ -311,6 +311,11 @@ class _NavRepaint extends ChangeNotifier {
 /// offscreen BackdropFilter FBOs for steady 60fps on every GPU.
 /// Wide-layout sidebar shell shared by Library, To Do, and Memos: brand
 /// header, scrollable navigation body, and pinned settings entry.
+double paneHorizontalPadding(BuildContext context, {required bool wide}) {
+  if (!wide) return 14;
+  return MediaQuery.sizeOf(context).width < 960 ? 16 : 28;
+}
+
 class MeowoSheetHeader extends StatelessWidget {
   const MeowoSheetHeader({
     super.key,

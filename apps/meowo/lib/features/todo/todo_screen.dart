@@ -1090,11 +1090,6 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     );
   }
 
-  double _paneHPad(BuildContext context, {required bool wide}) {
-    if (!wide) return 14;
-    return MediaQuery.sizeOf(context).width < 960 ? 16 : 28;
-  }
-
   Widget _buildQuickAddBar(
     BuildContext context, {
     required bool wide,
@@ -1105,7 +1100,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     final scheme = Theme.of(context).colorScheme;
     final isLight = scheme.brightness == Brightness.light;
     final today = todo.today;
-    final hPad = _paneHPad(context, wide: wide);
+    final hPad = paneHorizontalPadding(context, wide: wide);
     final showOptions =
         _quickAddFocused ||
         _quickMyDay ||
@@ -1473,7 +1468,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
       );
     }
 
-    final hPad = _paneHPad(context, wide: wide);
+    final hPad = paneHorizontalPadding(context, wide: wide);
     return ListView.separated(
       key: const ValueKey('todo-embedded-list'),
       padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 18),
@@ -1707,7 +1702,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     final scheme = Theme.of(context).colorScheme;
     final allSelected =
         allVisible.isNotEmpty && selectedItems.length == allVisible.length;
-    final hPad = _paneHPad(context, wide: wide);
+    final hPad = paneHorizontalPadding(context, wide: wide);
     return Padding(
       padding: EdgeInsets.fromLTRB(hPad, 2, hPad, 6),
       child: Container(
@@ -1776,7 +1771,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final isLight = scheme.brightness == Brightness.light;
-    final hPad = _paneHPad(context, wide: wide);
+    final hPad = paneHorizontalPadding(context, wide: wide);
     final hasSelection = selectedItems.isNotEmpty;
     final shouldComplete = selectedItems.any((i) => !i.completed);
     final shouldImportant = selectedItems.any((i) => !i.important);
@@ -1935,7 +1930,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
           ]
         : const <TodoItemModel>[];
 
-    final hPad = _paneHPad(context, wide: wide);
+    final hPad = paneHorizontalPadding(context, wide: wide);
     final embeddedPortraitScroll = !wide && !widget.showPortraitChrome;
     final portraitHeaderWidgets = <Widget>[
       Padding(
