@@ -3863,7 +3863,6 @@ Future<void> showDocumentDetailsDialog(
   EditorController controller,
 ) {
   final l10n = context.l10n;
-  final scheme = Theme.of(context).colorScheme;
   final meta = controller.meta;
   final book = meta.book;
   final isBook = meta.isBook;
@@ -3887,38 +3886,40 @@ Future<void> showDocumentDetailsDialog(
     return '${dt.year}-${two(dt.month)}-${two(dt.day)} ${two(dt.hour)}:${two(dt.minute)}';
   }
 
-  Widget detailRow(String label, String value, {bool tabular = false}) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3.5),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 84,
-            child: Text(
-              label,
-              style: MeowoType.captionStyle(scheme.onSurfaceVariant),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              value,
-              style: MeowoType.labelStyle(
-                scheme.onSurface,
-                weight: FontWeight.w500,
-                tabularFigures: tabular,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   return showMeowoDialog<void>(
     context: context,
-    builder: (dialogContext) => AlertDialog(
+    builder: (dialogContext) {
+      final scheme = Theme.of(dialogContext).colorScheme;
+      Widget detailRow(String label, String value, {bool tabular = false}) {
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3.5),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 84,
+                child: Text(
+                  label,
+                  style: MeowoType.captionStyle(scheme.onSurfaceVariant),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  value,
+                  style: MeowoType.labelStyle(
+                    scheme.onSurface,
+                    weight: FontWeight.w500,
+                    tabularFigures: tabular,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      }
+
+      return AlertDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
       contentPadding: const EdgeInsets.fromLTRB(24, 14, 24, 8),
       actionsPadding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
@@ -4006,7 +4007,8 @@ Future<void> showDocumentDetailsDialog(
           child: Text(l10n.close),
         ),
       ],
-    ),
+      );
+    },
   );
 }
 

@@ -6,7 +6,9 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import '../../l10n/l10n.dart';
+import '../../ui/controls.dart';
 import '../../ui/motion.dart';
+import '../../ui/surfaces.dart';
 
 /// Encodes raw RGBA8888 pixels returned by native MuPDF `renderBookPageRgba`
 /// into PNG bytes while guaranteeing immediate GPU/image disposal.
@@ -216,8 +218,14 @@ class _BookRegionSnapshotDialogState extends State<_BookRegionSnapshotDialog> {
     return Dialog(
       key: const ValueKey('book-region-snapshot-dialog'),
       insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
-      backgroundColor: scheme.surfaceContainerHigh,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      backgroundColor: MeowoSurface.floatingColor(scheme),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(22),
+        side: BorderSide(
+          color: MeowoSurface.dividerColor(scheme),
+          width: 0.85,
+        ),
+      ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 680, maxHeight: 780),
         child: Padding(
@@ -227,18 +235,17 @@ class _BookRegionSnapshotDialogState extends State<_BookRegionSnapshotDialog> {
             children: [
               Row(
                 children: [
-                  Icon(Icons.crop_free_rounded, size: 20, color: scheme.primary),
-                  const SizedBox(width: 8),
                   Expanded(
-                    child: Text(
-                      '${l10n.regionSnapshotTitle} · ${widget.pageLabel}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: tt.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                    child: MeowoDialogHeader(
+                      icon: Icons.crop_free_rounded,
+                      title:
+                          '${l10n.regionSnapshotTitle} · ${widget.pageLabel}',
                     ),
                   ),
+                  const SizedBox(width: 4),
                   IconButton(
                     tooltip: l10n.cancel,
+                    visualDensity: VisualDensity.compact,
                     onPressed: () => Navigator.of(context).pop(),
                     icon: const Icon(Icons.close, size: 20),
                   ),
@@ -313,12 +320,9 @@ class _BookRegionSnapshotDialogState extends State<_BookRegionSnapshotDialog> {
                     FilledButton.icon(
                       key: const ValueKey('region-snapshot-confirm'),
                       onPressed: () => Navigator.of(context).pop(_normRect),
-                      icon: const Icon(
-                        Icons.dashboard_customize_outlined,
-                        size: 18,
-                      ),
+                      icon: const Icon(Icons.copy_rounded, size: 18),
                       label: Text(
-                        l10n.pinToStudyBoard,
+                        l10n.copy,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),

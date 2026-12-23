@@ -226,33 +226,38 @@ Future<T?> showMeowoAdaptiveSheet<T>({
   double maxDialogHeight = 640,
 }) {
   final width = MediaQuery.sizeOf(context).width;
-  final scheme = Theme.of(context).colorScheme;
   if (width >= 680) {
     return showMeowoDialog<T>(
       context: context,
-      builder: (dialogContext) => Dialog(
-        backgroundColor: MeowoSurface.floatingColor(scheme),
-        surfaceTintColor: Colors.transparent,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 28, vertical: 28),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
-          side: BorderSide(
-            color: MeowoSurface.dividerColor(scheme),
-            width: 0.85,
+      builder: (dialogContext) {
+        final scheme = Theme.of(dialogContext).colorScheme;
+        return Dialog(
+          backgroundColor: MeowoSurface.floatingColor(scheme),
+          surfaceTintColor: Colors.transparent,
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 28,
+            vertical: 28,
           ),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: 520,
-            maxHeight: math.min(
-              maxDialogHeight,
-              MediaQuery.sizeOf(dialogContext).height * 0.84,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+            side: BorderSide(
+              color: MeowoSurface.dividerColor(scheme),
+              width: 0.85,
             ),
           ),
-          child: builder(dialogContext, null),
-        ),
-      ),
+          clipBehavior: Clip.antiAlias,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: 520,
+              maxHeight: math.min(
+                maxDialogHeight,
+                MediaQuery.sizeOf(dialogContext).height * 0.84,
+              ),
+            ),
+            child: builder(dialogContext, null),
+          ),
+        );
+      },
     );
   }
 
@@ -260,7 +265,6 @@ Future<T?> showMeowoAdaptiveSheet<T>({
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    backgroundColor: MeowoSurface.floatingColor(scheme),
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
     ),

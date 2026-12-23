@@ -138,23 +138,34 @@ class ReaderSearchMatchBar extends StatelessWidget {
       key: const ValueKey('reader-search-bar'),
       color: scheme.surface.withValues(alpha: 0.94),
       elevation: 2,
-      child: SafeArea(
-        top: false,
-        bottom: false,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 44),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    statusText,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelMedium,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(
+              color: MeowoSurface.dividerColor(scheme),
+              width: 0.8,
+            ),
+          ),
+        ),
+        child: SafeArea(
+          top: false,
+          bottom: false,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      statusText,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
                   ),
-                ),
                 if (textOnly)
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -208,6 +219,7 @@ class ReaderSearchMatchBar extends StatelessWidget {
               ],
             ),
           ),
+        ),
         ),
       ),
     );
