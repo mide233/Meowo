@@ -14,6 +14,79 @@ import 'motion.dart';
 import 'surfaces.dart';
 import 'tokens.dart';
 
+/// Shared multi-select header bar used by To Do and Memos.
+class MeowoSelectionHeaderBar extends StatelessWidget {
+  const MeowoSelectionHeaderBar({
+    super.key,
+    required this.barKey,
+    required this.closeKey,
+    required this.selectAllKey,
+    required this.hPad,
+    required this.selectedCount,
+    required this.allSelected,
+    required this.onClose,
+    required this.onToggleAll,
+  });
+
+  final Key barKey;
+  final Key closeKey;
+  final Key selectAllKey;
+  final double hPad;
+  final int selectedCount;
+  final bool allSelected;
+  final VoidCallback onClose;
+  final VoidCallback? onToggleAll;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(hPad, 2, hPad, 6),
+      child: Container(
+        key: barKey,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: scheme.primaryContainer.withValues(alpha: 0.45),
+          borderRadius: BorderRadius.circular(MeowoRadius.md),
+          border: Border.all(
+            color: scheme.primary.withValues(alpha: 0.35),
+            width: 0.85,
+          ),
+        ),
+        child: Row(
+          children: [
+            IconButton(
+              key: closeKey,
+              tooltip: l10n.close,
+              visualDensity: VisualDensity.compact,
+              onPressed: onClose,
+              icon: const Icon(Icons.close_rounded, size: 18),
+            ),
+            const SizedBox(width: 4),
+            Expanded(
+              child: Text(
+                l10n.selectedCount(selectedCount),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: MeowoType.labelStyle(
+                  scheme.onSurface,
+                  weight: FontWeight.w600,
+                  tabularFigures: true,
+                ),
+              ),
+            ),
+            TextButton(
+              key: selectAllKey,
+              onPressed: onToggleAll,
+              child: Text(allSelected ? l10n.clearSelection : l10n.selectAll),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 /// Shared Meowo brand mark used consistently across Library, To Do, Memos,
 /// sheets, and sidebars.
 class MeowoLogo extends StatelessWidget {

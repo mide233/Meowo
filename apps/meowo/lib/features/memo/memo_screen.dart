@@ -417,66 +417,29 @@ class MemoScreenState extends State<MemoScreen> {
     required List<MemoItemModel> selectedMemos,
     required bool wide,
   }) {
-    final l10n = context.l10n;
-    final scheme = Theme.of(context).colorScheme;
     final allSelected =
         memos.isNotEmpty && selectedMemos.length == memos.length;
-    final hPad = paneHorizontalPadding(context, wide: wide);
-    return Padding(
-      padding: EdgeInsets.fromLTRB(hPad, 2, hPad, 6),
-      child: Container(
-        key: const ValueKey('memo-selection-header'),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: scheme.primaryContainer.withValues(alpha: 0.45),
-          borderRadius: BorderRadius.circular(MeowoRadius.md),
-          border: Border.all(
-            color: scheme.primary.withValues(alpha: 0.35),
-            width: 0.85,
-          ),
-        ),
-        child: Row(
-          children: [
-            IconButton(
-              key: const ValueKey('memo-select-close'),
-              tooltip: l10n.close,
-              visualDensity: VisualDensity.compact,
-              onPressed: _exitSelectionMode,
-              icon: const Icon(Icons.close_rounded, size: 18),
-            ),
-            const SizedBox(width: 4),
-            Expanded(
-              child: Text(
-                l10n.selectedCount(selectedMemos.length),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: MeowoType.labelStyle(
-                  scheme.onSurface,
-                  weight: FontWeight.w600,
-                  tabularFigures: true,
-                ),
-              ),
-            ),
-            TextButton(
-              key: const ValueKey('memo-select-all'),
-              onPressed: memos.isEmpty
-                  ? null
-                  : () {
-                      setState(() {
-                        if (allSelected) {
-                          _selectedIds.clear();
-                        } else {
-                          _selectedIds
-                            ..clear()
-                            ..addAll(memos.map((m) => m.id));
-                        }
-                      });
-                    },
-              child: Text(allSelected ? l10n.clearSelection : l10n.selectAll),
-            ),
-          ],
-        ),
-      ),
+    return MeowoSelectionHeaderBar(
+      barKey: const ValueKey('memo-selection-header'),
+      closeKey: const ValueKey('memo-select-close'),
+      selectAllKey: const ValueKey('memo-select-all'),
+      hPad: paneHorizontalPadding(context, wide: wide),
+      selectedCount: selectedMemos.length,
+      allSelected: allSelected,
+      onClose: _exitSelectionMode,
+      onToggleAll: memos.isEmpty
+          ? null
+          : () {
+              setState(() {
+                if (allSelected) {
+                  _selectedIds.clear();
+                } else {
+                  _selectedIds
+                    ..clear()
+                    ..addAll(memos.map((m) => m.id));
+                }
+              });
+            },
     );
   }
 

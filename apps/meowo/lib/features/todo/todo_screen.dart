@@ -1700,66 +1700,29 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     required List<TodoItemModel> selectedItems,
     required bool wide,
   }) {
-    final l10n = context.l10n;
-    final scheme = Theme.of(context).colorScheme;
     final allSelected =
         allVisible.isNotEmpty && selectedItems.length == allVisible.length;
-    final hPad = paneHorizontalPadding(context, wide: wide);
-    return Padding(
-      padding: EdgeInsets.fromLTRB(hPad, 2, hPad, 6),
-      child: Container(
-        key: const ValueKey('todo-selection-header'),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: scheme.primaryContainer.withValues(alpha: 0.45),
-          borderRadius: BorderRadius.circular(MeowoRadius.md),
-          border: Border.all(
-            color: scheme.primary.withValues(alpha: 0.35),
-            width: 0.85,
-          ),
-        ),
-        child: Row(
-          children: [
-            IconButton(
-              key: const ValueKey('todo-select-close'),
-              tooltip: l10n.close,
-              visualDensity: VisualDensity.compact,
-              onPressed: _exitSelectionMode,
-              icon: const Icon(Icons.close_rounded, size: 18),
-            ),
-            const SizedBox(width: 4),
-            Expanded(
-              child: Text(
-                l10n.selectedCount(selectedItems.length),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: MeowoType.labelStyle(
-                  scheme.onSurface,
-                  weight: FontWeight.w600,
-                  tabularFigures: true,
-                ),
-              ),
-            ),
-            TextButton(
-              key: const ValueKey('todo-select-all'),
-              onPressed: allVisible.isEmpty
-                  ? null
-                  : () {
-                      setState(() {
-                        if (allSelected) {
-                          _selectedIds.clear();
-                        } else {
-                          _selectedIds
-                            ..clear()
-                            ..addAll(allVisible.map((i) => i.id));
-                        }
-                      });
-                    },
-              child: Text(allSelected ? l10n.clearSelection : l10n.selectAll),
-            ),
-          ],
-        ),
-      ),
+    return MeowoSelectionHeaderBar(
+      barKey: const ValueKey('todo-selection-header'),
+      closeKey: const ValueKey('todo-select-close'),
+      selectAllKey: const ValueKey('todo-select-all'),
+      hPad: paneHorizontalPadding(context, wide: wide),
+      selectedCount: selectedItems.length,
+      allSelected: allSelected,
+      onClose: _exitSelectionMode,
+      onToggleAll: allVisible.isEmpty
+          ? null
+          : () {
+              setState(() {
+                if (allSelected) {
+                  _selectedIds.clear();
+                } else {
+                  _selectedIds
+                    ..clear()
+                    ..addAll(allVisible.map((i) => i.id));
+                }
+              });
+            },
     );
   }
 
