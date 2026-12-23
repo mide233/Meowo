@@ -1058,25 +1058,10 @@ class _EditorSaveIndicatorState extends State<EditorSaveIndicator> {
         icon: Icon(Icons.error_outline, size: 20, color: scheme.error),
       ),
     };
-    final reduced = MeowoMotion.reduce(context);
-    return AnimatedSize(
-      duration: reduced ? Duration.zero : MeowoMotion.exitFast,
-      curve: MeowoMotion.standard,
-      alignment: AlignmentDirectional.centerEnd,
-      child: AnimatedSwitcher(
-        duration: reduced ? Duration.zero : MeowoMotion.enterFast,
-        reverseDuration: reduced ? Duration.zero : MeowoMotion.exitFast,
-        switchInCurve: MeowoMotion.standard,
-        switchOutCurve: MeowoMotion.exit,
-        transitionBuilder: (child, anim) => FadeTransition(
-          opacity: anim,
-          child: ScaleTransition(
-            scale: Tween<double>(begin: 0.90, end: 1.0).animate(anim),
-            child: child,
-          ),
-        ),
-        child: content,
-      ),
+    return MeowoScaleSwitcher(
+      scaleBegin: 0.90,
+      sizeDuration: MeowoMotion.exitFast,
+      child: content,
     );
   }
 }

@@ -1396,26 +1396,11 @@ class LibraryScreenState extends State<LibraryScreen> {
 
   Widget _selectButton(BuildContext context) {
     final visible = workspace.documents.isNotEmpty && !workspace.readOnly;
-    final reduced = MeowoMotion.reduce(context);
     final l10n = context.l10n;
-    return AnimatedSize(
-      duration: reduced ? Duration.zero : MeowoMotion.enterFast,
-      reverseDuration: reduced ? Duration.zero : MeowoMotion.exitFast,
-      curve: MeowoMotion.standard,
-      alignment: AlignmentDirectional.centerEnd,
-      child: AnimatedSwitcher(
-        duration: reduced ? Duration.zero : MeowoMotion.enterFast,
-        reverseDuration: reduced ? Duration.zero : MeowoMotion.exitFast,
-        switchInCurve: MeowoMotion.standard,
-        switchOutCurve: MeowoMotion.exit,
-        transitionBuilder: (child, anim) => FadeTransition(
-          opacity: anim,
-          child: ScaleTransition(
-            scale: Tween<double>(begin: 0.88, end: 1.0).animate(anim),
-            child: child,
-          ),
-        ),
-        child: visible
+    return MeowoScaleSwitcher(
+      scaleBegin: 0.88,
+      sizeReverseDuration: MeowoMotion.exitFast,
+      child: visible
             ? Padding(
                 key: const ValueKey('library-select-btn'),
                 padding: const EdgeInsetsDirectional.only(start: 4),
@@ -1436,7 +1421,6 @@ class LibraryScreenState extends State<LibraryScreen> {
                 ),
               )
             : const SizedBox.shrink(key: ValueKey('library-select-hidden')),
-      ),
     );
   }
 
