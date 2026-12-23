@@ -108,6 +108,9 @@ void delete_embedded_tasks_for_document(Database& db,
 // from authoritative rows inside the active transaction.
 void rebuild_all_derived_indexes(Database& db);
 
+// Drops and recreates the derived FTS5 table, then repopulates it (repair).
+void recreate_search_index(Database& db);
+
 // Escapes a user query into a safe FTS5 trigram MATCH expression, or returns
 // std::nullopt if the query is too short (< 3 UTF-8 codepoints) for trigram
 // indexing (callers fall back to LIKE/substring match).

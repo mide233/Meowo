@@ -2622,15 +2622,42 @@ json Workspace::export_markdown(const json& request) {
 json Workspace::get_workspace_health() {
   std::vector<std::string> integrity;
   bool ok = true;
-  {
+  bool repaired_search_index = false;
+  const auto run_quick_check = [&]() {
+    integrity.clear();
+    ok = true;
     Statement qc(*db_, "PRAGMA quick_check(10);");
     while (qc.step_row()) {
       const std::string msg = qc.column_text(0);
       integrity.push_back(msg);
       if (msg != "ok") ok = false;
     }
+    if (integrity.empty()) ok = false;
+  };
+  run_quick_check();
+  // The FTS5 table is purely derived data (rebuilt from documents/pages/
+  // memos/todos), so an inconsistent inverted index is repaired in place
+  // instead of being reported as a corrupt library.
+  if (!ok && !read_only_) {
+    bool only_fts = true;
+    for (const auto& msg : integrity) {
+      if (msg != "ok" && msg.find("FTS5 table") == std::string::npos) {
+        only_fts = false;
+      }
+    }
+    if (only_fts) {
+      try {
+        Transaction tx(*db_);
+        recreate_search_index(*db_);
+        tx.commit();
+        repaired_search_index = true;
+        run_quick_check();
+      } catch (const std::exception&) {
+        // Keep the original findings if the repair itself fails.
+        run_quick_check();
+      }
+    }
   }
-  if (integrity.empty()) ok = false;
 
   const int64_t db_bytes = file_size_or_zero(workspace_path_);
   const int64_t wal_bytes =
@@ -2677,6 +2704,7 @@ json Workspace::get_workspace_health() {
   return json{
       {"ok", ok},
       {"integrityMessages", integrity},
+      {"repairedSearchIndex", repaired_search_index},
       {"schemaVersion", kWorkspaceSchemaVNext},
       {"orphanDocumentFiles", missing_blobs},
       {"counts",

@@ -1512,6 +1512,32 @@ TEST(Workspace, StrokeOnlySaveFastPathUpdatesTimestampAndKeepsSearchText) {
   EXPECT_EQ(searched["items"][0]["updatedAt"], saved["updatedAt"]);
 }
 
+TEST(Workspace, WorkspaceHealthRepairsInconsistentSearchIndex) {
+  TempDir temp;
+  Core core(temp.path);
+  for (int i = 0; i < 40; ++i) {
+    core.call({{"op", "create_document"},
+               {"title", "Searchable note number " + std::to_string(i)},
+               {"kind", "paged"}});
+  }
+  sqlite3* db = nullptr;
+  ASSERT_EQ(sqlite3_open((temp.path / "workspace.sqlite").string().c_str(), &db),
+            SQLITE_OK);
+  ASSERT_EQ(sqlite3_exec(db,
+                         "UPDATE search_fts_data SET block = x'0000' WHERE id > 10;",
+                         nullptr, nullptr, nullptr),
+            SQLITE_OK);
+  sqlite3_close(db);
+  const json health = core.call({{"op", "get_workspace_health"}});
+  EXPECT_EQ(health["ok"], true);
+  EXPECT_EQ(health["repairedSearchIndex"], true);
+  const json again = core.call({{"op", "get_workspace_health"}});
+  EXPECT_EQ(again["ok"], true);
+  EXPECT_EQ(again["repairedSearchIndex"], false);
+  const json searched = core.call({{"op", "search"}, {"query", "Searchable note"}});
+  EXPECT_EQ(searched["items"].size(), 40u);
+}
+
 TEST(Workspace, WorkspaceHealthAndOptimizeReportsIntegrityAndReclaimsWal) {
   TempDir temp;
   Core core(temp.path);

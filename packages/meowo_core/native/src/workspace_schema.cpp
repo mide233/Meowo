@@ -861,6 +861,15 @@ void delete_embedded_tasks_for_document(Database& db,
   del.step_done();
 }
 
+void recreate_search_index(Database& db) {
+  db.exec("DROP TABLE IF EXISTS search_fts;");
+  db.exec(
+      "CREATE VIRTUAL TABLE search_fts USING fts5("
+      "entity_kind UNINDEXED, entity_id UNINDEXED, document_id UNINDEXED, "
+      "page_index UNINDEXED, content, tokenize = 'trigram');");
+  rebuild_all_derived_indexes(db);
+}
+
 void rebuild_all_derived_indexes(Database& db) {
   db.exec("DELETE FROM search_fts;");
   db.exec("DELETE FROM wikilinks;");
