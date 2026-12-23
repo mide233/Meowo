@@ -680,6 +680,20 @@ class EditorScreenState extends State<EditorScreen>
     );
   }
 
+  Widget _audioBar(AudioNoteController audio, {required bool show}) {
+    if (!show) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560),
+        child: AudioNotesBar(
+          audio: audio,
+          onClose: () => setState(() => _audioBarOpen = false),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
@@ -1509,23 +1523,12 @@ class EditorScreenState extends State<EditorScreen>
                           listenable: _audioNotes!,
                           builder: (context, _) {
                             final audio = _audioNotes!;
-                            final showBar =
-                                _audioBarOpen ||
-                                audio.isRecording ||
-                                audio.activeSession != null;
-                            if (!showBar) return const SizedBox.shrink();
-                            return Padding(
-                              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                              child: ConstrainedBox(
-                                constraints: const BoxConstraints(
-                                  maxWidth: 560,
-                                ),
-                                child: AudioNotesBar(
-                                  audio: audio,
-                                  onClose: () =>
-                                      setState(() => _audioBarOpen = false),
-                                ),
-                              ),
+                            return _audioBar(
+                              audio,
+                              show:
+                                  _audioBarOpen ||
+                                  audio.isRecording ||
+                                  audio.activeSession != null,
                             );
                           },
                         ),
@@ -1547,22 +1550,11 @@ class EditorScreenState extends State<EditorScreen>
                           listenable: _audioNotes!,
                           builder: (context, _) {
                             final audio = _audioNotes!;
-                            final showBar =
-                                audio.isRecording ||
-                                audio.activeSession != null;
-                            if (!showBar) return const SizedBox.shrink();
-                            return Padding(
-                              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                              child: ConstrainedBox(
-                                constraints: const BoxConstraints(
-                                  maxWidth: 560,
-                                ),
-                                child: AudioNotesBar(
-                                  audio: audio,
-                                  onClose: () =>
-                                      setState(() => _audioBarOpen = false),
-                                ),
-                              ),
+                            return _audioBar(
+                              audio,
+                              show:
+                                  audio.isRecording ||
+                                  audio.activeSession != null,
                             );
                           },
                         ),
