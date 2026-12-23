@@ -654,6 +654,58 @@ class MemoScreenState extends State<MemoScreen> {
     );
   }
 
+  Widget _buildAnimatedBottomBar(
+    BuildContext context, {
+    required List<MemoItemModel> selectedMemos,
+    required bool wide,
+    bool floating = false,
+  }) {
+    final reduced = MeowoMotion.reduce(context);
+    return AnimatedSwitcher(
+      duration: reduced ? Duration.zero : MeowoMotion.enterMedium,
+      reverseDuration: reduced ? Duration.zero : MeowoMotion.exitFast,
+      switchInCurve: MeowoMotion.standard,
+      switchOutCurve: MeowoMotion.exit,
+      layoutBuilder: (currentChild, previousChildren) => Stack(
+        alignment: Alignment.bottomCenter,
+        children: [
+          ...previousChildren,
+          ?currentChild,
+        ],
+      ),
+      transitionBuilder: (child, animation) => FadeTransition(
+        opacity: animation,
+        child: reduced
+            ? child
+            : SlideTransition(
+                position: Tween<Offset>(
+                  begin: const Offset(0, 0.16),
+                  end: Offset.zero,
+                ).animate(animation),
+                child: child,
+              ),
+      ),
+      child: _selectionMode
+          ? KeyedSubtree(
+              key: const ValueKey('memo-bottom-batch'),
+              child: _buildBatchActionBar(
+                context,
+                selectedMemos: selectedMemos,
+                wide: wide,
+                floating: floating,
+              ),
+            )
+          : KeyedSubtree(
+              key: const ValueKey('memo-bottom-composer'),
+              child: _buildComposer(
+                context,
+                wide: wide,
+                floating: floating,
+              ),
+            ),
+    );
+  }
+
   Future<void> _promoteMemo(MemoItemModel memo) async {
     final l10n = context.l10n;
     await _guard(() async {
@@ -1310,83 +1362,20 @@ class MemoScreenState extends State<MemoScreen> {
                           onPressed: _selectionMode
                               ? _exitSelectionMode
                               : _enterSelectionMode,
-                          icon: Icon(
-                            _selectionMode
-                                ? Icons.close_rounded
-                                : Icons.checklist_rounded,
-                            size: MeowoIconSize.md,
-                            color: _selectionMode ? scheme.primary : null,
+                          icon: MeowoIconSwap(
+                            child: Icon(
+                              _selectionMode
+                                  ? Icons.close_rounded
+                                  : Icons.checklist_rounded,
+                              key: ValueKey(_selectionMode),
+                              size: MeowoIconSize.md,
+                              color: _selectionMode ? scheme.primary : null,
+                            ),
                           ),
                         ),
                         const SizedBox(width: 4),
                       ],
                       _buildPinFilterSwitch(context),
-                    ],
-                  ),
-                ),
-              )
-            : null;
-        final allSelectedInMemo =
-            memos.isNotEmpty && selectedMemos.length == memos.length;
-        final compactSelectionHeaderRow = usePortraitOverlayHeader
-            ? Padding(
-                key: const ValueKey('memo-selection-header'),
-                padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 36.0),
-                  child: Row(
-                    children: [
-                      IconButton(
-                        key: const ValueKey('memo-select-close'),
-                        tooltip: l10n.close,
-                        visualDensity: VisualDensity.compact,
-                        padding: EdgeInsets.zero,
-                        constraints: MeowoControl.toolbarIconConstraints,
-                        onPressed: _exitSelectionMode,
-                        icon: const Icon(
-                          Icons.close_rounded,
-                          size: MeowoIconSize.sm,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: Text(
-                          l10n.selectedCount(selectedMemos.length),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: MeowoType.labelStyle(
-                            scheme.onSurface,
-                            weight: FontWeight.w600,
-                            tabularFigures: true,
-                          ),
-                        ),
-                      ),
-                      TextButton(
-                        key: const ValueKey('memo-select-all'),
-                        style: TextButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                        ),
-                        onPressed: memos.isEmpty
-                            ? null
-                            : () {
-                                setState(() {
-                                  if (allSelectedInMemo) {
-                                    _selectedIds.clear();
-                                  } else {
-                                    _selectedIds
-                                      ..clear()
-                                      ..addAll(memos.map((m) => m.id));
-                                  }
-                                });
-                              },
-                        child: Text(
-                          allSelectedInMemo
-                              ? l10n.clearSelection
-                              : l10n.selectAll,
-                        ),
-                      ),
                     ],
                   ),
                 ),
@@ -1693,12 +1682,15 @@ class MemoScreenState extends State<MemoScreen> {
                           onPressed: _selectionMode
                               ? _exitSelectionMode
                               : _enterSelectionMode,
-                          icon: Icon(
-                            _selectionMode
-                                ? Icons.close_rounded
-                                : Icons.checklist_rounded,
-                            size: MeowoIconSize.md,
-                            color: _selectionMode ? scheme.primary : null,
+                          icon: MeowoIconSwap(
+                            child: Icon(
+                              _selectionMode
+                                  ? Icons.close_rounded
+                                  : Icons.checklist_rounded,
+                              key: ValueKey(_selectionMode),
+                              size: MeowoIconSize.md,
+                              color: _selectionMode ? scheme.primary : null,
+                            ),
                           ),
                         ),
                         const SizedBox(width: 4),
@@ -1770,9 +1762,8 @@ class MemoScreenState extends State<MemoScreen> {
                                     child: Column(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        _selectionMode
-                                            ? compactSelectionHeaderRow!
-                                            : subheaderRow!,
+                                        subheaderRow!,
+                                        selectionHeaderWidget,
                                         tagStripWidget,
                                         tagStripSpacer,
                                       ],
@@ -1823,6 +1814,10 @@ class MemoScreenState extends State<MemoScreen> {
                               child: MeowoHeightReporter(
                                 onHeightChanged: (h) {
                                   if (!mounted) return;
+                                  final prevStable = math.max(
+                                    _portraitComposerHeight,
+                                    _portraitBottomBarHeight,
+                                  );
                                   if (!_selectionMode &&
                                       (h - _portraitComposerHeight).abs() >
                                           0.5) {
@@ -1832,31 +1827,31 @@ class MemoScreenState extends State<MemoScreen> {
                                       0.5) {
                                     return;
                                   }
+                                  final nextStable = math.max(
+                                    _portraitComposerHeight,
+                                    h,
+                                  );
                                   final wasNearBottom =
                                       _scroll.hasClients &&
                                       (_scroll.position.maxScrollExtent -
                                               _scroll.position.pixels) <=
                                           64.0;
                                   setState(() => _portraitBottomBarHeight = h);
-                                  if (wasNearBottom && !_selectionMode) {
+                                  if (wasNearBottom &&
+                                      !_selectionMode &&
+                                      (nextStable - prevStable).abs() > 0.5) {
                                     WidgetsBinding.instance
                                         .addPostFrameCallback(
                                           (_) => _scrollToBottom(jump: true),
                                         );
                                   }
                                 },
-                                child: _selectionMode
-                                    ? _buildBatchActionBar(
-                                        context,
-                                        selectedMemos: selectedMemos,
-                                        wide: wide,
-                                        floating: true,
-                                      )
-                                    : _buildComposer(
-                                        context,
-                                        wide: wide,
-                                        floating: true,
-                                      ),
+                                child: _buildAnimatedBottomBar(
+                                  context,
+                                  selectedMemos: selectedMemos,
+                                  wide: wide,
+                                  floating: true,
+                                ),
                               ),
                             ),
                           ],
@@ -1865,14 +1860,11 @@ class MemoScreenState extends State<MemoScreen> {
                     : mainFeedContent,
               ),
               if (!usePortraitImmersiveBottom)
-                if (_selectionMode)
-                  _buildBatchActionBar(
-                    context,
-                    selectedMemos: selectedMemos,
-                    wide: wide,
-                  )
-                else
-                  _buildComposer(context, wide: wide),
+                _buildAnimatedBottomBar(
+                  context,
+                  selectedMemos: selectedMemos,
+                  wide: wide,
+                ),
             ],
           ),
         );
@@ -2021,6 +2013,9 @@ class _MemoBubbleCard extends StatelessWidget {
     return MeowoPressScale(
       child: Material(
         color: bubbleColor,
+        animationDuration: MeowoMotion.reduce(context)
+            ? Duration.zero
+            : MeowoMotion.enterFast,
         shape: RoundedRectangleBorder(
           borderRadius: _kMemoBubbleRadius,
           side: BorderSide(
@@ -2221,18 +2216,27 @@ class _MemoBubbleCard extends StatelessWidget {
                       const SizedBox(height: 6),
                       Row(
                         children: [
-                          if (selectionMode) ...[
-                            Icon(
-                              selected
-                                  ? Icons.check_circle_rounded
-                                  : Icons.radio_button_unchecked,
-                              size: 18,
-                              color: selected
-                                  ? scheme.primary
-                                  : scheme.onSurfaceVariant,
+                          MeowoReveal(
+                            visible: selectionMode,
+                            axis: Axis.horizontal,
+                            slideOffset: const Offset(-0.15, 0),
+                            alignment: AlignmentDirectional.centerStart,
+                            child: Padding(
+                              padding: const EdgeInsetsDirectional.only(end: 6),
+                              child: MeowoIconSwap(
+                                child: Icon(
+                                  selected
+                                      ? Icons.check_circle_rounded
+                                      : Icons.radio_button_unchecked,
+                                  key: ValueKey(selected),
+                                  size: 18,
+                                  color: selected
+                                      ? scheme.primary
+                                      : scheme.onSurfaceVariant,
+                                ),
+                              ),
                             ),
-                            const SizedBox(width: 6),
-                          ],
+                          ),
                           if (memo.pinned) ...[
                             Icon(
                               Icons.push_pin,
@@ -2251,11 +2255,16 @@ class _MemoBubbleCard extends StatelessWidget {
                             ),
                           ),
                           const Spacer(),
-                          Visibility(
-                            visible: !selectionMode,
-                            maintainSize: true,
-                            maintainAnimation: true,
-                            maintainState: true,
+                          AnimatedOpacity(
+                            opacity: selectionMode ? 0.0 : 1.0,
+                            duration: MeowoMotion.reduce(context)
+                                ? Duration.zero
+                                : (selectionMode
+                                      ? MeowoMotion.exitFast
+                                      : MeowoMotion.enterFast),
+                            curve: selectionMode
+                                ? MeowoMotion.exit
+                                : MeowoMotion.standard,
                             child: IgnorePointer(
                               ignoring: selectionMode,
                               child: ExcludeFocus(

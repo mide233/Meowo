@@ -398,8 +398,25 @@ void main() {
       expect(beforeRects.length, greaterThanOrEqualTo(3));
 
       await tester.tap(find.byKey(const ValueKey('memo-select-toggle')));
-      await tester.pumpAndSettle();
+      // Verify the reveal animation is active mid-transition and the toggle
+      // stays mounted (matching To Do / Library).
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(
+        find.byKey(const ValueKey('memo-selection-header')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('memo-select-toggle')), findsOneWidget);
 
+      await tester.pumpAndSettle();
+      final headerRect = tester.getRect(
+        find.byKey(const ValueKey('memo-selection-header')),
+      );
+      expect(headerRect.height, greaterThan(36.0));
+      expect(find.byKey(const ValueKey('memo-batch-bar')), findsOneWidget);
+
+      // Header container has EdgeInsets.fromLTRB(hPad, 2, hPad, 6).
+      final expectedDelta = headerRect.height + 8.0;
+      double? firstDelta;
       for (final entry in beforeRects.entries) {
         final afterRect = tester.getRect(
           find.byKey(ValueKey('memo-bubble-${entry.key}')),
@@ -409,15 +426,30 @@ void main() {
           lessThan(0.5),
           reason: 'Memo ${entry.key} height changed in selection mode',
         );
+        final delta = afterRect.top - entry.value.top;
+        firstDelta ??= delta;
         expect(
-          (afterRect.top - entry.value.top).abs(),
+          (delta - expectedDelta).abs(),
           lessThan(2.0),
-          reason: 'Memo ${entry.key} jumped vertically in selection mode',
+          reason: 'Memo ${entry.key} shifted unexpectedly in selection mode',
+        );
+        expect(
+          (delta - firstDelta).abs(),
+          lessThan(0.5),
+          reason: 'Memo ${entry.key} shifted differently from sibling memos',
         );
       }
 
       await tester.tap(find.byKey(const ValueKey('memo-select-close')));
       await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('memo-selection-header')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('memo-composer-input')),
+        findsOneWidget,
+      );
       for (final entry in beforeRects.entries) {
         final restoredRect = tester.getRect(
           find.byKey(ValueKey('memo-bubble-${entry.key}')),
