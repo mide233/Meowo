@@ -118,6 +118,14 @@ List<StrokePoint> buildConnectorArrowPoints(
   return List.unmodifiable(pts);
 }
 
+bool isFiniteRect(Rect r) =>
+    r.left.isFinite &&
+    r.top.isFinite &&
+    r.right.isFinite &&
+    r.bottom.isFinite &&
+    r.width >= 0 &&
+    r.height >= 0;
+
 /// Computes the world-space axis-aligned bounding box of [element], taking
 /// rotation (in degrees) into account for [TextElement] and [ImageElement].
 Rect connectorElementBounds(CanvasElement element) {
