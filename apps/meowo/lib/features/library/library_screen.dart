@@ -2126,6 +2126,7 @@ class LibraryScreenState extends State<LibraryScreen> {
       }
       if (pickedFiles.isEmpty || !mounted) return;
       final isBatch = pickedFiles.length > 1;
+      if (isBatch) workspace.beginImportBatch(kind);
       var succeeded = 0;
       var failed = 0;
       for (final picked in pickedFiles) {
@@ -2228,6 +2229,7 @@ class LibraryScreenState extends State<LibraryScreen> {
           ..showSnackBar(SnackBar(content: Text(message)));
       }
     } finally {
+      workspace.endImportBatch();
       for (final file in pickedFiles) {
         await discardPickedFile(file);
       }

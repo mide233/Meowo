@@ -2821,7 +2821,7 @@ class WorkspaceController extends ChangeNotifier {
     if (readOnly) {
       throw MeowoException('workspace_read_only', 'The library is open read-only.');
     }
-    if (importing) {
+    if (importing && !_importBatch) {
       throw MeowoException('import_in_progress', 'Another import is already running.');
     }
     importing = true;
@@ -2899,14 +2899,42 @@ class WorkspaceController extends ChangeNotifier {
       try {
         await File(progressPath).delete();
       } catch (_) {}
-      importing = false;
-      importKind = null;
+      if (!_importBatch) {
+        importing = false;
+        importKind = null;
+      }
       importPhase = 'reading';
       importProgress = null;
       importCompleted = 0;
       importTotal = 0;
       _notify();
     }
+  }
+
+  bool _importBatch = false;
+
+  /// Keeps the import overlay up for the whole batch so the library does not
+  /// flicker between interactive and blocked states between files.
+  void beginImportBatch(ImportKind kind) {
+    if (_disposed || importing) return;
+    _importBatch = true;
+    importing = true;
+    importKind = kind;
+    importPhase = 'reading';
+    importProgress = null;
+    _notify();
+  }
+
+  void endImportBatch() {
+    if (!_importBatch) return;
+    _importBatch = false;
+    importing = false;
+    importKind = null;
+    importPhase = 'reading';
+    importProgress = null;
+    importCompleted = 0;
+    importTotal = 0;
+    _notify();
   }
 
   @override
