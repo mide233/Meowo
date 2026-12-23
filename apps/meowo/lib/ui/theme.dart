@@ -127,32 +127,33 @@ abstract final class MeowoTheme {
   /// Material You (Monet) light theme: keeps wallpaper-derived accents vivid
   /// while calibrating neutral surfaces to crisp paper-gray lightness steps so
   /// structure reads through surface fills rather than wireframe borders.
-  static ThemeData _dynamicLight(DynamicPalette palette) {
-    final base = ColorScheme.fromSeed(
-      seedColor: palette.accent1,
-      brightness: Brightness.light,
-      dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot,
-    );
-    final secondaryScheme = palette.accent2 != null
+  static ({ColorScheme? secondary, ColorScheme? tertiary}) _accentSchemes(
+    DynamicPalette palette,
+    Brightness brightness,
+  ) => (
+    secondary: palette.accent2 != null
         ? ColorScheme.fromSeed(
             seedColor: palette.accent2!,
-            brightness: Brightness.light,
+            brightness: brightness,
             dynamicSchemeVariant: DynamicSchemeVariant.neutral,
           )
-        : null;
-    final tertiaryScheme = palette.accent3 != null
+        : null,
+    tertiary: palette.accent3 != null
         ? ColorScheme.fromSeed(
             seedColor: palette.accent3!,
-            brightness: Brightness.light,
+            brightness: brightness,
             dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot,
           )
-        : null;
-    final pageTone = _calmNeutral(
-      base.surfaceContainer,
-      const Color(0xFFF2F2F5),
-      0.55,
-    );
-    final scheme = base.copyWith(
+        : null,
+  );
+
+  static ColorScheme _withAccentRoles(
+    ColorScheme base,
+    ({ColorScheme? secondary, ColorScheme? tertiary}) accents,
+  ) {
+    final secondaryScheme = accents.secondary;
+    final tertiaryScheme = accents.tertiary;
+    return base.copyWith(
       secondary: secondaryScheme?.primary ?? base.secondary,
       onSecondary: secondaryScheme?.onPrimary ?? base.onSecondary,
       secondaryContainer:
@@ -165,6 +166,22 @@ abstract final class MeowoTheme {
           tertiaryScheme?.primaryContainer ?? base.tertiaryContainer,
       onTertiaryContainer:
           tertiaryScheme?.onPrimaryContainer ?? base.onTertiaryContainer,
+    );
+  }
+
+  static ThemeData _dynamicLight(DynamicPalette palette) {
+    final base = ColorScheme.fromSeed(
+      seedColor: palette.accent1,
+      brightness: Brightness.light,
+      dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot,
+    );
+    final accents = _accentSchemes(palette, Brightness.light);
+    final pageTone = _calmNeutral(
+      base.surfaceContainer,
+      const Color(0xFFF2F2F5),
+      0.55,
+    );
+    final scheme = _withAccentRoles(base, accents).copyWith(
       surface: _calmNeutral(base.surface, const Color(0xFFF8F8FA), 0.55),
       surfaceContainerLowest: const Color(0xFFFFFFFF),
       surfaceContainerLow: _calmNeutral(
@@ -196,34 +213,9 @@ abstract final class MeowoTheme {
       brightness: Brightness.dark,
       dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot,
     );
-    final secondaryScheme = palette.accent2 != null
-        ? ColorScheme.fromSeed(
-            seedColor: palette.accent2!,
-            brightness: Brightness.dark,
-            dynamicSchemeVariant: DynamicSchemeVariant.neutral,
-          )
-        : null;
-    final tertiaryScheme = palette.accent3 != null
-        ? ColorScheme.fromSeed(
-            seedColor: palette.accent3!,
-            brightness: Brightness.dark,
-            dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot,
-          )
-        : null;
+    final accents = _accentSchemes(palette, Brightness.dark);
     final darkPage = _calmNeutral(base.surface, const Color(0xFF101012), 0.6);
-    final scheme = base.copyWith(
-      secondary: secondaryScheme?.primary ?? base.secondary,
-      onSecondary: secondaryScheme?.onPrimary ?? base.onSecondary,
-      secondaryContainer:
-          secondaryScheme?.primaryContainer ?? base.secondaryContainer,
-      onSecondaryContainer:
-          secondaryScheme?.onPrimaryContainer ?? base.onSecondaryContainer,
-      tertiary: tertiaryScheme?.primary ?? base.tertiary,
-      onTertiary: tertiaryScheme?.onPrimary ?? base.onTertiary,
-      tertiaryContainer:
-          tertiaryScheme?.primaryContainer ?? base.tertiaryContainer,
-      onTertiaryContainer:
-          tertiaryScheme?.onPrimaryContainer ?? base.onTertiaryContainer,
+    final scheme = _withAccentRoles(base, accents).copyWith(
       onSurface: _calmNeutral(base.onSurface, const Color(0xFFF5F5F7), 0.55),
       surface: darkPage,
       surfaceContainerLowest: const Color(0xFF0A0A0C),
