@@ -16,6 +16,7 @@ import '../../l10n/l10n.dart';
 import '../../platform/export_target.dart';
 import '../../ui/anchored_menu.dart';
 import '../../ui/controls.dart';
+import '../../ui/confirm_dialog.dart';
 import '../../ui/home_chrome.dart';
 import '../../ui/motion.dart';
 import '../../ui/rich_markdown_view.dart';
@@ -368,28 +369,13 @@ class MemoScreenState extends State<MemoScreen> {
 
   Future<void> _confirmDeleteMemo(MemoItemModel memo) async {
     final l10n = context.l10n;
-    final ok = await showMeowoDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(l10n.memoDelete),
-        content: Text(l10n.memoDeleteConfirm),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(l10n.cancel),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(dialogContext).colorScheme.error,
-              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(l10n.delete),
-          ),
-        ],
-      ),
+    final ok = await showConfirmDialog(
+      context,
+      title: l10n.memoDelete,
+      content: Text(l10n.memoDeleteConfirm),
+      confirmLabel: l10n.delete,
     );
-    if (ok != true || !mounted) return;
+    if (!ok || !mounted) return;
     await _guard(() async {
       final openTab = widget.workspace.tabs
           .where((t) => t.documentId == memo.documentId)
@@ -431,28 +417,13 @@ class MemoScreenState extends State<MemoScreen> {
   Future<void> _confirmBatchDeleteMemos(List<MemoItemModel> selected) async {
     if (selected.isEmpty) return;
     final l10n = context.l10n;
-    final ok = await showMeowoDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(l10n.memoDelete),
-        content: Text(l10n.memoDeleteSelectedConfirm(selected.length)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(l10n.cancel),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(dialogContext).colorScheme.error,
-              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(l10n.delete),
-          ),
-        ],
-      ),
+    final ok = await showConfirmDialog(
+      context,
+      title: l10n.memoDelete,
+      content: Text(l10n.memoDeleteSelectedConfirm(selected.length)),
+      confirmLabel: l10n.delete,
     );
-    if (ok != true || !mounted) return;
+    if (!ok || !mounted) return;
     await _guard(() async {
       final docIds = {for (final m in selected) m.documentId};
       final tabsToClose = widget.workspace.tabs

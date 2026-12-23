@@ -405,29 +405,14 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
   Future<void> _confirmDeletePage(PageSummary page, int index) async {
     if (controller.readOnly) return;
     final l10n = context.l10n;
-    final confirmed = await showMeowoDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(l10n.deletePage),
-        content: Text(l10n.deletePageBody),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(l10n.cancel),
-          ),
-          FilledButton(
-            key: const ValueKey('page-delete-confirm'),
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(dialogContext).colorScheme.error,
-              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(l10n.delete),
-          ),
-        ],
-      ),
+    final confirmed = await showConfirmDialog(
+      context,
+      title: l10n.deletePage,
+      content: Text(l10n.deletePageBody),
+      confirmLabel: l10n.delete,
+      confirmKey: const ValueKey('page-delete-confirm'),
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
     if (index < 0 ||
         index >= controller.pages.length ||
         controller.pages[index].id != page.id) {

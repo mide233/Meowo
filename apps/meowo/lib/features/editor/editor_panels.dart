@@ -11,6 +11,7 @@ import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
 import '../../ui/anchored_menu.dart';
 import '../../ui/controls.dart';
+import '../../ui/confirm_dialog.dart';
 import '../../ui/error_feedback.dart';
 import '../../ui/home_chrome.dart';
 import '../../ui/input_dialog.dart';

@@ -11,6 +11,7 @@ import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
 import '../../ui/anchored_menu.dart';
 import '../../ui/controls.dart';
+import '../../ui/confirm_dialog.dart';
 import '../../ui/home_chrome.dart';
 import '../../ui/input_dialog.dart';
 import '../../ui/motion.dart';
@@ -381,28 +382,13 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
 
   Future<bool> _confirmDeleteTask(TodoItemModel item) async {
     final l10n = context.l10n;
-    final ok = await showMeowoDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(l10n.todoDeleteTask),
-        content: Text(item.title, maxLines: 3, overflow: TextOverflow.ellipsis),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(l10n.cancel),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(dialogContext).colorScheme.error,
-              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(l10n.delete),
-          ),
-        ],
-      ),
+    final ok = await showConfirmDialog(
+      context,
+      title: l10n.todoDeleteTask,
+      content: Text(item.title, maxLines: 3, overflow: TextOverflow.ellipsis),
+      confirmLabel: l10n.delete,
     );
-    if (ok != true || !mounted) return false;
+    if (!ok || !mounted) return false;
     await _guard(() {
       todo.deleteTask(item.id);
       if (_selectedTaskId == item.id) {
@@ -1702,28 +1688,13 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
   Future<void> _confirmBatchDeleteTasks(List<TodoItemModel> selected) async {
     if (selected.isEmpty) return;
     final l10n = context.l10n;
-    final ok = await showMeowoDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(l10n.todoDeleteTask),
-        content: Text(l10n.todoDeleteSelectedConfirm(selected.length)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(l10n.cancel),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(dialogContext).colorScheme.error,
-              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(l10n.delete),
-          ),
-        ],
-      ),
+    final ok = await showConfirmDialog(
+      context,
+      title: l10n.todoDeleteTask,
+      content: Text(l10n.todoDeleteSelectedConfirm(selected.length)),
+      confirmLabel: l10n.delete,
     );
-    if (ok != true || !mounted) return;
+    if (!ok || !mounted) return;
     await _guard(() {
       final ids = selected.map((i) => i.id).toList(growable: false);
       todo.batchDelete(ids);

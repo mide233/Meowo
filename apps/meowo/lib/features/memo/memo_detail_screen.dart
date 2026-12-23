@@ -13,6 +13,7 @@ import '../../l10n/l10n.dart';
 import '../../platform/export_target.dart';
 import '../../ui/anchored_menu.dart';
 import '../../ui/controls.dart';
+import '../../ui/confirm_dialog.dart';
 import '../../ui/home_chrome.dart';
 import '../../ui/motion.dart';
 import '../../ui/rich_markdown_view.dart';
@@ -424,24 +425,14 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
       );
       if (dest == null || !mounted) return;
       if (dest.exists) {
-        final confirmed = await showMeowoDialog<bool>(
-          context: context,
-          builder: (dialogContext) => AlertDialog(
-            title: Text(l10n.exportOverwriteTitle),
-            content: SelectableText(l10n.exportOverwriteBody(dest!.filePath)),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext, false),
-                child: Text(l10n.cancel),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(dialogContext, true),
-                child: Text(l10n.replace),
-              ),
-            ],
-          ),
+        final confirmed = await showConfirmDialog(
+          context,
+          title: l10n.exportOverwriteTitle,
+          content: SelectableText(l10n.exportOverwriteBody(dest.filePath)),
+          confirmLabel: l10n.replace,
+          destructive: false,
         );
-        if (confirmed != true || !mounted) return;
+        if (!confirmed || !mounted) return;
       }
       await widget.workspace.exportMarkdown(
         current.documentId,
@@ -495,28 +486,13 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
     final current = _memo;
     if (current == null || _readOnly) return;
     final l10n = context.l10n;
-    final ok = await showMeowoDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(l10n.memoDelete),
-        content: Text(l10n.memoDeleteConfirm),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(l10n.cancel),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(dialogContext).colorScheme.error,
-              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(l10n.delete),
-          ),
-        ],
-      ),
+    final ok = await showConfirmDialog(
+      context,
+      title: l10n.memoDelete,
+      content: Text(l10n.memoDeleteConfirm),
+      confirmLabel: l10n.delete,
     );
-    if (ok != true || !mounted) return;
+    if (!ok || !mounted) return;
     try {
       final openTab = widget.workspace.tabs
           .where((t) => t.documentId == current.documentId)
@@ -544,28 +520,13 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
     }
     if (!mounted) return;
     final l10n = context.l10n;
-    final discard = await showMeowoDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(l10n.saveFailed),
-        content: Text(l10n.saveFailedBody),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(l10n.cancel),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(dialogContext).colorScheme.error,
-              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(l10n.close),
-          ),
-        ],
-      ),
+    final discard = await showConfirmDialog(
+      context,
+      title: l10n.saveFailed,
+      content: Text(l10n.saveFailedBody),
+      confirmLabel: l10n.close,
     );
-    if (discard == true && mounted) {
+    if (discard && mounted) {
       _dirty = false;
       _saveFailed = false;
       Navigator.of(context).pop();

@@ -42,6 +42,7 @@ import 'reader_spread_view.dart';
 import 'reader_ui.dart';
 import 'study_dialogs.dart';
 import '../../ui/controls.dart';
+import '../../ui/confirm_dialog.dart';
 import '../../ui/error_feedback.dart';
 import '../../ui/input_dialog.dart';
 import '../../ui/motion.dart';
@@ -3722,25 +3723,13 @@ class EditorScreenState extends State<EditorScreen>
 
   Future<void> _deletePage() async {
     final l10n = context.l10n;
-    final confirmed = await showMeowoDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(l10n.deletePage),
-        content: Text(l10n.deletePageBody),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: Text(l10n.cancel)),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(dialogContext).colorScheme.error,
-              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(l10n.delete),
-          ),
-        ],
-      ),
+    final confirmed = await showConfirmDialog(
+      context,
+      title: l10n.deletePage,
+      content: Text(l10n.deletePageBody),
+      confirmLabel: l10n.delete,
     );
-    if (confirmed != true || !mounted || controller.isDisposed) return;
+    if (!confirmed || !mounted || controller.isDisposed) return;
     controller.deleteCurrentPage();
   }
 
@@ -3988,21 +3977,13 @@ class EditorScreenState extends State<EditorScreen>
   Future<bool> _confirmOverwriteIfNeeded(String path, {required bool exists}) async {
     if (!exists) return true;
     final l10n = context.l10n;
-    final result = await showMeowoDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(l10n.exportOverwriteTitle),
-        content: SelectableText(l10n.exportOverwriteBody(path)),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: Text(l10n.cancel)),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(l10n.replace),
-          ),
-        ],
-      ),
+    return showConfirmDialog(
+      context,
+      title: l10n.exportOverwriteTitle,
+      content: SelectableText(l10n.exportOverwriteBody(path)),
+      confirmLabel: l10n.replace,
+      destructive: false,
     );
-    return result == true;
   }
 
   Future<void> _runExport(Future<void> Function() action) async {

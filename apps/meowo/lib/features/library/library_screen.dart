@@ -15,6 +15,7 @@ import '../../l10n/l10n.dart';
 import '../../platform/export_target.dart';
 import '../../ui/anchored_menu.dart';
 import '../../ui/controls.dart';
+import '../../ui/confirm_dialog.dart';
 import '../../ui/error_feedback.dart';
 import '../../ui/home_chrome.dart';
 import '../../ui/input_dialog.dart';
@@ -1969,24 +1970,14 @@ class LibraryScreenState extends State<LibraryScreen> {
         if (!mounted) return;
         final exists = destination.exists;
         if (exists) {
-          final overwrite = await showMeowoDialog<bool>(
-            context: context,
-            builder: (dialogContext) => AlertDialog(
-              title: Text(l10n.exportOverwriteTitle),
-              content: SelectableText(l10n.exportOverwriteBody(destination.filePath)),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogContext, false),
-                  child: Text(l10n.cancel),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(dialogContext, true),
-                  child: Text(l10n.replace),
-                ),
-              ],
-            ),
+          final overwrite = await showConfirmDialog(
+            context,
+            title: l10n.exportOverwriteTitle,
+            content: SelectableText(l10n.exportOverwriteBody(destination.filePath)),
+            confirmLabel: l10n.replace,
+            destructive: false,
           );
-          if (overwrite != true) return;
+          if (!overwrite) return;
         }
         await workspace.exportDocument(doc.id, destination.filePath, overwrite: exists);
         await commitExportDestination(destination);
@@ -2751,25 +2742,13 @@ class _FolderTile extends StatelessWidget {
 
   Future<void> _deleteFolder(BuildContext context) async {
     final l10n = context.l10n;
-    final result = await showMeowoDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(l10n.deleteFolder),
-        content: Text(l10n.deleteFolderBody),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: Text(l10n.cancel)),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(dialogContext).colorScheme.error,
-              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(l10n.delete),
-          ),
-        ],
-      ),
+    final result = await showConfirmDialog(
+      context,
+      title: l10n.deleteFolder,
+      content: Text(l10n.deleteFolderBody),
+      confirmLabel: l10n.delete,
     );
-    if (result != true) return;
+    if (!result) return;
     try {
       await workspace.deleteFolder(folder.id);
     } catch (error) {
