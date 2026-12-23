@@ -88,9 +88,9 @@ class NativeDbWorker {
     completer.complete(message.cast<String, dynamic>());
   }
 
-  Future<Map<String, dynamic>> invoke(
-    String op,
-    Map<String, dynamic> args,
+  Future<Map<String, dynamic>> _request(
+    String cmd,
+    Map<String, dynamic> payload,
   ) async {
     await _ensureStarted();
     final port = _sendPort;
@@ -100,12 +100,7 @@ class NativeDbWorker {
     final id = _nextId++;
     final completer = Completer<Map<String, dynamic>>();
     _inflight[id] = completer;
-    port.send(<String, dynamic>{
-      'cmd': 'invoke',
-      'id': id,
-      'op': op,
-      'args': args,
-    });
+    port.send(<String, dynamic>{'cmd': cmd, 'id': id, ...payload});
     final response = await completer.future;
     if (response['ok'] != true) {
       throw MeowoException(
@@ -113,6 +108,14 @@ class NativeDbWorker {
         response['message'] as String? ?? 'DB worker operation failed.',
       );
     }
+    return response;
+  }
+
+  Future<Map<String, dynamic>> invoke(
+    String op,
+    Map<String, dynamic> args,
+  ) async {
+    final response = await _request('invoke', {'op': op, 'args': args});
     final data = response['data'];
     if (data is Map) return data.cast<String, dynamic>();
     return <String, dynamic>{};
@@ -121,26 +124,7 @@ class NativeDbWorker {
   /// Fetches a binary `MPK1` packed page off the UI isolate with zero-copy
   /// [TransferableTypedData] handoff.
   Future<Uint8List> getPagePacked(Map<String, dynamic> args) async {
-    await _ensureStarted();
-    final port = _sendPort;
-    if (_disposed || port == null) {
-      throw MeowoException('invalid_handle', 'DB worker has been closed.');
-    }
-    final id = _nextId++;
-    final completer = Completer<Map<String, dynamic>>();
-    _inflight[id] = completer;
-    port.send(<String, dynamic>{
-      'cmd': 'get_page_packed',
-      'id': id,
-      'args': args,
-    });
-    final response = await completer.future;
-    if (response['ok'] != true) {
-      throw MeowoException(
-        response['code'] as String? ?? 'internal_error',
-        response['message'] as String? ?? 'DB worker operation failed.',
-      );
-    }
+    final response = await _request('get_page_packed', {'args': args});
     final transfer = response['bytes'];
     if (transfer is TransferableTypedData) {
       return transfer.materialize().asUint8List();
