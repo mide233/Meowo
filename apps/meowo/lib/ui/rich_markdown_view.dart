@@ -260,10 +260,14 @@ class MeowoRichMarkdownView extends StatelessWidget {
 
 const String _kWikiLinkScheme = 'meowo-wiki://';
 
-/// Rewrites `[[Target]]` and `[[Target|Alias]]` outside fenced code blocks and
-/// inline backticks into interactive `meowo-wiki://` Markdown links.
-String replaceWikiLinksForDisplay(String input) {
-  if (!input.contains('[[')) return input;
+/// Applies [transform] to each line outside fenced code blocks when the line
+/// contains [needle], leaving fenced code unchanged.
+String _transformLinesOutsideFences(
+  String input,
+  String needle,
+  String Function(String line) transform,
+) {
+  if (!input.contains(needle)) return input;
   final lines = input.split('\n');
   String? activeFenceChar;
   int activeFenceLen = 0;
@@ -293,14 +297,15 @@ String replaceWikiLinksForDisplay(String input) {
       out.add(line);
       continue;
     }
-    if (!line.contains('[[')) {
-      out.add(line);
-      continue;
-    }
-    out.add(_replaceWikiLinksInLine(line));
+    out.add(line.contains(needle) ? transform(line) : line);
   }
   return out.join('\n');
 }
+
+/// Rewrites `[[Target]]` and `[[Target|Alias]]` outside fenced code blocks and
+/// inline backticks into interactive `meowo-wiki://` Markdown links.
+String replaceWikiLinksForDisplay(String input) =>
+    _transformLinesOutsideFences(input, '[[', _replaceWikiLinksInLine);
 
 String _escapeMdLinkLabel(String s) {
   final sb = StringBuffer();
@@ -583,45 +588,8 @@ List<_RichSegment> _splitRichSegments(
 
 /// Converts inline `$...$` LaTeX expressions to crisp Unicode math while
 /// leaving inline `` `code` `` spans and fenced code blocks untouched.
-String _replaceInlineMathOutsideCode(String input) {
-  if (!input.contains(r'$')) return input;
-  final lines = input.split('\n');
-  String? activeFenceChar;
-  int activeFenceLen = 0;
-  final out = <String>[];
-  for (final line in lines) {
-    if (activeFenceChar == null) {
-      final fm = _kRichFenceOpenRe.firstMatch(line);
-      if (fm != null) {
-        final token = fm.group(1)!;
-        final rest = line.substring(fm.end);
-        if (token[0] != '`' || !rest.contains('`')) {
-          activeFenceChar = token[0];
-          activeFenceLen = token.length;
-          out.add(line);
-          continue;
-        }
-      }
-    } else {
-      final cm = _kRichFenceCloseRe.firstMatch(line);
-      if (cm != null) {
-        final token = cm.group(1)!;
-        if (token[0] == activeFenceChar && token.length >= activeFenceLen) {
-          activeFenceChar = null;
-          activeFenceLen = 0;
-        }
-      }
-      out.add(line);
-      continue;
-    }
-    if (!line.contains(r'$')) {
-      out.add(line);
-      continue;
-    }
-    out.add(_replaceInlineMathInLine(line));
-  }
-  return out.join('\n');
-}
+String _replaceInlineMathOutsideCode(String input) =>
+    _transformLinesOutsideFences(input, r'$', _replaceInlineMathInLine);
 
 String _replaceInlineMathInLine(String line) {
   final sb = StringBuffer();
