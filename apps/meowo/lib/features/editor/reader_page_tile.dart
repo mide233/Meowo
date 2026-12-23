@@ -1058,22 +1058,7 @@ class _ReaderTileSceneKey {
   );
 }
 
-class _TileLiveInk extends ChangeNotifier {
-  final IncrementalLiveStroke liveStroke = IncrementalLiveStroke();
-  List<Offset> points = const [];
-  List<double> pressures = const [];
-  Color color = Colors.black;
-  double width = 2.5;
-  bool highlighter = false;
-  BrushKind brush = BrushKind.ballpoint;
-  Offset? eraserCursor;
-  double eraserRadius = 14.0;
-
-  void bump() {
-    if (points.isEmpty) liveStroke.reset();
-    notifyListeners();
-  }
-}
+class _TileLiveInk extends LiveInkState {}
 
 class _ReaderStaticPagePainter extends CustomPainter {
   const _ReaderStaticPagePainter({
@@ -1154,20 +1139,7 @@ class _ReaderOverlayPainter extends CustomPainter {
       startHandle: textSelectionStart,
       endHandle: textSelectionEnd,
     );
-    if (liveInk.points.isNotEmpty) {
-      liveInk.liveStroke.paint(
-        canvas,
-        points: liveInk.points,
-        pressures: liveInk.pressures,
-        color: liveInk.color,
-        width: liveInk.width,
-        highlighter: liveInk.highlighter,
-        opacity: 1,
-        curve: brushes.curveFor(liveInk.highlighter),
-        brush: liveInk.brush,
-        darkSurface: darkSurface,
-      );
-    }
+    liveInk.paintLive(canvas, brushes, darkSurface: darkSurface);
     if (liveInk.eraserCursor != null) {
       final center = liveInk.eraserCursor!;
       canvas.drawCircle(

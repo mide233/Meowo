@@ -778,6 +778,42 @@ Path _smoothStrokePath(int count, Offset Function(int index) pointAt) {
   return path;
 }
 
+/// Shared live preview state for canvas, reader page, and zoom overlays.
+abstract class LiveInkState extends ChangeNotifier {
+  LiveInkState({this.color = Colors.black});
+
+  final IncrementalLiveStroke liveStroke = IncrementalLiveStroke();
+  List<Offset> points = const [];
+  List<double> pressures = const [];
+  Color color;
+  double width = 2.5;
+  bool highlighter = false;
+  BrushKind brush = BrushKind.ballpoint;
+  Offset? eraserCursor;
+  double eraserRadius = 14.0;
+
+  void bump() {
+    if (points.isEmpty) liveStroke.reset();
+    notifyListeners();
+  }
+
+  void paintLive(Canvas canvas, BrushSettings brushes, {bool darkSurface = false}) {
+    if (points.isEmpty) return;
+    liveStroke.paint(
+      canvas,
+      points: points,
+      pressures: pressures,
+      color: color,
+      width: width,
+      highlighter: highlighter,
+      opacity: 1,
+      curve: brushes.curveFor(highlighter),
+      brush: brush,
+      darkSurface: darkSurface,
+    );
+  }
+}
+
 /// Incremental O(1)-per-sample live stroke renderer shared by `_CanvasLiveInk`,
 /// `_ZoomLiveInk`, and `_TileLiveInk`.
 ///

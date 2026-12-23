@@ -864,21 +864,8 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
   }
 }
 
-class _ZoomLiveInk extends ChangeNotifier {
-  final IncrementalLiveStroke liveStroke = IncrementalLiveStroke();
-  List<Offset> points = const [];
-  List<double> pressures = const [];
-  Color color = AppColors.ink;
-  double width = 2.5;
-  bool highlighter = false;
-  BrushKind brush = BrushKind.ballpoint;
-  Offset? eraserCursor;
-  double eraserRadius = 14.0;
-
-  void bump() {
-    if (points.isEmpty) liveStroke.reset();
-    notifyListeners();
-  }
+class _ZoomLiveInk extends LiveInkState {
+  _ZoomLiveInk() : super(color: AppColors.ink);
 }
 
 class _ZoomStaticPainter extends CustomPainter {
@@ -954,20 +941,7 @@ class _ZoomLiveInkPainter extends CustomPainter {
     canvas.scale(scale);
     canvas.translate(-box.left, -box.top);
 
-    if (liveInk.points.isNotEmpty) {
-      liveInk.liveStroke.paint(
-        canvas,
-        points: liveInk.points,
-        pressures: liveInk.pressures,
-        color: liveInk.color,
-        width: liveInk.width,
-        highlighter: liveInk.highlighter,
-        opacity: 1,
-        curve: document.brushes.curveFor(liveInk.highlighter),
-        brush: liveInk.brush,
-        darkSurface: darkSurface,
-      );
-    }
+    liveInk.paintLive(canvas, document.brushes, darkSurface: darkSurface);
 
     if (liveInk.eraserCursor != null) {
       canvas.drawCircle(

@@ -5096,17 +5096,8 @@ class _StaticSceneKey {
   );
 }
 
-class _CanvasLiveInk extends ChangeNotifier {
-  final IncrementalLiveStroke liveStroke = IncrementalLiveStroke();
-  List<Offset> points = const [];
-  List<double> pressures = const [];
-  Color color = Colors.black;
-  double width = 2.5;
-  bool highlighter = false;
-  BrushKind brush = BrushKind.ballpoint;
+class _CanvasLiveInk extends LiveInkState {
   List<Offset> lasso = const [];
-  Offset? eraserCursor;
-  double eraserRadius = 14.0;
   Offset? hoverCursor;
   double hoverRadius = 3.0;
   Color hoverColor = const Color(0xCC2B2A27);
@@ -5118,11 +5109,6 @@ class _CanvasLiveInk extends ChangeNotifier {
   CanvasRulerState? rulerState;
   int rulerActiveEdge = 0;
   double? rulerStrokeLengthMm;
-
-  void bump() {
-    if (points.isEmpty) liveStroke.reset();
-    notifyListeners();
-  }
 }
 
 class _CanvasPainter extends CustomPainter {
@@ -5219,20 +5205,7 @@ class _CanvasPainter extends CustomPainter {
       scale: scale,
       showLinkOverlays: showLinkOverlays,
     );
-    if (liveInk.points.isNotEmpty) {
-      liveInk.liveStroke.paint(
-        canvas,
-        points: liveInk.points,
-        pressures: liveInk.pressures,
-        color: liveInk.color,
-        width: liveInk.width,
-        highlighter: liveInk.highlighter,
-        opacity: 1,
-        curve: brushes.curveFor(liveInk.highlighter),
-        brush: liveInk.brush,
-        darkSurface: darkSurface,
-      );
-    }
+    liveInk.paintLive(canvas, brushes, darkSurface: darkSurface);
     if (liveInk.laserTrail.isNotEmpty) {
       final invScale = 1.0 / math.max(scale, 0.25);
       final trail = liveInk.laserTrail;
