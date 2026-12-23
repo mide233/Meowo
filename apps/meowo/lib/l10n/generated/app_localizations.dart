@@ -104,12 +104,6 @@ abstract class AppLocalizations {
   /// **'Meowo'**
   String get appTitle;
 
-  /// No description provided for @appTagline.
-  ///
-  /// In en, this message translates to:
-  /// **'Local-first handwriting & reading'**
-  String get appTagline;
-
   /// No description provided for @library.
   ///
   /// In en, this message translates to:
@@ -241,12 +235,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Trash'**
   String get trash;
-
-  /// No description provided for @allFolders.
-  ///
-  /// In en, this message translates to:
-  /// **'All folders'**
-  String get allFolders;
 
   /// No description provided for @folders.
   ///
@@ -451,12 +439,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Unclassified'**
   String get unclassified;
-
-  /// No description provided for @moveHere.
-  ///
-  /// In en, this message translates to:
-  /// **'Move here'**
-  String get moveHere;
 
   /// No description provided for @moveToTrash.
   ///
@@ -1010,12 +992,6 @@ abstract class AppLocalizations {
   /// **'Page text'**
   String get insertBody;
 
-  /// No description provided for @bodyOnlyPaged.
-  ///
-  /// In en, this message translates to:
-  /// **'Page text is available on paged notes.'**
-  String get bodyOnlyPaged;
-
   /// No description provided for @selectRect.
   ///
   /// In en, this message translates to:
@@ -1148,18 +1124,6 @@ abstract class AppLocalizations {
   /// **'Opacity'**
   String get layerOpacity;
 
-  /// No description provided for @layerLocked.
-  ///
-  /// In en, this message translates to:
-  /// **'Locked'**
-  String get layerLocked;
-
-  /// No description provided for @layerHidden.
-  ///
-  /// In en, this message translates to:
-  /// **'Hidden'**
-  String get layerHidden;
-
   /// No description provided for @layerLimit.
   ///
   /// In en, this message translates to:
@@ -1267,18 +1231,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Source page content and structure are read-only. You can annotate directly on source pages (ink, highlights, elements); insert note pages to edit page text.'**
   String get bookSourceHint;
-
-  /// No description provided for @infiniteCanvasLabel.
-  ///
-  /// In en, this message translates to:
-  /// **'Infinite canvas'**
-  String get infiniteCanvasLabel;
-
-  /// No description provided for @resetOrigin.
-  ///
-  /// In en, this message translates to:
-  /// **'Reset to origin'**
-  String get resetOrigin;
 
   /// No description provided for @fitContent.
   ///
@@ -1417,12 +1369,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Image unavailable'**
   String get imageUnavailable;
-
-  /// No description provided for @imageLoadFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Unable to load image'**
-  String get imageLoadFailed;
 
   /// No description provided for @pressureCurveTitlePen.
   ///
@@ -1760,29 +1706,11 @@ abstract class AppLocalizations {
   /// **'Exported to {path}'**
   String exportMeowoSuccess(Object path);
 
-  /// No description provided for @exportFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Export failed: {error}'**
-  String exportFailed(Object error);
-
-  /// No description provided for @exportPngFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'PNG export failed: {error}'**
-  String exportPngFailed(Object error);
-
   /// No description provided for @exportPdfFailed.
   ///
   /// In en, this message translates to:
   /// **'PDF export failed: {error}'**
   String exportPdfFailed(Object error);
-
-  /// No description provided for @saveFailedMessage.
-  ///
-  /// In en, this message translates to:
-  /// **'Save failed: {error}'**
-  String saveFailedMessage(Object error);
 
   /// No description provided for @openAttachmentFailed.
   ///
@@ -1790,35 +1718,11 @@ abstract class AppLocalizations {
   /// **'Unable to open attachment: {error}'**
   String openAttachmentFailed(Object error);
 
-  /// No description provided for @importFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Import failed: {error}'**
-  String importFailed(Object error);
-
   /// No description provided for @operationFailed.
   ///
   /// In en, this message translates to:
   /// **'Something went wrong: {error}'**
   String operationFailed(Object error);
-
-  /// No description provided for @copyDetails.
-  ///
-  /// In en, this message translates to:
-  /// **'Copy details'**
-  String get copyDetails;
-
-  /// No description provided for @startupErrorTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Meowo could not start'**
-  String get startupErrorTitle;
-
-  /// No description provided for @startupErrorBody.
-  ///
-  /// In en, this message translates to:
-  /// **'The library could not be opened. Check the details below, then restart the app.'**
-  String get startupErrorBody;
 
   /// No description provided for @errorWorkspaceReadOnly.
   ///
@@ -1933,18 +1837,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Insert note page'**
   String get addNotePage;
-
-  /// No description provided for @addNotePageSubtitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Adds an editable page after the current page.'**
-  String get addNotePageSubtitle;
-
-  /// No description provided for @readOnlySessionTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Read-only mode'**
-  String get readOnlySessionTitle;
 
   /// No description provided for @readOnlySessionBody.
   ///
@@ -2948,23 +2840,11 @@ abstract class AppLocalizations {
   /// **'Highlight'**
   String get readerHighlightSelection;
 
-  /// No description provided for @readerQuoteSelection.
-  ///
-  /// In en, this message translates to:
-  /// **'Quote'**
-  String get readerQuoteSelection;
-
   /// No description provided for @readerHighlightedNotice.
   ///
   /// In en, this message translates to:
   /// **'Highlighted selection'**
   String get readerHighlightedNotice;
-
-  /// No description provided for @readerQuotedNotice.
-  ///
-  /// In en, this message translates to:
-  /// **'Added quote to page'**
-  String get readerQuotedNotice;
 
   /// Jump back to the previous reading page after following a link, search hit, bookmark or outline entry.
   ///
@@ -3128,12 +3008,6 @@ abstract class AppLocalizations {
   /// **'Stroke style'**
   String get strokeStyle;
 
-  /// No description provided for @rotateSelection.
-  ///
-  /// In en, this message translates to:
-  /// **'Rotate selection'**
-  String get rotateSelection;
-
   /// No description provided for @pageMargins.
   ///
   /// In en, this message translates to:
@@ -3289,12 +3163,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Swap panes'**
   String get splitScreenSwap;
-
-  /// Notice when a PDF quote is inserted into the companion split-screen notebook.
-  ///
-  /// In en, this message translates to:
-  /// **'Quoted to {title}'**
-  String splitScreenQuotedNotice(String title);
 
   /// No description provided for @splitNotesSuffix.
   ///
@@ -3536,18 +3404,6 @@ abstract class AppLocalizations {
   /// **'Remove due date'**
   String get todoClearDate;
 
-  /// No description provided for @todoOverdue.
-  ///
-  /// In en, this message translates to:
-  /// **'Overdue'**
-  String get todoOverdue;
-
-  /// No description provided for @todoSteps.
-  ///
-  /// In en, this message translates to:
-  /// **'Steps'**
-  String get todoSteps;
-
   /// No description provided for @todoAddStepHint.
   ///
   /// In en, this message translates to:
@@ -3608,12 +3464,6 @@ abstract class AppLocalizations {
   /// **'Jot a memo (Markdown supported)…'**
   String get memoComposerHint;
 
-  /// No description provided for @memoSend.
-  ///
-  /// In en, this message translates to:
-  /// **'Send'**
-  String get memoSend;
-
   /// No description provided for @memoAddImage.
   ///
   /// In en, this message translates to:
@@ -3649,12 +3499,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Details'**
   String get memoHasDetail;
-
-  /// No description provided for @memoTapToEditDetail.
-  ///
-  /// In en, this message translates to:
-  /// **'Tap to edit details'**
-  String get memoTapToEditDetail;
 
   /// No description provided for @memoDetailTitle.
   ///
@@ -3770,29 +3614,11 @@ abstract class AppLocalizations {
   /// **'{count} file(s)'**
   String memoFilesCount(int count);
 
-  /// No description provided for @memoSaved.
-  ///
-  /// In en, this message translates to:
-  /// **'Saved'**
-  String get memoSaved;
-
   /// No description provided for @memoSaving.
   ///
   /// In en, this message translates to:
   /// **'Saving…'**
   String get memoSaving;
-
-  /// No description provided for @saveToMemo.
-  ///
-  /// In en, this message translates to:
-  /// **'Save to Memo'**
-  String get saveToMemo;
-
-  /// No description provided for @addToTodo.
-  ///
-  /// In en, this message translates to:
-  /// **'Add to To Do'**
-  String get addToTodo;
 
   /// No description provided for @savedToMemoNotice.
   ///
@@ -4004,12 +3830,6 @@ abstract class AppLocalizations {
   /// **'Clear'**
   String get memoSketchClear;
 
-  /// No description provided for @pastedFromClipboard.
-  ///
-  /// In en, this message translates to:
-  /// **'Pasted text from clipboard'**
-  String get pastedFromClipboard;
-
   /// No description provided for @readerSmartCrop.
   ///
   /// In en, this message translates to:
@@ -4046,18 +3866,6 @@ abstract class AppLocalizations {
   /// **'Laser pointer'**
   String get toolLaser;
 
-  /// No description provided for @memoRediscoverTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Rediscover'**
-  String get memoRediscoverTitle;
-
-  /// No description provided for @memoRediscoverShuffle.
-  ///
-  /// In en, this message translates to:
-  /// **'Another memo'**
-  String get memoRediscoverShuffle;
-
   /// No description provided for @exportPdfTapeMode.
   ///
   /// In en, this message translates to:
@@ -4081,18 +3889,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Clean print'**
   String get exportPdfTapeHidden;
-
-  /// No description provided for @readerLayoutSpread.
-  ///
-  /// In en, this message translates to:
-  /// **'2-page spread'**
-  String get readerLayoutSpread;
-
-  /// No description provided for @readerSpreadCoverSolo.
-  ///
-  /// In en, this message translates to:
-  /// **'Single cover page'**
-  String get readerSpreadCoverSolo;
 
   /// No description provided for @readerEtaMinutes.
   ///
@@ -4538,18 +4334,6 @@ abstract class AppLocalizations {
   /// **'Page {page} of {total}'**
   String wikiLinkPeekPageBadge(int page, int total);
 
-  /// No description provided for @pinToStudyBoard.
-  ///
-  /// In en, this message translates to:
-  /// **'Pin to Study Board'**
-  String get pinToStudyBoard;
-
-  /// No description provided for @pinnedToStudyBoard.
-  ///
-  /// In en, this message translates to:
-  /// **'Pinned to Study Board'**
-  String get pinnedToStudyBoard;
-
   /// No description provided for @studyBoardSuffix.
   ///
   /// In en, this message translates to:
@@ -4579,12 +4363,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Synthesis outline copied'**
   String get selectionOutlineCopied;
-
-  /// No description provided for @clipRegionToStudyBoard.
-  ///
-  /// In en, this message translates to:
-  /// **'Clip region to Study Board'**
-  String get clipRegionToStudyBoard;
 
   /// No description provided for @regionSnapshotTitle.
   ///
@@ -5065,12 +4843,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Could not open link in browser.'**
   String get openExternalLinkFailed;
-
-  /// No description provided for @captureSendToNote.
-  ///
-  /// In en, this message translates to:
-  /// **'Send to note / board'**
-  String get captureSendToNote;
 
   /// No description provided for @captureTabMemo.
   ///
