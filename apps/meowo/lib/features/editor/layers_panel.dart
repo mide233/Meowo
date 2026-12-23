@@ -38,11 +38,16 @@ class LayersPanel extends StatelessWidget {
         final page = controller.page;
         final layers = page?.layers ?? const <PageLayer>[];
         final ordered = layers.reversed.toList();
+        final isRtl = Directionality.of(context) == TextDirection.rtl;
         return Material(
           color: MeowoSurface.chromeColor(scheme),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
+          child: SafeArea(
+            top: false,
+            left: isRtl,
+            right: !isRtl,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
               ConstrainedBox(
                 constraints: const BoxConstraints(
                   minHeight: MeowoControl.inspectorHeaderHeight,
@@ -268,6 +273,7 @@ class LayersPanel extends StatelessWidget {
                 ),
               ),
             ],
+            ),
           ),
         );
       },

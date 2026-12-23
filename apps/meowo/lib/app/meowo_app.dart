@@ -1391,18 +1391,20 @@ class _MeowoShellState extends State<MeowoShell>
               }
             },
             child: Scaffold(
-              body: SafeArea(
-                child: Column(
-                  children: [
-                    MeowoReveal(
-                      visible: showOuterTabsBar,
-                      slideOffset: const Offset(0, -0.35),
-                      alignment: Alignment.topCenter,
-                      child: showOuterTabsBar
-                          ? buildTabsBar(inline: false)
-                          : const SizedBox.shrink(),
-                    ),
-                    Expanded(
+              body: Column(
+                children: [
+                  MeowoReveal(
+                    visible: showOuterTabsBar,
+                    slideOffset: const Offset(0, -0.35),
+                    alignment: Alignment.topCenter,
+                    child: showOuterTabsBar
+                        ? buildTabsBar(inline: false)
+                        : const SizedBox.shrink(),
+                  ),
+                  Expanded(
+                    child: MediaQuery.removePadding(
+                      context: context,
+                      removeTop: showOuterTabsBar,
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
@@ -1675,8 +1677,8 @@ class _MeowoShellState extends State<MeowoShell>
                         ],
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           );
@@ -2126,23 +2128,26 @@ class _TabsBarState extends State<_TabsBar> {
     final wideLib = MediaQuery.sizeOf(context).width >= 900;
     return Material(
       color: scheme.surface,
-      child: Container(
-        height: MeowoControl.topBarHeight,
-        alignment: Alignment.center,
-        padding: EdgeInsetsDirectional.symmetric(
-          horizontal: widget.showLibraryTab ? 6 : (wideLib ? 24 : 14),
-        ),
-        decoration: widget.showLibraryTab
-            ? null
-            : BoxDecoration(
-                border: Border(
-                  bottom: BorderSide(
-                    color: MeowoSurface.dividerColor(scheme),
-                    width: 0.8,
+      child: SafeArea(
+        bottom: false,
+        child: Container(
+          height: MeowoControl.topBarHeight,
+          alignment: Alignment.center,
+          padding: EdgeInsetsDirectional.symmetric(
+            horizontal: widget.showLibraryTab ? 6 : (wideLib ? 24 : 14),
+          ),
+          decoration: widget.showLibraryTab
+              ? null
+              : BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(
+                      color: MeowoSurface.dividerColor(scheme),
+                      width: 0.8,
+                    ),
                   ),
                 ),
-              ),
-        child: row,
+          child: row,
+        ),
       ),
     );
   }
@@ -2729,6 +2734,7 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
     );
 
     if (widget.wide) {
+      final isRtl = Directionality.of(context) == TextDirection.rtl;
       return Row(
         children: [
           HomeUnifiedSidebar(
@@ -2739,18 +2745,22 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
             },
           ),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                MeowoReveal(
-                  visible: widget.topTabsBar != null,
-                  slideOffset: const Offset(0, -0.25),
-                  alignment: Alignment.topCenter,
-                  enterDuration: Duration.zero,
-                  child: widget.topTabsBar ?? const SizedBox.shrink(),
-                ),
-                Expanded(child: body),
-              ],
+            child: SafeArea(
+              left: isRtl,
+              right: !isRtl,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  MeowoReveal(
+                    visible: widget.topTabsBar != null,
+                    slideOffset: const Offset(0, -0.25),
+                    alignment: Alignment.topCenter,
+                    enterDuration: Duration.zero,
+                    child: widget.topTabsBar ?? const SizedBox.shrink(),
+                  ),
+                  Expanded(child: body),
+                ],
+              ),
             ),
           ),
         ],
@@ -2775,9 +2785,10 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
       },
       child: ColoredBox(
       color: MeowoSurface.pageColor(scheme),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+      child: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
           MeowoReveal(
             visible: widget.topTabsBar != null,
             slideOffset: const Offset(0, -0.25),
@@ -2930,6 +2941,7 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
               ],
             ),
         ],
+        ),
       ),
       ),
     );

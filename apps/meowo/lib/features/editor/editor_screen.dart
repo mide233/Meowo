@@ -1137,6 +1137,10 @@ class EditorScreenState extends State<EditorScreen>
     final open =
         _effectiveNavPanelOpen(availableWidth: availableWidth) && allowShow;
     final panelWidth = availableWidth >= 1040 ? 312.0 : 288.0;
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    final startInset = isRtl
+        ? MediaQuery.paddingOf(context).right
+        : MediaQuery.paddingOf(context).left;
     return MeowoReveal(
       visible: open,
       axis: Axis.horizontal,
@@ -1146,7 +1150,7 @@ class EditorScreenState extends State<EditorScreen>
         mainAxisSize: MainAxisSize.min,
         children: [
           SizedBox(
-            width: panelWidth,
+            width: panelWidth + startInset,
             child: DocumentNavPanel(
               controller: controller,
               tab: _navPanelTab,
@@ -1369,28 +1373,32 @@ class EditorScreenState extends State<EditorScreen>
 
       final readOnlyBanner = Material(
         color: scheme.tertiaryContainer,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                Icons.lock_outline,
-                size: 15,
-                color: scheme.onTertiaryContainer,
-              ),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  l10n.readOnlyBanner,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: scheme.onTertiaryContainer,
+        child: SafeArea(
+          top: false,
+          bottom: false,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  Icons.lock_outline,
+                  size: 15,
+                  color: scheme.onTertiaryContainer,
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    l10n.readOnlyBanner,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: scheme.onTertiaryContainer,
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       );
@@ -1603,7 +1611,11 @@ class EditorScreenState extends State<EditorScreen>
                               ? Duration.zero
                               : MeowoMotion.exitFast,
                           curve: MeowoMotion.standard,
-                          end: 14,
+                          end:
+                              14 +
+                              (Directionality.of(context) == TextDirection.rtl
+                                  ? MediaQuery.paddingOf(context).left
+                                  : MediaQuery.paddingOf(context).right),
                           bottom: scrollOverlayBottom,
                           child: ValueListenableBuilder<double>(
                             valueListenable: _zoomNotifier,
@@ -1784,10 +1796,14 @@ class EditorScreenState extends State<EditorScreen>
                             alignment: Alignment.topCenter,
                             enterDuration: const Duration(milliseconds: 220),
                             exitDuration: const Duration(milliseconds: 150),
-                            child: EditorFloatingCornerPills(
-                              controller: controller,
-                              actions: actions,
-                              zoomNotifier: _zoomNotifier,
+                            child: SafeArea(
+                              top: false,
+                              bottom: false,
+                              child: EditorFloatingCornerPills(
+                                controller: controller,
+                                actions: actions,
+                                zoomNotifier: _zoomNotifier,
+                              ),
                             ),
                           ),
                         ),
@@ -1922,18 +1938,22 @@ class EditorScreenState extends State<EditorScreen>
                           alignment: Alignment.topCenter,
                           enterDuration: MeowoMotion.enterFast,
                           exitDuration: MeowoMotion.exitFast,
-                          child: Align(
-                            alignment: Alignment.topCenter,
-                            child: NoteSearchBar(
-                              controller: _noteSearchController,
-                              focusNode: _noteSearchFocus,
-                              hitCount: _noteSearchHits.length,
-                              activeIndex: _noteSearchIndex,
-                              searching: false,
-                              onQueryChanged: _runNoteSearch,
-                              onPrev: () => _stepNoteSearch(-1),
-                              onNext: () => _stepNoteSearch(1),
-                              onClose: _closeNoteSearch,
+                          child: SafeArea(
+                            top: false,
+                            bottom: false,
+                            child: Align(
+                              alignment: Alignment.topCenter,
+                              child: NoteSearchBar(
+                                controller: _noteSearchController,
+                                focusNode: _noteSearchFocus,
+                                hitCount: _noteSearchHits.length,
+                                activeIndex: _noteSearchIndex,
+                                searching: false,
+                                onQueryChanged: _runNoteSearch,
+                                onPrev: () => _stepNoteSearch(-1),
+                                onNext: () => _stepNoteSearch(1),
+                                onClose: _closeNoteSearch,
+                              ),
                             ),
                           ),
                         ),
@@ -2004,7 +2024,14 @@ class EditorScreenState extends State<EditorScreen>
                               children: [
                                 const VerticalDivider(width: 1),
                                 SizedBox(
-                                  width: 248,
+                                  width:
+                                      248 +
+                                      (Directionality.of(context) ==
+                                              TextDirection.rtl
+                                          ? MediaQuery.paddingOf(context).left
+                                          : MediaQuery.paddingOf(
+                                              context,
+                                            ).right),
                                   child: LayersPanel(
                                     controller: controller,
                                     onClose: () =>

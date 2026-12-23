@@ -2173,7 +2173,7 @@ class LibraryLocationList extends StatelessWidget {
                   ),
                 ),
               ),
-              if (showCreateButton)
+              if (showCreateButton && folders.isNotEmpty)
                 IconButton(
                   tooltip: l10n.newFolder,
                   visualDensity: VisualDensity.compact,

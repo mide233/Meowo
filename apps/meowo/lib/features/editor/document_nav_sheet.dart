@@ -97,12 +97,8 @@ class DocumentNavPanel extends StatelessWidget {
       ),
     };
 
-    return Material(
-      color: docked
-          ? MeowoSurface.chromeColor(scheme)
-          : MeowoSurface.floatingColor(scheme),
-      surfaceTintColor: Colors.transparent,
-      child: Column(
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    final content = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ConstrainedBox(
@@ -380,7 +376,20 @@ class DocumentNavPanel extends StatelessWidget {
                   ),
           ),
         ],
-      ),
+      );
+    return Material(
+      color: docked
+          ? MeowoSurface.chromeColor(scheme)
+          : MeowoSurface.floatingColor(scheme),
+      surfaceTintColor: Colors.transparent,
+      child: docked
+          ? SafeArea(
+              top: false,
+              left: !isRtl,
+              right: isRtl,
+              child: content,
+            )
+          : content,
     );
   }
 }

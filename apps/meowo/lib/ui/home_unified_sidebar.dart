@@ -40,15 +40,20 @@ class HomeUnifiedSidebar extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final reduced = MeowoMotion.reduce(context);
     final shortViewport = MediaQuery.sizeOf(context).height < 520;
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    final startInset = isRtl
+        ? MediaQuery.paddingOf(context).right
+        : MediaQuery.paddingOf(context).left;
 
     return Container(
       key: const ValueKey('home-unified-sidebar'),
-      width: expandedWidth,
+      width: expandedWidth + startInset,
       color: MeowoSurface.chromeColor(scheme),
       child: Material(
         color: Colors.transparent,
         child: SafeArea(
-          right: false,
+          left: !isRtl,
+          right: isRtl,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -132,17 +137,22 @@ class HomeUnifiedSidebar extends StatelessWidget {
     bool compact = false,
   }) {
     final l10n = context.l10n;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        12,
-        compact ? 6 : 12,
-        12,
-        compact ? 8 : 14,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _SidebarRow(
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Divider(
+          height: 1,
+          thickness: 0.75,
+          color: MeowoSurface.dividerColor(scheme),
+        ),
+        Padding(
+          padding: EdgeInsets.fromLTRB(
+            12,
+            compact ? 6 : 12,
+            12,
+            compact ? 8 : 14,
+          ),
+          child: _SidebarRow(
             key: const ValueKey('home-unified-settings-btn'),
             icon: Icons.settings_outlined,
             activeIcon: Icons.settings,
@@ -152,8 +162,8 @@ class HomeUnifiedSidebar extends StatelessWidget {
             height: 40,
             onTap: () => showMeowoSettingsDialog(context, workspace),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

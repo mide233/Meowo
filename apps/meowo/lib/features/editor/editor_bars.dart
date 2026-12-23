@@ -194,9 +194,11 @@ class EditorTopBar extends StatelessWidget {
     final compact = MediaQuery.sizeOf(context).width < 620;
     return Material(
       color: scheme.surface,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: kMeowoWorkspaceTopBarHeight),
-        child: Padding(
+      child: SafeArea(
+        bottom: false,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: kMeowoWorkspaceTopBarHeight),
+          child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Row(
             children: [
@@ -497,6 +499,7 @@ class EditorTopBar extends StatelessWidget {
               ),
             ],
           ),
+        ),
         ),
       ),
     );
@@ -1095,6 +1098,7 @@ class SelectionBar extends StatelessWidget {
     );
 
     const iconConstraints = BoxConstraints(minWidth: 44, minHeight: 44);
+    final barBg = MeowoSurface.floatingColor(scheme).withValues(alpha: 0.96);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
@@ -1104,9 +1108,10 @@ class SelectionBar extends StatelessWidget {
           constraints: const BoxConstraints(maxWidth: 600),
           child: Material(
             key: const ValueKey('selection-bar'),
-            color: MeowoSurface.cardColor(scheme).withValues(alpha: 0.96),
+            color: barBg,
             elevation: 4,
             shadowColor: scheme.shadow.withValues(alpha: 0.16),
+            clipBehavior: Clip.antiAlias,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(18),
               side: BorderSide(
@@ -1114,10 +1119,14 @@ class SelectionBar extends StatelessWidget {
                 width: 0.85,
               ),
             ),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              child: Row(
+            child: MeowoHorizontalFade(
+              fadeColor: barBg,
+              leadingWidth: 14,
+              trailingWidth: 20,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Container(
@@ -1416,6 +1425,7 @@ class SelectionBar extends StatelessWidget {
                   ),
                 ],
               ),
+            ),
             ),
           ),
         ),
@@ -1863,7 +1873,7 @@ class EditorBottomBar extends StatelessWidget {
                               child: Padding(
                                 padding: const EdgeInsets.symmetric(horizontal: 2),
                                 child: Material(
-                                  color: scheme.surfaceContainerLow,
+                                  color: MeowoSurface.floatingTileColor(scheme),
                                   borderRadius: BorderRadius.circular(10),
                                   child: InkWell(
                                     borderRadius: BorderRadius.circular(10),
@@ -2605,13 +2615,14 @@ class EditorBottomBar extends StatelessWidget {
       // BackdropFilter blur) so width morphing runs at locked 144Hz without GPU
       // texture re-allocation stutter. Concentric corner geometry: 22 = 18 + 4.
       final isLight = Theme.of(context).brightness == Brightness.light;
+      final dockBg = MeowoSurface.floatingColor(scheme).withValues(
+        alpha: isLight ? 0.96 : 0.95,
+      );
       return RepaintBoundary(
         child: Container(
           key: const ValueKey('editor-floating-dock'),
           decoration: BoxDecoration(
-            color: MeowoSurface.floatingColor(scheme).withValues(
-              alpha: isLight ? 0.96 : 0.95,
-            ),
+            color: dockBg,
             borderRadius: BorderRadius.circular(22),
             border: MeowoSurface.hairlineBorder(context),
             boxShadow: MeowoSurface.elevatedShadows(context, floating: true),
@@ -2621,7 +2632,12 @@ class EditorBottomBar extends StatelessWidget {
             type: MaterialType.transparency,
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 58),
-              child: buildToolRow(),
+              child: MeowoHorizontalFade(
+                fadeColor: dockBg,
+                leadingWidth: 16,
+                trailingWidth: 28,
+                child: buildToolRow(),
+              ),
             ),
           ),
         ),
