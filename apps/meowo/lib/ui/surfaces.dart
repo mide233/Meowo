@@ -65,6 +65,24 @@ abstract final class MeowoSurface {
     side: side,
   );
 
+  /// Decoration shared by floating/card action bars and composers.
+  static BoxDecoration actionBarDecoration(
+    BuildContext context,
+    ColorScheme scheme, {
+    required bool floating,
+    required double radius,
+  }) {
+    final isLight = scheme.brightness == Brightness.light;
+    return BoxDecoration(
+      color: floating
+          ? floatingColor(scheme).withValues(alpha: isLight ? 0.94 : 0.92)
+          : cardColor(scheme),
+      borderRadius: BorderRadius.circular(radius),
+      border: hairlineBorder(context, strong: true),
+      boxShadow: elevatedShadows(context, floating: floating),
+    );
+  }
+
   static List<BoxShadow> elevatedShadows(
     BuildContext context, {
     bool floating = false,

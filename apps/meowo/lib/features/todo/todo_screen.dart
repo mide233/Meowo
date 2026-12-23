@@ -1098,7 +1098,6 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     if (todo.readOnly) return const SizedBox.shrink();
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
-    final isLight = scheme.brightness == Brightness.light;
     final today = todo.today;
     final hPad = paneHorizontalPadding(context, wide: wide);
     final showOptions =
@@ -1111,15 +1110,11 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
       padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 8),
       child: Container(
         padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-        decoration: BoxDecoration(
-          color: floating
-              ? MeowoSurface.floatingColor(
-                  scheme,
-                ).withValues(alpha: isLight ? 0.94 : 0.92)
-              : MeowoSurface.cardColor(scheme),
-          borderRadius: BorderRadius.circular(22),
-          border: MeowoSurface.hairlineBorder(context, strong: true),
-          boxShadow: MeowoSurface.elevatedShadows(context, floating: floating),
+        decoration: MeowoSurface.actionBarDecoration(
+          context,
+          scheme,
+          floating: floating,
+          radius: 22,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1770,7 +1765,6 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
   }) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
-    final isLight = scheme.brightness == Brightness.light;
     final hPad = paneHorizontalPadding(context, wide: wide);
     final hasSelection = selectedItems.isNotEmpty;
     final shouldComplete = selectedItems.any((i) => !i.completed);
@@ -1802,15 +1796,11 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
       child: Container(
         key: const ValueKey('todo-batch-bar'),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        decoration: BoxDecoration(
-          color: floating
-              ? MeowoSurface.floatingColor(
-                  scheme,
-                ).withValues(alpha: isLight ? 0.94 : 0.92)
-              : MeowoSurface.cardColor(scheme),
-          borderRadius: BorderRadius.circular(20),
-          border: MeowoSurface.hairlineBorder(context, strong: true),
-          boxShadow: MeowoSurface.elevatedShadows(context, floating: floating),
+        decoration: MeowoSurface.actionBarDecoration(
+          context,
+          scheme,
+          floating: floating,
+          radius: 20,
         ),
         child: MeowoHorizontalFade(
           fadeColor: MeowoSurface.cardColor(scheme),
