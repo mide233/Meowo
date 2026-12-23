@@ -855,6 +855,79 @@ double normalizeElementRotation(double degrees) {
   return mod;
 }
 
+({double x, double y, double rotation})? _rotatedElementState({
+  required double rotation,
+  required Offset pivot,
+  required double radians,
+  required Rect bounds,
+  required double w,
+  required double h,
+}) {
+  if (!radians.isFinite || radians.abs() < 1e-7) return null;
+  final nextCenter = _rotatePointAround(bounds.center, pivot, radians);
+  return (
+    x: nextCenter.dx - w / 2,
+    y: nextCenter.dy - h / 2,
+    rotation: normalizeElementRotation(rotation + radians * 180.0 / math.pi),
+  );
+}
+
+({
+  double sx,
+  double sy,
+  double newW,
+  double newH,
+  Offset center,
+  double uniform,
+})? _scaledElementGeometry({
+  required Rect from,
+  required Rect to,
+  required Rect visual,
+  required double w,
+  required double h,
+  required double rotation,
+  bool quarterUsesVisual = false,
+}) {
+  if (from.width <= 0 || from.height <= 0) return null;
+  final sx = to.width / from.width;
+  final sy = to.height / from.height;
+  final center = Offset(
+    to.left + (visual.center.dx - from.left) * sx,
+    to.top + (visual.center.dy - from.top) * sy,
+  );
+  final norm = normalizeElementRotation(rotation);
+  final isAxis =
+      norm < 1e-4 || (360.0 - norm) < 1e-4 || (norm - 180.0).abs() < 1e-4;
+  final isQuarter =
+      (norm - 90.0).abs() < 1e-4 || (norm - 270.0).abs() < 1e-4;
+  final uniform = (sx + sy) * 0.5;
+  final double newW;
+  final double newH;
+  if (isAxis) {
+    newW = w * sx;
+    newH = h * sy;
+  } else if (isQuarter) {
+    if (quarterUsesVisual) {
+      newW = visual.height * sy;
+      newH = visual.width * sx;
+    } else {
+      newW = w * sy;
+      newH = h * sx;
+    }
+  } else {
+    newW = w * uniform;
+    newH = h * uniform;
+  }
+  return (
+    sx: sx,
+    sy: sy,
+    newW: newW,
+    newH: newH,
+    center: center,
+    uniform: uniform,
+  );
+}
+
 Offset _rotatePointAround(Offset point, Offset pivot, double radians) {
   final cosA = math.cos(radians);
   final sinA = math.sin(radians);
@@ -1206,48 +1279,35 @@ class TextElement extends CanvasElement {
 
   @override
   TextElement rotated(Offset pivot, double radians) {
-    if (!radians.isFinite || radians.abs() < 1e-7) return this;
-    final nextCenter = _rotatePointAround(bounds.center, pivot, radians);
-    final nextRot = normalizeElementRotation(rotation + radians * 180.0 / math.pi);
-    return copyWith(
-      x: nextCenter.dx - w / 2,
-      y: nextCenter.dy - h / 2,
-      rotation: nextRot,
+    final next = _rotatedElementState(
+      rotation: rotation,
+      pivot: pivot,
+      radians: radians,
+      bounds: bounds,
+      w: w,
+      h: h,
     );
+    if (next == null) return this;
+    return copyWith(x: next.x, y: next.y, rotation: next.rotation);
   }
 
   @override
   TextElement scaled(Rect from, Rect to) {
-    if (from.width <= 0 || from.height <= 0) return this;
-    final sx = to.width / from.width;
-    final sy = to.height / from.height;
-    final visual = visualBounds;
-    final center = Offset(
-      to.left + (visual.center.dx - from.left) * sx,
-      to.top + (visual.center.dy - from.top) * sy,
+    final geometry = _scaledElementGeometry(
+      from: from,
+      to: to,
+      visual: visualBounds,
+      w: w,
+      h: h,
+      rotation: rotation,
     );
-    final norm = normalizeElementRotation(rotation);
-    final isAxis = norm < 1e-4 || (360.0 - norm) < 1e-4 || (norm - 180.0).abs() < 1e-4;
-    final isQuarter = (norm - 90.0).abs() < 1e-4 || (norm - 270.0).abs() < 1e-4;
-    final uniform = (sx + sy) * 0.5;
-    final double newW;
-    final double newH;
-    if (isAxis) {
-      newW = w * sx;
-      newH = h * sy;
-    } else if (isQuarter) {
-      newW = w * sy;
-      newH = h * sx;
-    } else {
-      newW = w * uniform;
-      newH = h * uniform;
-    }
+    if (geometry == null) return this;
     return copyWith(
-      x: center.dx - newW / 2,
-      y: center.dy - newH / 2,
-      w: newW,
-      h: newH,
-      fontSize: (fontSize * uniform).clamp(4.0, 200.0),
+      x: geometry.center.dx - geometry.newW / 2,
+      y: geometry.center.dy - geometry.newH / 2,
+      w: geometry.newW,
+      h: geometry.newH,
+      fontSize: (fontSize * geometry.uniform).clamp(4.0, 200.0),
     );
   }
 }
@@ -1374,47 +1434,35 @@ class ImageElement extends CanvasElement {
 
   @override
   ImageElement rotated(Offset pivot, double radians) {
-    if (!radians.isFinite || radians.abs() < 1e-7) return this;
-    final nextCenter = _rotatePointAround(bounds.center, pivot, radians);
-    final nextRot = normalizeElementRotation(rotation + radians * 180.0 / math.pi);
-    return copyWith(
-      x: nextCenter.dx - w / 2,
-      y: nextCenter.dy - h / 2,
-      rotation: nextRot,
+    final next = _rotatedElementState(
+      rotation: rotation,
+      pivot: pivot,
+      radians: radians,
+      bounds: bounds,
+      w: w,
+      h: h,
     );
+    if (next == null) return this;
+    return copyWith(x: next.x, y: next.y, rotation: next.rotation);
   }
 
   @override
   ImageElement scaled(Rect from, Rect to) {
-    if (from.width <= 0 || from.height <= 0) return this;
-    final sx = to.width / from.width;
-    final sy = to.height / from.height;
-    final visual = visualBounds;
-    final center = Offset(
-      to.left + (visual.center.dx - from.left) * sx,
-      to.top + (visual.center.dy - from.top) * sy,
+    final geometry = _scaledElementGeometry(
+      from: from,
+      to: to,
+      visual: visualBounds,
+      w: w,
+      h: h,
+      rotation: rotation,
+      quarterUsesVisual: true,
     );
-    final norm = normalizeElementRotation(rotation);
-    final isQuarter = (norm - 90.0).abs() < 1e-4 || (norm - 270.0).abs() < 1e-4;
-    final isAxis = norm < 1e-4 || (360.0 - norm) < 1e-4 || (norm - 180.0).abs() < 1e-4;
-    final double newW;
-    final double newH;
-    if (isAxis) {
-      newW = w * sx;
-      newH = h * sy;
-    } else if (isQuarter) {
-      newW = visual.height * sy;
-      newH = visual.width * sx;
-    } else {
-      final uniform = (sx + sy) * 0.5;
-      newW = w * uniform;
-      newH = h * uniform;
-    }
+    if (geometry == null) return this;
     return copyWith(
-      x: center.dx - newW / 2,
-      y: center.dy - newH / 2,
-      w: newW,
-      h: newH,
+      x: geometry.center.dx - geometry.newW / 2,
+      y: geometry.center.dy - geometry.newH / 2,
+      w: geometry.newW,
+      h: geometry.newH,
     );
   }
 }
@@ -1520,47 +1568,35 @@ class AttachmentElement extends CanvasElement {
 
   @override
   AttachmentElement rotated(Offset pivot, double radians) {
-    if (!radians.isFinite || radians.abs() < 1e-7) return this;
-    final nextCenter = _rotatePointAround(bounds.center, pivot, radians);
-    final nextRot = normalizeElementRotation(rotation + radians * 180.0 / math.pi);
-    return copyWith(
-      x: nextCenter.dx - w / 2,
-      y: nextCenter.dy - h / 2,
-      rotation: nextRot,
+    final next = _rotatedElementState(
+      rotation: rotation,
+      pivot: pivot,
+      radians: radians,
+      bounds: bounds,
+      w: w,
+      h: h,
     );
+    if (next == null) return this;
+    return copyWith(x: next.x, y: next.y, rotation: next.rotation);
   }
 
   @override
   AttachmentElement scaled(Rect from, Rect to) {
-    if (from.width <= 0 || from.height <= 0) return this;
-    final sx = to.width / from.width;
-    final sy = to.height / from.height;
-    final visual = visualBounds;
-    final center = Offset(
-      to.left + (visual.center.dx - from.left) * sx,
-      to.top + (visual.center.dy - from.top) * sy,
+    final geometry = _scaledElementGeometry(
+      from: from,
+      to: to,
+      visual: visualBounds,
+      w: w,
+      h: h,
+      rotation: rotation,
+      quarterUsesVisual: false,
     );
-    final uniform = (sx + sy) * 0.5;
-    final norm = normalizeElementRotation(rotation);
-    final isAxis = norm < 1e-4 || (360.0 - norm) < 1e-4 || (norm - 180.0).abs() < 1e-4;
-    final isQuarter = (norm - 90.0).abs() < 1e-4 || (norm - 270.0).abs() < 1e-4;
-    final double newW;
-    final double newH;
-    if (isAxis) {
-      newW = w * sx;
-      newH = h * sy;
-    } else if (isQuarter) {
-      newW = w * sy;
-      newH = h * sx;
-    } else {
-      newW = w * uniform;
-      newH = h * uniform;
-    }
+    if (geometry == null) return this;
     return copyWith(
-      x: center.dx - newW / 2,
-      y: center.dy - newH / 2,
-      w: newW,
-      h: newH,
+      x: geometry.center.dx - geometry.newW / 2,
+      y: geometry.center.dy - geometry.newH / 2,
+      w: geometry.newW,
+      h: geometry.newH,
     );
   }
 }
