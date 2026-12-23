@@ -94,6 +94,62 @@ class DocumentNavPanel extends StatelessWidget {
     final isRtl = Directionality.of(context) == TextDirection.rtl;
     final shortViewport = MediaQuery.sizeOf(context).height < 520;
     final segmentHeight = shortViewport ? 32.0 : MeowoControl.compactHeight;
+    final pageTab = KeyedSubtree(
+      key: const ValueKey('page-picker-sheet'),
+      child: PagePickerSheet(
+        key: const ValueKey('nav-body-pages'),
+        controller: controller,
+        embedded: true,
+        active: active && effectiveTab == DocumentNavTab.pages,
+        onSelectPage: docked ? onSelectPage : null,
+        keepOpenOnInsert: docked,
+      ),
+    );
+    final bookmarksTab = KeyedSubtree(
+      key: const ValueKey('bookmarks-nav-tab'),
+      child: BookmarksSheet(
+        key: const ValueKey('nav-body-bookmarks'),
+        controller: controller,
+        embedded: true,
+        onSelectPage: docked ? onSelectPage : null,
+        keepOpenOnNavigate: docked,
+      ),
+    );
+    final linksTab = KeyedSubtree(
+      key: const ValueKey('links-nav-tab'),
+      child: BacklinksInspectorTab(
+        key: const ValueKey('nav-body-links'),
+        controller: controller,
+        onSelectPage: docked ? onSelectPage : null,
+        onOpenMemo: onOpenMemo,
+        onOpenDocument: onOpenDocument,
+        keepOpenOnNavigate: docked,
+      ),
+    );
+    MeowoSegment<DocumentNavTab> pageSegment(String label) =>
+        MeowoSegment<DocumentNavTab>(
+          key: const ValueKey('nav-tab-pages'),
+          value: DocumentNavTab.pages,
+          icon: Icons.grid_view_outlined,
+          label: label,
+          iconOnly: true,
+        );
+    MeowoSegment<DocumentNavTab> bookmarksSegment() =>
+        MeowoSegment<DocumentNavTab>(
+          key: const ValueKey('nav-tab-bookmarks'),
+          value: DocumentNavTab.bookmarks,
+          icon: Icons.bookmarks_outlined,
+          label: l10n.readerBookmarks,
+          iconOnly: true,
+        );
+    MeowoSegment<DocumentNavTab> linksSegment() =>
+        MeowoSegment<DocumentNavTab>(
+          key: const ValueKey('nav-tab-links'),
+          value: DocumentNavTab.links,
+          icon: Icons.hub_outlined,
+          label: l10n.navTabLinks,
+          iconOnly: true,
+        );
     final content = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -155,13 +211,7 @@ class DocumentNavPanel extends StatelessWidget {
                     onChanged: onTabChanged,
                     height: segmentHeight,
                     segments: [
-                      MeowoSegment(
-                        key: const ValueKey('nav-tab-pages'),
-                        value: DocumentNavTab.pages,
-                        icon: Icons.grid_view_outlined,
-                        label: l10n.pagePickerTitle,
-                        iconOnly: true,
-                      ),
+                      pageSegment(l10n.pagePickerTitle),
                       MeowoSegment(
                         key: const ValueKey('nav-tab-outline'),
                         value: DocumentNavTab.outline,
@@ -169,13 +219,7 @@ class DocumentNavPanel extends StatelessWidget {
                         label: l10n.readerOutline,
                         iconOnly: true,
                       ),
-                      MeowoSegment(
-                        key: const ValueKey('nav-tab-bookmarks'),
-                        value: DocumentNavTab.bookmarks,
-                        icon: Icons.bookmarks_outlined,
-                        label: l10n.readerBookmarks,
-                        iconOnly: true,
-                      ),
+                      bookmarksSegment(),
                       MeowoSegment(
                         key: const ValueKey('nav-tab-annotations'),
                         value: DocumentNavTab.annotations,
@@ -183,13 +227,7 @@ class DocumentNavPanel extends StatelessWidget {
                         label: l10n.navTabAnnotations,
                         iconOnly: true,
                       ),
-                      MeowoSegment(
-                        key: const ValueKey('nav-tab-links'),
-                        value: DocumentNavTab.links,
-                        icon: Icons.hub_outlined,
-                        label: l10n.navTabLinks,
-                        iconOnly: true,
-                      ),
+                      linksSegment(),
                     ],
                   )
                 : MeowoSegmentedControl<DocumentNavTab>(
@@ -197,27 +235,9 @@ class DocumentNavPanel extends StatelessWidget {
                     onChanged: onTabChanged,
                     height: segmentHeight,
                     segments: [
-                      MeowoSegment(
-                        key: const ValueKey('nav-tab-pages'),
-                        value: DocumentNavTab.pages,
-                        icon: Icons.grid_view_outlined,
-                        label: pagesLabel,
-                        iconOnly: true,
-                      ),
-                      MeowoSegment(
-                        key: const ValueKey('nav-tab-bookmarks'),
-                        value: DocumentNavTab.bookmarks,
-                        icon: Icons.bookmarks_outlined,
-                        label: l10n.readerBookmarks,
-                        iconOnly: true,
-                      ),
-                      MeowoSegment(
-                        key: const ValueKey('nav-tab-links'),
-                        value: DocumentNavTab.links,
-                        icon: Icons.hub_outlined,
-                        label: l10n.navTabLinks,
-                        iconOnly: true,
-                      ),
+                      pageSegment(pagesLabel),
+                      bookmarksSegment(),
+                      linksSegment(),
                     ],
                   ),
           ),
@@ -230,17 +250,7 @@ class DocumentNavPanel extends StatelessWidget {
                 ? _AnimatedNavTabBody(
                     index: bookTabIndex,
                     children: [
-                      KeyedSubtree(
-                        key: const ValueKey('page-picker-sheet'),
-                        child: PagePickerSheet(
-                          key: const ValueKey('nav-body-pages'),
-                          controller: controller,
-                          embedded: true,
-                          active: active && effectiveTab == DocumentNavTab.pages,
-                          onSelectPage: docked ? onSelectPage : null,
-                          keepOpenOnInsert: docked,
-                        ),
-                      ),
+                      pageTab,
                       KeyedSubtree(
                         key: const ValueKey('outline-sheet'),
                         child: OutlineSheet(
@@ -251,16 +261,7 @@ class DocumentNavPanel extends StatelessWidget {
                           onSynthesizeMindmap: onSynthesizeMindmap,
                         ),
                       ),
-                      KeyedSubtree(
-                        key: const ValueKey('bookmarks-nav-tab'),
-                        child: BookmarksSheet(
-                          key: const ValueKey('nav-body-bookmarks'),
-                          controller: controller,
-                          embedded: true,
-                          onSelectPage: docked ? onSelectPage : null,
-                          keepOpenOnNavigate: docked,
-                        ),
-                      ),
+                      bookmarksTab,
                       KeyedSubtree(
                         key: const ValueKey('annotations-nav-tab'),
                         child: AnnotationsIndexSheet(
@@ -272,54 +273,15 @@ class DocumentNavPanel extends StatelessWidget {
                           onSynthesizeMindmap: onSynthesizeMindmap,
                         ),
                       ),
-                      KeyedSubtree(
-                        key: const ValueKey('links-nav-tab'),
-                        child: BacklinksInspectorTab(
-                          key: const ValueKey('nav-body-links'),
-                          controller: controller,
-                          onSelectPage: docked ? onSelectPage : null,
-                          onOpenMemo: onOpenMemo,
-                          onOpenDocument: onOpenDocument,
-                          keepOpenOnNavigate: docked,
-                        ),
-                      ),
+                      linksTab,
                     ],
                   )
                 : _AnimatedNavTabBody(
                     index: noteTabIndex,
                     children: [
-                      KeyedSubtree(
-                        key: const ValueKey('page-picker-sheet'),
-                        child: PagePickerSheet(
-                          key: const ValueKey('nav-body-pages'),
-                          controller: controller,
-                          embedded: true,
-                          active: active && effectiveTab == DocumentNavTab.pages,
-                          onSelectPage: docked ? onSelectPage : null,
-                          keepOpenOnInsert: docked,
-                        ),
-                      ),
-                      KeyedSubtree(
-                        key: const ValueKey('bookmarks-nav-tab'),
-                        child: BookmarksSheet(
-                          key: const ValueKey('nav-body-bookmarks'),
-                          controller: controller,
-                          embedded: true,
-                          onSelectPage: docked ? onSelectPage : null,
-                          keepOpenOnNavigate: docked,
-                        ),
-                      ),
-                      KeyedSubtree(
-                        key: const ValueKey('links-nav-tab'),
-                        child: BacklinksInspectorTab(
-                          key: const ValueKey('nav-body-links'),
-                          controller: controller,
-                          onSelectPage: docked ? onSelectPage : null,
-                          onOpenMemo: onOpenMemo,
-                          onOpenDocument: onOpenDocument,
-                          keepOpenOnNavigate: docked,
-                        ),
-                      ),
+                      pageTab,
+                      bookmarksTab,
+                      linksTab,
                     ],
                   ),
           ),
