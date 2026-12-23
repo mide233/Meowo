@@ -363,4 +363,74 @@ void main() {
       expect(isSearchExpanded(tester), isTrue);
     },
   );
+
+  testWidgets(
+    'Memo items and scroll positions stay stable when entering and exiting multi-select',
+    (tester) async {
+      setPortraitPhone(tester);
+      final harness = (await tester.runAsync(createHarness))!;
+      addTearDown(() => tester.runAsync(harness.dispose));
+      await tester.runAsync(() async {
+        final memo = harness.workspace.memoController;
+        for (var i = 0; i < 8; i++) {
+          await memo.sendMemo(basicMarkdown: 'Regular memo $i');
+        }
+        await memo.sendMemo(
+          basicMarkdown: 'Checklist memo\n- [ ] First task\nSee [[Target]]',
+        );
+        await memo.sendMemo(basicMarkdown: 'Latest memo entry');
+      });
+
+      await tester.pumpWidget(MeowoApp(workspace: harness.workspace));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Memos'));
+      await tester.pumpAndSettle();
+
+      final memos = harness.workspace.memoController.memos;
+      final beforeRects = <String, Rect>{};
+      for (final m in memos) {
+        final finder = find.byKey(ValueKey('memo-bubble-${m.id}'));
+        if (finder.evaluate().isNotEmpty) {
+          beforeRects[m.id] = tester.getRect(finder);
+        }
+      }
+      expect(beforeRects.length, greaterThanOrEqualTo(3));
+
+      await tester.tap(find.byKey(const ValueKey('memo-select-toggle')));
+      await tester.pumpAndSettle();
+
+      for (final entry in beforeRects.entries) {
+        final afterRect = tester.getRect(
+          find.byKey(ValueKey('memo-bubble-${entry.key}')),
+        );
+        expect(
+          (afterRect.height - entry.value.height).abs(),
+          lessThan(0.5),
+          reason: 'Memo ${entry.key} height changed in selection mode',
+        );
+        expect(
+          (afterRect.top - entry.value.top).abs(),
+          lessThan(2.0),
+          reason: 'Memo ${entry.key} jumped vertically in selection mode',
+        );
+      }
+
+      await tester.tap(find.byKey(const ValueKey('memo-select-close')));
+      await tester.pumpAndSettle();
+      for (final entry in beforeRects.entries) {
+        final restoredRect = tester.getRect(
+          find.byKey(ValueKey('memo-bubble-${entry.key}')),
+        );
+        expect(
+          (restoredRect.height - entry.value.height).abs(),
+          lessThan(0.5),
+        );
+        expect(
+          (restoredRect.top - entry.value.top).abs(),
+          lessThan(2.0),
+        );
+      }
+    },
+  );
 }

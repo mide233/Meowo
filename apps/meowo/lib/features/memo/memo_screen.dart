@@ -71,6 +71,7 @@ class MemoScreenState extends State<MemoScreen> {
   Timer? _highlightTimer;
   double _portraitPinnedHeaderHeight = 46.0;
   double _portraitBottomBarHeight = 104.0;
+  double _portraitComposerHeight = 104.0;
   ThemeData? _cachedStyleTheme;
   MarkdownStyleSheet? _cachedBubbleStyleSheet;
   List<MemoItemModel>? _cachedTimelineMemos;
@@ -1283,42 +1284,111 @@ class MemoScreenState extends State<MemoScreen> {
         final subheaderRow = !wide
             ? Padding(
                 padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        memoController.pinnedOnly
-                            ? '${l10n.memoPinnedOnly} · ${memoCountText(l10n, memos.length)}'
-                            : memoCountText(l10n, memos.length),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: MeowoType.labelStyle(
-                          scheme.onSurfaceVariant,
-                          tabularFigures: true,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 36.0),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          memoController.pinnedOnly
+                              ? '${l10n.memoPinnedOnly} · ${memoCountText(l10n, memos.length)}'
+                              : memoCountText(l10n, memos.length),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: MeowoType.labelStyle(
+                            scheme.onSurfaceVariant,
+                            tabularFigures: true,
+                          ),
                         ),
                       ),
-                    ),
-                    if (!memoController.readOnly && memos.isNotEmpty) ...[
+                      if (!memoController.readOnly && memos.isNotEmpty) ...[
+                        IconButton(
+                          key: const ValueKey('memo-select-toggle'),
+                          tooltip: _selectionMode ? l10n.close : l10n.select,
+                          visualDensity: VisualDensity.compact,
+                          constraints: MeowoControl.toolbarIconConstraints,
+                          onPressed: _selectionMode
+                              ? _exitSelectionMode
+                              : _enterSelectionMode,
+                          icon: Icon(
+                            _selectionMode
+                                ? Icons.close_rounded
+                                : Icons.checklist_rounded,
+                            size: MeowoIconSize.md,
+                            color: _selectionMode ? scheme.primary : null,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      _buildPinFilterSwitch(context),
+                    ],
+                  ),
+                ),
+              )
+            : null;
+        final allSelectedInMemo =
+            memos.isNotEmpty && selectedMemos.length == memos.length;
+        final compactSelectionHeaderRow = usePortraitOverlayHeader
+            ? Padding(
+                key: const ValueKey('memo-selection-header'),
+                padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 36.0),
+                  child: Row(
+                    children: [
                       IconButton(
-                        key: const ValueKey('memo-select-toggle'),
-                        tooltip: _selectionMode ? l10n.close : l10n.select,
+                        key: const ValueKey('memo-select-close'),
+                        tooltip: l10n.close,
                         visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
                         constraints: MeowoControl.toolbarIconConstraints,
-                        onPressed: _selectionMode
-                            ? _exitSelectionMode
-                            : _enterSelectionMode,
-                        icon: Icon(
-                          _selectionMode
-                              ? Icons.close_rounded
-                              : Icons.checklist_rounded,
-                          size: MeowoIconSize.md,
-                          color: _selectionMode ? scheme.primary : null,
+                        onPressed: _exitSelectionMode,
+                        icon: const Icon(
+                          Icons.close_rounded,
+                          size: MeowoIconSize.sm,
                         ),
                       ),
                       const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          l10n.selectedCount(selectedMemos.length),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: MeowoType.labelStyle(
+                            scheme.onSurface,
+                            weight: FontWeight.w600,
+                            tabularFigures: true,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        key: const ValueKey('memo-select-all'),
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                        ),
+                        onPressed: memos.isEmpty
+                            ? null
+                            : () {
+                                setState(() {
+                                  if (allSelectedInMemo) {
+                                    _selectedIds.clear();
+                                  } else {
+                                    _selectedIds
+                                      ..clear()
+                                      ..addAll(memos.map((m) => m.id));
+                                  }
+                                });
+                              },
+                        child: Text(
+                          allSelectedInMemo
+                              ? l10n.clearSelection
+                              : l10n.selectAll,
+                        ),
+                      ),
                     ],
-                    _buildPinFilterSwitch(context),
-                  ],
+                  ),
                 ),
               )
             : null;
@@ -1348,8 +1418,12 @@ class MemoScreenState extends State<MemoScreen> {
             (usePortraitOverlayHeader
                 ? widget.topContentInset + _portraitPinnedHeaderHeight
                 : 0.0);
+        final stableBottomBarHeight = math.max(
+          _portraitComposerHeight,
+          _portraitBottomBarHeight,
+        );
         final listBottomPad = usePortraitImmersiveBottom
-            ? _portraitBottomBarHeight + widget.bottomContentInset + 10.0
+            ? stableBottomBarHeight + widget.bottomContentInset + 10.0
             : (shortViewport ? 8.0 : 16.0);
         final mainFeedContent = memos.isEmpty
             ? Padding(
@@ -1358,7 +1432,7 @@ class MemoScreenState extends State<MemoScreen> {
                       ? widget.topContentInset + _portraitPinnedHeaderHeight
                       : 0.0,
                   bottom: usePortraitImmersiveBottom
-                      ? _portraitBottomBarHeight + widget.bottomContentInset
+                      ? stableBottomBarHeight + widget.bottomContentInset
                       : 0.0,
                 ),
                 child: Center(
@@ -1696,8 +1770,9 @@ class MemoScreenState extends State<MemoScreen> {
                                     child: Column(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        subheaderRow!,
-                                        selectionHeaderWidget,
+                                        _selectionMode
+                                            ? compactSelectionHeaderRow!
+                                            : subheaderRow!,
                                         tagStripWidget,
                                         tagStripSpacer,
                                       ],
@@ -1747,9 +1822,14 @@ class MemoScreenState extends State<MemoScreen> {
                               bottom: widget.bottomContentInset,
                               child: MeowoHeightReporter(
                                 onHeightChanged: (h) {
-                                  if (!mounted ||
-                                      (h - _portraitBottomBarHeight).abs() <=
+                                  if (!mounted) return;
+                                  if (!_selectionMode &&
+                                      (h - _portraitComposerHeight).abs() >
                                           0.5) {
+                                    _portraitComposerHeight = h;
+                                  }
+                                  if ((h - _portraitBottomBarHeight).abs() <=
+                                      0.5) {
                                     return;
                                   }
                                   final wasNearBottom =
@@ -1758,7 +1838,7 @@ class MemoScreenState extends State<MemoScreen> {
                                               _scroll.position.pixels) <=
                                           64.0;
                                   setState(() => _portraitBottomBarHeight = h);
-                                  if (wasNearBottom) {
+                                  if (wasNearBottom && !_selectionMode) {
                                     WidgetsBinding.instance
                                         .addPostFrameCallback(
                                           (_) => _scrollToBottom(jump: true),
@@ -1974,10 +2054,15 @@ class _MemoBubbleCard extends StatelessWidget {
                         MeowoRichMarkdownView(
                           data: memo.basicMarkdown,
                           shrinkWrap: true,
-                          onWikiLinkTap: selectionMode ? null : onWikiLinkTap,
-                          onMarkdownChanged: (controller.readOnly || selectionMode)
+                          onWikiLinkTap: onWikiLinkTap == null
+                              ? null
+                              : (target) {
+                                  if (!selectionMode) onWikiLinkTap!(target);
+                                },
+                          onMarkdownChanged: controller.readOnly
                               ? null
                               : (next) {
+                                  if (selectionMode) return;
                                   unawaited(HapticFeedback.selectionClick());
                                   controller.updateMemo(
                                     id: memo.id,
@@ -2166,85 +2251,100 @@ class _MemoBubbleCard extends StatelessWidget {
                             ),
                           ),
                           const Spacer(),
-                          if (!selectionMode)
-                            MeowoAnchoredMenuButton<String>(
-                              icon: Icon(
-                                Icons.more_horiz,
-                                size: MeowoIconSize.sm,
-                                color: scheme.onSurfaceVariant,
+                          Visibility(
+                            visible: !selectionMode,
+                            maintainSize: true,
+                            maintainAnimation: true,
+                            maintainState: true,
+                            child: IgnorePointer(
+                              ignoring: selectionMode,
+                              child: ExcludeFocus(
+                                excluding: selectionMode,
+                                child: ExcludeSemantics(
+                                  excluding: selectionMode,
+                                  child: MeowoAnchoredMenuButton<String>(
+                                    icon: Icon(
+                                      Icons.more_horiz,
+                                      size: MeowoIconSize.sm,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                    visualDensity: VisualDensity.compact,
+                                    padding: EdgeInsets.zero,
+                                    iconConstraints:
+                                        MeowoControl.toolbarIconConstraints,
+                                    onSelected: (v) {
+                                      switch (v) {
+                                        case 'detail':
+                                          onTap();
+                                        case 'pin':
+                                          onTogglePin();
+                                        case 'copy':
+                                          onCopyMarkdown();
+                                        case 'todo':
+                                          onCreateTodo();
+                                        case 'promote':
+                                          onPromoteToNote();
+                                        case 'delete':
+                                          onDelete();
+                                      }
+                                    },
+                                    itemBuilder: (context) => [
+                                      PopupMenuItem(
+                                        value: 'detail',
+                                        child: MeowoMenuRow(
+                                          icon: Icons.edit_note_rounded,
+                                          label: l10n.memoDetailTitle,
+                                        ),
+                                      ),
+                                      if (!readOnly)
+                                        PopupMenuItem(
+                                          value: 'pin',
+                                          child: MeowoMenuRow(
+                                            icon: memo.pinned
+                                                ? Icons.push_pin_outlined
+                                                : Icons.push_pin,
+                                            label: memo.pinned
+                                                ? l10n.memoUnpin
+                                                : l10n.memoPin,
+                                          ),
+                                        ),
+                                      PopupMenuItem(
+                                        value: 'copy',
+                                        child: MeowoMenuRow(
+                                          icon: Icons.copy_all_outlined,
+                                          label: l10n.memoCopyMarkdown,
+                                        ),
+                                      ),
+                                      if (!readOnly) ...[
+                                        PopupMenuItem(
+                                          value: 'todo',
+                                          child: MeowoMenuRow(
+                                            icon: Icons.add_task_rounded,
+                                            label: l10n.memoCreateTodo,
+                                          ),
+                                        ),
+                                        PopupMenuItem(
+                                          value: 'promote',
+                                          child: MeowoMenuRow(
+                                            icon: Icons.note_add_outlined,
+                                            label: l10n.memoPromoteToNote,
+                                          ),
+                                        ),
+                                        const PopupMenuDivider(),
+                                        PopupMenuItem(
+                                          value: 'delete',
+                                          child: MeowoMenuRow(
+                                            icon: Icons.delete_outline,
+                                            label: l10n.memoDelete,
+                                            destructive: true,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
                               ),
-                              visualDensity: VisualDensity.compact,
-                              padding: EdgeInsets.zero,
-                              iconConstraints: MeowoControl.toolbarIconConstraints,
-                            onSelected: (v) {
-                              switch (v) {
-                                case 'detail':
-                                  onTap();
-                                case 'pin':
-                                  onTogglePin();
-                                case 'copy':
-                                  onCopyMarkdown();
-                                case 'todo':
-                                  onCreateTodo();
-                                case 'promote':
-                                  onPromoteToNote();
-                                case 'delete':
-                                  onDelete();
-                              }
-                            },
-                            itemBuilder: (context) => [
-                              PopupMenuItem(
-                                value: 'detail',
-                                child: MeowoMenuRow(
-                                  icon: Icons.edit_note_rounded,
-                                  label: l10n.memoDetailTitle,
-                                ),
-                              ),
-                              if (!readOnly)
-                                PopupMenuItem(
-                                  value: 'pin',
-                                  child: MeowoMenuRow(
-                                    icon: memo.pinned
-                                        ? Icons.push_pin_outlined
-                                        : Icons.push_pin,
-                                    label: memo.pinned
-                                        ? l10n.memoUnpin
-                                        : l10n.memoPin,
-                                  ),
-                                ),
-                              PopupMenuItem(
-                                value: 'copy',
-                                child: MeowoMenuRow(
-                                  icon: Icons.copy_all_outlined,
-                                  label: l10n.memoCopyMarkdown,
-                                ),
-                              ),
-                              if (!readOnly) ...[
-                                PopupMenuItem(
-                                  value: 'todo',
-                                  child: MeowoMenuRow(
-                                    icon: Icons.add_task_rounded,
-                                    label: l10n.memoCreateTodo,
-                                  ),
-                                ),
-                                PopupMenuItem(
-                                  value: 'promote',
-                                  child: MeowoMenuRow(
-                                    icon: Icons.note_add_outlined,
-                                    label: l10n.memoPromoteToNote,
-                                  ),
-                                ),
-                                const PopupMenuDivider(),
-                                PopupMenuItem(
-                                  value: 'delete',
-                                  child: MeowoMenuRow(
-                                    icon: Icons.delete_outline,
-                                    label: l10n.memoDelete,
-                                    destructive: true,
-                                  ),
-                                ),
-                              ],
-                            ],
+                            ),
                           ),
                         ],
                       ),
