@@ -2656,6 +2656,36 @@ class CanvasViewState extends State<CanvasView>
     return pills;
   }
 
+  Widget _buildSelectionPickerBar(
+    BuildContext context, {
+    required double maxWidth,
+    required Key barKey,
+    required EdgeInsetsGeometry padding,
+    required Widget child,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: maxWidth),
+      child: Material(
+        key: barKey,
+        color: MeowoSurface.floatingColor(scheme).withValues(alpha: 0.97),
+        elevation: 6,
+        shadowColor: scheme.shadow.withValues(alpha: 0.22),
+        clipBehavior: Clip.antiAlias,
+        shape: StadiumBorder(
+          side: BorderSide(
+            color: scheme.outlineVariant.withValues(alpha: 0.6),
+            width: 0.8,
+          ),
+        ),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: padding,
+          child: child,
+        ),
+      ),
+    );
+  }
   Widget _buildSelectionFloatingPill(
     BuildContext context, {
     required Rect bounds,
@@ -2939,241 +2969,213 @@ class CanvasViewState extends State<CanvasView>
       ),
       if (_tintPickerExpanded && hasSelectedTextCards) ...[
         const SizedBox(height: 6),
-        ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: maxPillWidth),
-          child: Material(
-            key: const ValueKey('selection-card-tint-bar'),
-            color: MeowoSurface.floatingColor(scheme).withValues(alpha: 0.97),
-            elevation: 6,
-            shadowColor: scheme.shadow.withValues(alpha: 0.22),
-            clipBehavior: Clip.antiAlias,
-            shape: StadiumBorder(
-              side: BorderSide(
-                color: scheme.outlineVariant.withValues(alpha: 0.6),
-                width: 0.8,
-              ),
-            ),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final tint in CardTint.values)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 3),
-                      child: Semantics(
-                        button: true,
-                        label: switch (tint) {
-                          CardTint.none => l10n.cardTintNone,
-                          CardTint.paper => l10n.cardTintPaper,
-                          CardTint.amber => l10n.cardTintAmber,
-                          CardTint.sage => l10n.cardTintSage,
-                          CardTint.sky => l10n.cardTintSky,
-                          CardTint.lavender => l10n.cardTintLavender,
-                          CardTint.rose => l10n.cardTintRose,
-                        },
-                        child: InkWell(
-                          key: ValueKey('card-tint-${tint.name}'),
-                          customBorder: const CircleBorder(),
-                          onTap: () {
-                            unawaited(HapticFeedback.selectionClick());
-                            controller.setSelectedCardTint(tint);
-                            setState(() => _tintPickerExpanded = false);
-                          },
-                          child: Container(
-                            width: 28,
-                            height: 28,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: tint == CardTint.none
-                                  ? scheme.surface
-                                  : tint.fillColor(
-                                      darkSurface: controller.paperTone.isDark,
-                                    ),
-                              border: Border.all(
-                                color: tint == CardTint.none
-                                    ? scheme.outline
-                                    : tint.borderColor(
-                                        darkSurface:
-                                            controller.paperTone.isDark,
-                                      ),
-                                width: 1.8,
-                              ),
-                            ),
-                            child: tint == CardTint.none
-                                ? Icon(
-                                    Icons.block_rounded,
-                                    size: 14,
-                                    color: scheme.onSurfaceVariant,
-                                  )
-                                : null,
+        _buildSelectionPickerBar(
+          context,
+          maxWidth: maxPillWidth,
+          barKey: const ValueKey('selection-card-tint-bar'),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final tint in CardTint.values)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: Semantics(
+                    button: true,
+                    label: switch (tint) {
+                      CardTint.none => l10n.cardTintNone,
+                      CardTint.paper => l10n.cardTintPaper,
+                      CardTint.amber => l10n.cardTintAmber,
+                      CardTint.sage => l10n.cardTintSage,
+                      CardTint.sky => l10n.cardTintSky,
+                      CardTint.lavender => l10n.cardTintLavender,
+                      CardTint.rose => l10n.cardTintRose,
+                    },
+                    child: InkWell(
+                      key: ValueKey('card-tint-${tint.name}'),
+                      customBorder: const CircleBorder(),
+                      onTap: () {
+                        unawaited(HapticFeedback.selectionClick());
+                        controller.setSelectedCardTint(tint);
+                        setState(() => _tintPickerExpanded = false);
+                      },
+                      child: Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: tint == CardTint.none
+                              ? scheme.surface
+                              : tint.fillColor(
+                                  darkSurface: controller.paperTone.isDark,
+                                ),
+                          border: Border.all(
+                            color: tint == CardTint.none
+                                ? scheme.outline
+                                : tint.borderColor(
+                                    darkSurface:
+                                        controller.paperTone.isDark,
+                                  ),
+                            width: 1.8,
                           ),
                         ),
+                        child: tint == CardTint.none
+                            ? Icon(
+                                Icons.block_rounded,
+                                size: 14,
+                                color: scheme.onSurfaceVariant,
+                              )
+                            : null,
                       ),
                     ),
-                ],
-              ),
-            ),
+                  ),
+                ),
+            ],
           ),
         ),
       ],
       if (_strokeStylePickerExpanded && hasSelectedStrokes) ...[
         const SizedBox(height: 6),
-        ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: maxPillWidth),
-          child: Material(
-            key: const ValueKey('selection-stroke-style-bar'),
-            color: MeowoSurface.floatingColor(scheme).withValues(alpha: 0.97),
-            elevation: 6,
-            shadowColor: scheme.shadow.withValues(alpha: 0.22),
-            clipBehavior: Clip.antiAlias,
-            shape: StadiumBorder(
-              side: BorderSide(
-                color: scheme.outlineVariant.withValues(alpha: 0.6),
-                width: 0.8,
-              ),
-            ),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-              child: Builder(
-                builder: (context) {
-                  final sample = controller.firstSelectedStroke;
-                  final isHl = sample?.highlighter ?? false;
-                  final palette = isHl
-                      ? AppColors.highlighterPalette
-                      : AppColors.penPalette.take(6).toList(growable: false);
-                  final widths = isHl
-                      ? const [12.0, 18.0, 26.0]
-                      : const [1.5, 3.0, 5.5];
-                  return Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      for (var i = 0; i < palette.length; i++)
-                        Builder(
-                          builder: (context) {
-                            final color = palette[i];
-                            final colorLabel = localizedColorName(l10n, color);
-                            final selected =
-                                sample != null &&
-                                sample.color.toARGB32() == color.toARGB32();
-                            return Tooltip(
-                              message: colorLabel,
-                              excludeFromSemantics: true,
-                              child: Semantics(
-                                button: true,
-                                selected: selected,
-                                label: colorLabel,
-                                child: InkWell(
-                                  key: ValueKey('stroke-recolor-$i'),
-                                  customBorder: const CircleBorder(),
-                                  onTap: () {
-                                    unawaited(HapticFeedback.selectionClick());
-                                    controller.recolorSelectedStrokes(
-                                      color,
-                                      highlighterOnly: isHl,
-                                    );
-                                  },
-                                  child: SizedBox(
-                                    width: 40,
-                                    height: 40,
-                                    child: Center(
-                                      child: Container(
-                                        width: 26,
-                                        height: 26,
-                                        decoration: BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          color: color,
-                                          border: Border.all(
-                                            color: selected
-                                                ? scheme.primary
-                                                : scheme.outline
-                                                      .withValues(alpha: 0.4),
-                                            width: selected ? 2.2 : 1.0,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: Container(
-                          width: 1,
-                          height: 20,
-                          color: scheme.outlineVariant,
-                        ),
-                      ),
-                      for (final w in widths)
-                        Builder(
-                          builder: (context) {
-                            final selected =
-                                sample != null && (sample.width - w).abs() < 0.35;
-                            final label =
-                                '${w == w.roundToDouble() ? w.round() : w}pt';
-                            return Tooltip(
-                              message: label,
-                              excludeFromSemantics: true,
-                              child: Semantics(
-                                button: true,
-                                selected: selected,
-                                label: label,
-                                child: InkWell(
-                                  key: ValueKey(
-                                    'stroke-width-${w.toStringAsFixed(1)}',
-                                  ),
-                                  borderRadius: BorderRadius.circular(18),
-                                  onTap: () {
-                                    unawaited(HapticFeedback.selectionClick());
-                                    controller.setSelectedStrokesWidth(
-                                      w,
-                                      highlighterOnly: isHl,
-                                    );
-                                  },
-                                  child: ConstrainedBox(
-                                    constraints: const BoxConstraints(
-                                      minWidth: 44,
-                                      minHeight: 36,
-                                    ),
-                                    child: Container(
-                                      alignment: Alignment.center,
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        borderRadius: BorderRadius.circular(18),
+        _buildSelectionPickerBar(
+          context,
+          maxWidth: maxPillWidth,
+          barKey: const ValueKey('selection-stroke-style-bar'),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+          child: Builder(
+            builder: (context) {
+              final sample = controller.firstSelectedStroke;
+              final isHl = sample?.highlighter ?? false;
+              final palette = isHl
+                  ? AppColors.highlighterPalette
+                  : AppColors.penPalette.take(6).toList(growable: false);
+              final widths = isHl
+                  ? const [12.0, 18.0, 26.0]
+                  : const [1.5, 3.0, 5.5];
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (var i = 0; i < palette.length; i++)
+                    Builder(
+                      builder: (context) {
+                        final color = palette[i];
+                        final colorLabel = localizedColorName(l10n, color);
+                        final selected =
+                            sample != null &&
+                            sample.color.toARGB32() == color.toARGB32();
+                        return Tooltip(
+                          message: colorLabel,
+                          excludeFromSemantics: true,
+                          child: Semantics(
+                            button: true,
+                            selected: selected,
+                            label: colorLabel,
+                            child: InkWell(
+                              key: ValueKey('stroke-recolor-$i'),
+                              customBorder: const CircleBorder(),
+                              onTap: () {
+                                unawaited(HapticFeedback.selectionClick());
+                                controller.recolorSelectedStrokes(
+                                  color,
+                                  highlighterOnly: isHl,
+                                );
+                              },
+                              child: SizedBox(
+                                width: 40,
+                                height: 40,
+                                child: Center(
+                                  child: Container(
+                                    width: 26,
+                                    height: 26,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: color,
+                                      border: Border.all(
                                         color: selected
-                                            ? scheme.primaryContainer
-                                            : Colors.transparent,
-                                      ),
-                                      child: Text(
-                                        label,
-                                        maxLines: 1,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w600,
-                                          color: selected
-                                              ? scheme.onPrimaryContainer
-                                              : scheme.onSurfaceVariant,
-                                        ),
+                                            ? scheme.primary
+                                            : scheme.outline
+                                                  .withValues(alpha: 0.4),
+                                        width: selected ? 2.2 : 1.0,
                                       ),
                                     ),
                                   ),
                                 ),
                               ),
-                            );
-                          },
-                        ),
-                    ],
-                  );
-                },
-              ),
-            ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: Container(
+                      width: 1,
+                      height: 20,
+                      color: scheme.outlineVariant,
+                    ),
+                  ),
+                  for (final w in widths)
+                    Builder(
+                      builder: (context) {
+                        final selected =
+                            sample != null && (sample.width - w).abs() < 0.35;
+                        final label =
+                            '${w == w.roundToDouble() ? w.round() : w}pt';
+                        return Tooltip(
+                          message: label,
+                          excludeFromSemantics: true,
+                          child: Semantics(
+                            button: true,
+                            selected: selected,
+                            label: label,
+                            child: InkWell(
+                              key: ValueKey(
+                                'stroke-width-${w.toStringAsFixed(1)}',
+                              ),
+                              borderRadius: BorderRadius.circular(18),
+                              onTap: () {
+                                unawaited(HapticFeedback.selectionClick());
+                                controller.setSelectedStrokesWidth(
+                                  w,
+                                  highlighterOnly: isHl,
+                                );
+                              },
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  minWidth: 44,
+                                  minHeight: 36,
+                                ),
+                                child: Container(
+                                  alignment: Alignment.center,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(18),
+                                    color: selected
+                                        ? scheme.primaryContainer
+                                        : Colors.transparent,
+                                  ),
+                                  child: Text(
+                                    label,
+                                    maxLines: 1,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: selected
+                                          ? scheme.onPrimaryContainer
+                                          : scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                ],
+              );
+            },
           ),
         ),
       ],
