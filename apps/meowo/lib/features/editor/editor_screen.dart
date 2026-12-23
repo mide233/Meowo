@@ -3958,7 +3958,14 @@ class EditorScreenState extends State<EditorScreen>
 
   Future<void> _exportMeowo() => _runExport(_exportMeowoImpl);
 
-  Future<void> _exportMeowoImpl() async {
+  Future<void> _exportSimpleFile({
+    required String Function(String title) suggestedName,
+    required String mime,
+    required Future<void> Function(String path, {required bool overwrite})
+        write,
+    required String Function(AppLocalizations l10n, String visiblePath)
+        successMessage,
+  }) async {
     if (!await _ensureSaved()) return;
     if (!mounted) return;
     final l10n = context.l10n;
@@ -3967,8 +3974,8 @@ class EditorScreenState extends State<EditorScreen>
       200,
     );
     final destination = await _chooseExportDestination(
-      suggestedName: '$title.meowo',
-      mime: 'application/octet-stream',
+      suggestedName: suggestedName(title),
+      mime: mime,
     );
     if (destination == null) return;
     var committed = false;
@@ -3979,16 +3986,16 @@ class EditorScreenState extends State<EditorScreen>
         return;
       }
       await _runGuarded(() async {
-        await widget.workspace.exportDocument(
-          controller.documentId,
-          destination.filePath,
-          overwrite: destination.exists,
-        );
+        await write(destination.filePath, overwrite: destination.exists);
         await commitExportDestination(destination);
         committed = true;
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.exportMeowoSuccess(destination.userVisiblePath))),
+          SnackBar(
+            content: Text(
+              successMessage(l10n, destination.userVisiblePath),
+            ),
+          ),
         );
       });
     } finally {
@@ -3996,44 +4003,33 @@ class EditorScreenState extends State<EditorScreen>
     }
   }
 
+  Future<void> _exportMeowoImpl() {
+    return _exportSimpleFile(
+      suggestedName: (title) => '$title.meowo',
+      mime: 'application/octet-stream',
+      write: (path, {required overwrite}) => widget.workspace.exportDocument(
+        controller.documentId,
+        path,
+        overwrite: overwrite,
+      ),
+      successMessage: (l10n, path) => l10n.exportMeowoSuccess(path),
+    );
+  }
+
   Future<void> _exportMarkdown() => _runExport(_exportMarkdownImpl);
 
-  Future<void> _exportMarkdownImpl() async {
-    if (!await _ensureSaved()) return;
-    if (!mounted) return;
-    final l10n = context.l10n;
-    final title = truncateUtf8(
-      sanitizeFileTitle(controller.meta.title, fallback: l10n.untitled),
-      200,
-    );
-    final destination = await _chooseExportDestination(
-      suggestedName: notesMarkdownFileName(title, fallback: l10n.untitled),
+  Future<void> _exportMarkdownImpl() {
+    return _exportSimpleFile(
+      suggestedName: (title) =>
+          notesMarkdownFileName(title, fallback: context.l10n.untitled),
       mime: 'text/markdown',
+      write: (path, {required overwrite}) => widget.workspace.exportMarkdown(
+        controller.documentId,
+        path,
+        overwrite: overwrite,
+      ),
+      successMessage: (l10n, path) => l10n.exportMeowoSuccess(path),
     );
-    if (destination == null) return;
-    var committed = false;
-    try {
-      if (!mounted) return;
-      if (destination.exists &&
-          !await _confirmOverwriteIfNeeded(destination.filePath, exists: true)) {
-        return;
-      }
-      await _runGuarded(() async {
-        await widget.workspace.exportMarkdown(
-          controller.documentId,
-          destination.filePath,
-          overwrite: destination.exists,
-        );
-        await commitExportDestination(destination);
-        committed = true;
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.exportMeowoSuccess(destination.userVisiblePath))),
-        );
-      });
-    } finally {
-      if (!committed) await discardExportDestination(destination);
-    }
   }
 
   Future<void> _exportPng() => _runExport(_exportPngImpl);
