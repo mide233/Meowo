@@ -3,6 +3,7 @@ import 'package:flutter_markdown/flutter_markdown.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
+import '../../ui/text_edit_utils.dart';
 import '../../ui/anchored_menu.dart';
 import '../../ui/controls.dart';
 import '../../ui/motion.dart';
@@ -57,35 +58,17 @@ class _MarkdownEditorDialogState extends State<_MarkdownEditorDialog> {
   }
 
   void _wrapSelection(String prefix, String suffix, String placeholder) {
-    final value = _controller.value;
-    final text = value.text;
-    final sel = value.selection;
-    final start = sel.isValid ? sel.start.clamp(0, text.length) : text.length;
-    final end = sel.isValid ? sel.end.clamp(start, text.length) : text.length;
-    final selected = text.substring(start, end);
-    final inner = selected.isEmpty ? placeholder : selected;
-    final nextText = '${text.substring(0, start)}$prefix$inner$suffix${text.substring(end)}';
-    final selStart = start + prefix.length;
-    final selEnd = selStart + inner.length;
-    _controller.value = TextEditingValue(
-      text: nextText,
-      selection: TextSelection(baseOffset: selStart, extentOffset: selEnd),
+    _controller.value = wrapTextSelection(
+      _controller.value,
+      prefix: prefix,
+      suffix: suffix,
+      placeholder: placeholder,
     );
     setState(() {});
   }
 
   void _prefixLine(String prefix) {
-    final value = _controller.value;
-    final text = value.text;
-    final sel = value.selection;
-    final cursor = sel.isValid ? sel.start.clamp(0, text.length) : text.length;
-    final lineStart = cursor == 0 ? 0 : (text.lastIndexOf('\n', cursor - 1) + 1);
-    final nextText = '${text.substring(0, lineStart)}$prefix${text.substring(lineStart)}';
-    final nextCursor = cursor + prefix.length;
-    _controller.value = TextEditingValue(
-      text: nextText,
-      selection: TextSelection.collapsed(offset: nextCursor),
-    );
+    _controller.value = insertPrefixOnCurrentLine(_controller.value, prefix);
     setState(() {});
   }
 
