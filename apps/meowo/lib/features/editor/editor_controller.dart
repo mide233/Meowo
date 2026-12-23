@@ -6208,6 +6208,33 @@ class EditorController extends ChangeNotifier {
     return null;
   }
 
+  TextElement _newMindmapCard(
+    PageModel page,
+    ui.Offset origin,
+    String markdown,
+  ) {
+    const cardW = 244.0;
+    const cardH = 64.0;
+    return TextElement(
+      id: IdGenerator.next(),
+      x: _meta.isInfinite
+          ? origin.dx
+          : origin.dx.clamp(24.0, math.max(24.0, page.width - cardW - 24.0)),
+      y: _meta.isInfinite
+          ? origin.dy
+          : origin.dy.clamp(24.0, math.max(24.0, page.height - cardH - 24.0)),
+      w: cardW,
+      h: cardH,
+      markdown: markdown,
+      fontSize: 15.0,
+      lineHeight: 1.42,
+      color: _mindmapInkColor(),
+      align: TextAlignment.left,
+      opacity: 1.0,
+      cardTint: _meta.isInfinite ? CardTint.paper : CardTint.none,
+    );
+  }
+
   /// Spawns a connected Mindmap child card to the right of [parentId] (or the
   /// single selected card) with a live horizontal Bézier connector in 1 atomic
   /// Undo step, automatically unfolding the parent and entering inline editing!
@@ -6245,24 +6272,7 @@ class EditorController extends ChangeNotifier {
       cardHeight: cardH,
       hiddenIds: hiddenIds,
     );
-    final child = TextElement(
-      id: IdGenerator.next(),
-      x: _meta.isInfinite
-          ? origin.dx
-          : origin.dx.clamp(24.0, math.max(24.0, page.width - cardW - 24.0)),
-      y: _meta.isInfinite
-          ? origin.dy
-          : origin.dy.clamp(24.0, math.max(24.0, page.height - cardH - 24.0)),
-      w: cardW,
-      h: cardH,
-      markdown: initialMarkdown,
-      fontSize: 15.0,
-      lineHeight: 1.42,
-      color: _mindmapInkColor(),
-      align: TextAlignment.left,
-      opacity: 1.0,
-      cardTint: _meta.isInfinite ? CardTint.paper : CardTint.none,
-    );
+    final child = _newMindmapCard(page, origin, initialMarkdown);
     final connector = StrokeElement(
       id: IdGenerator.next(),
       color: _mindmapConnectorColor(),
@@ -6334,24 +6344,7 @@ class EditorController extends ChangeNotifier {
       cardHeight: cardH,
       hiddenIds: hiddenIds,
     );
-    final nextCard = TextElement(
-      id: IdGenerator.next(),
-      x: _meta.isInfinite
-          ? origin.dx
-          : origin.dx.clamp(24.0, math.max(24.0, page.width - cardW - 24.0)),
-      y: _meta.isInfinite
-          ? origin.dy
-          : origin.dy.clamp(24.0, math.max(24.0, page.height - cardH - 24.0)),
-      w: cardW,
-      h: cardH,
-      markdown: initialMarkdown,
-      fontSize: 15.0,
-      lineHeight: 1.42,
-      color: _mindmapInkColor(),
-      align: TextAlignment.left,
-      opacity: 1.0,
-      cardTint: _meta.isInfinite ? CardTint.paper : CardTint.none,
-    );
+    final nextCard = _newMindmapCard(page, origin, initialMarkdown);
     StrokeElement? createdConnector;
     final added = <CanvasElement>[];
     if (parentEl != null) {
