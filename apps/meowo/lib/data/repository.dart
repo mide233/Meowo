@@ -305,6 +305,33 @@ int? _optionalAssetNonNegativeInt(
 /// ordered. Slow file-heavy work (import, PDF export, snapshot export, large
 /// asset writes) runs in a short-lived isolate that opens the same library
 /// without taking the workspace lock.
+Map<String, dynamic> _updateMemoArgs({
+  required String id,
+  required String? basicMarkdown,
+  required String? detailMarkdown,
+  required List<MemoAssetRef>? basicAssets,
+  required List<MemoAssetRef>? detailAssets,
+  required SourceRef? sourceRef,
+  required bool clearSourceRef,
+  required bool? pinned,
+}) {
+  return {
+    'id': id,
+    'basicMarkdown': ?basicMarkdown,
+    'detailMarkdown': ?detailMarkdown,
+    if (basicAssets != null)
+      'basicAssets': [for (final a in basicAssets) a.toJson()],
+    if (detailAssets != null)
+      'detailAssets': [for (final a in detailAssets) a.toJson()],
+    if (sourceRef != null) 'sourceRef': sourceRef.toJson(),
+    if (clearSourceRef) 'clearSourceRef': true,
+    'pinned': ?pinned,
+  };
+}
+
+MemoItemModel _parseMemoResult(Map<String, dynamic> result) =>
+    MemoItemModel.fromJson(asMap(result['memo']));
+
 class MeowoRepository {
   MeowoRepository({required this.core, required this.libraryRoot});
 
@@ -1485,7 +1512,7 @@ class MeowoRepository {
       if (sourceRef != null) 'sourceRef': sourceRef.toJson(),
       'pinned': pinned,
     });
-    return MemoItemModel.fromJson(asMap(result['memo']));
+    return _parseMemoResult(result);
   }
 
   MemoItemModel updateMemo({
@@ -1498,19 +1525,20 @@ class MeowoRepository {
     bool clearSourceRef = false,
     bool? pinned,
   }) {
-    final result = core.call('update_memo', {
-      'id': id,
-      'basicMarkdown': ?basicMarkdown,
-      'detailMarkdown': ?detailMarkdown,
-      if (basicAssets != null)
-        'basicAssets': [for (final a in basicAssets) a.toJson()],
-      if (detailAssets != null)
-        'detailAssets': [for (final a in detailAssets) a.toJson()],
-      if (sourceRef != null) 'sourceRef': sourceRef.toJson(),
-      if (clearSourceRef) 'clearSourceRef': true,
-      'pinned': ?pinned,
-    });
-    return MemoItemModel.fromJson(asMap(result['memo']));
+    final result = core.call(
+      'update_memo',
+      _updateMemoArgs(
+        id: id,
+        basicMarkdown: basicMarkdown,
+        detailMarkdown: detailMarkdown,
+        basicAssets: basicAssets,
+        detailAssets: detailAssets,
+        sourceRef: sourceRef,
+        clearSourceRef: clearSourceRef,
+        pinned: pinned,
+      ),
+    );
+    return _parseMemoResult(result);
   }
 
   /// Persists memo edits off the UI isolate via the interactive DB worker so
@@ -1538,19 +1566,20 @@ class MeowoRepository {
         pinned: pinned,
       );
     }
-    final result = await _worker('update_memo', {
-      'id': id,
-      'basicMarkdown': ?basicMarkdown,
-      'detailMarkdown': ?detailMarkdown,
-      if (basicAssets != null)
-        'basicAssets': [for (final a in basicAssets) a.toJson()],
-      if (detailAssets != null)
-        'detailAssets': [for (final a in detailAssets) a.toJson()],
-      if (sourceRef != null) 'sourceRef': sourceRef.toJson(),
-      if (clearSourceRef) 'clearSourceRef': true,
-      'pinned': ?pinned,
-    });
-    return MemoItemModel.fromJson(asMap(result['memo']));
+    final result = await _worker(
+      'update_memo',
+      _updateMemoArgs(
+        id: id,
+        basicMarkdown: basicMarkdown,
+        detailMarkdown: detailMarkdown,
+        basicAssets: basicAssets,
+        detailAssets: detailAssets,
+        sourceRef: sourceRef,
+        clearSourceRef: clearSourceRef,
+        pinned: pinned,
+      ),
+    );
+    return _parseMemoResult(result);
   }
 
   void deleteMemo(String id) {
