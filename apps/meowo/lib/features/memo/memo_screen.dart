@@ -460,7 +460,7 @@ class MemoScreenState extends State<MemoScreen> {
       floating: floating,
       children: [
               MeowoBatchActionButton(
-              horizontalPadding: 12,
+                horizontalPadding: 12,
                 key: const ValueKey('memo-batch-pin'),
                 icon: shouldPin ? Icons.push_pin : Icons.push_pin_outlined,
                 label: shouldPin ? l10n.memoPin : l10n.memoUnpin,
@@ -475,7 +475,7 @@ class MemoScreenState extends State<MemoScreen> {
                       }),
               ),
               MeowoBatchActionButton(
-              horizontalPadding: 12,
+                horizontalPadding: 12,
                 key: const ValueKey('memo-batch-copy'),
                 icon: Icons.copy_outlined,
                 label: l10n.memoCopyMarkdown,
@@ -503,7 +503,7 @@ class MemoScreenState extends State<MemoScreen> {
                       },
               ),
               MeowoBatchActionButton(
-              horizontalPadding: 12,
+                horizontalPadding: 12,
                 key: const ValueKey('memo-batch-delete'),
                 icon: Icons.delete_outline,
                 label: l10n.delete,

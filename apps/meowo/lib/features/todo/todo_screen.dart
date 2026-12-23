@@ -1738,7 +1738,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
       floating: floating,
       children: [
               MeowoBatchActionButton(
-              horizontalPadding: 10,
+                horizontalPadding: 10,
                 key: const ValueKey('todo-batch-complete'),
                 icon: shouldComplete
                     ? Icons.check_circle_outline_rounded
@@ -1757,7 +1757,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                       }),
               ),
               MeowoBatchActionButton(
-              horizontalPadding: 10,
+                horizontalPadding: 10,
                 key: const ValueKey('todo-batch-important'),
                 icon: shouldImportant ? Icons.star_rounded : Icons.star_outline,
                 label: l10n.todoImportant,
@@ -1772,7 +1772,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                       }),
               ),
               MeowoBatchActionButton(
-              horizontalPadding: 10,
+                horizontalPadding: 10,
                 key: const ValueKey('todo-batch-myday'),
                 icon: Icons.wb_sunny_outlined,
                 label: shouldAddMyDay
@@ -1789,7 +1789,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                       }),
               ),
               MeowoBatchActionButton(
-              horizontalPadding: 10,
+                horizontalPadding: 10,
                 key: const ValueKey('todo-batch-move'),
                 icon: Icons.drive_file_move_outlined,
                 label: l10n.todoMoveToList,
@@ -1798,7 +1798,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                     : () => unawaited(_showBatchMoveListSheet(selectedItems)),
               ),
               MeowoBatchActionButton(
-              horizontalPadding: 10,
+                horizontalPadding: 10,
                 key: const ValueKey('todo-batch-delete'),
                 icon: Icons.delete_outline,
                 label: l10n.delete,
