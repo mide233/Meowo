@@ -472,6 +472,76 @@ json pack_sync_delta(Database& db, const SyncMetaState& sync,
 // Delta Application (Entity-level HLC LWW + Long-Text Conflict Copy)
 // ---------------------------------------------------------------------------
 
+void ensure_remote_blob_placeholder(Database& db, const std::string& sha,
+                                    const std::string& kind,
+                                    const std::string& mime = std::string(),
+                                    int64_t size = 0) {
+  if (!Sha256::is_valid_hex(sha)) return;
+  for (char c : sha) {
+    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return;
+  }
+  const bool valid_kind = kind == "book_pdf" || kind == "book_epub" ||
+                          kind == "image" || kind == "audio" ||
+                          kind == "attachment";
+  const std::string safe_kind = valid_kind ? kind : std::string("attachment");
+  const std::string safe_mime =
+      mime.empty() ? std::string("application/octet-stream") : mime;
+  const int64_t now = now_ms();
+  Statement st(
+      db,
+      "INSERT INTO blobs(sha256, size, mime, kind, local_state, remote_synced, "
+      "pinned, last_accessed_at, created_at) "
+      "VALUES(?, ?, ?, ?, 'remote', 1, 0, ?, ?) "
+      "ON CONFLICT(sha256) DO UPDATE SET remote_synced=1;");
+  st.bind_text_static(1, sha);
+  st.bind_int64(2, std::max<int64_t>(0, size));
+  st.bind_text_static(3, safe_mime);
+  st.bind_text_static(4, safe_kind);
+  st.bind_int64(5, now);
+  st.bind_int64(6, now);
+  st.step_done();
+}
+
+void ensure_remote_blobs_in_outline(Database& db,
+                                    const std::string& markdown,
+                                    const std::optional<std::string>& cover) {
+  const std::string scheme = "meowo-blob://";
+  size_t pos = 0;
+  while ((pos = markdown.find(scheme, pos)) != std::string::npos) {
+    const size_t start = pos + scheme.size();
+    if (start + 64 <= markdown.size()) {
+      const std::string sha = markdown.substr(start, 64);
+      const bool attachment = pos >= 12 &&
+                              markdown.compare(pos - 12, 12, "[attachment:") == 0;
+      ensure_remote_blob_placeholder(db, sha,
+                                     attachment ? "attachment" : "image");
+    }
+    pos = start;
+  }
+  if (cover) {
+    for (size_t i = 0; i + 64 <= cover->size(); ++i) {
+      if (i > 0) {
+        const char prev = (*cover)[i - 1];
+        if ((prev >= '0' && prev <= '9') || (prev >= 'a' && prev <= 'f')) {
+          continue;
+        }
+      }
+      const std::string cand = cover->substr(i, 64);
+      bool hex = true;
+      for (char c : cand) {
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+          hex = false;
+          break;
+        }
+      }
+      if (hex) {
+        ensure_remote_blob_placeholder(db, cand, "image");
+        i += 63;
+      }
+    }
+  }
+}
+
 SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
                                 const json& delta,
                                 int64_t last_synced_local_seq) {
@@ -540,11 +610,16 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         "VALUES(?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
         "?, ?, 0, ?) "
         "ON CONFLICT(id) DO UPDATE SET title=excluded.title, "
-        "folder_id=excluded.folder_id, favorite=excluded.favorite, "
-        "trashed_at=excluded.trashed_at, updated_at=excluded.updated_at, "
-        "paper_json=excluded.paper_json, brushes_json=excluded.brushes_json, "
-        "cover_json=excluded.cover_json, page_count=excluded.page_count, "
-        "hlc=excluded.hlc, local_seq=0, deleted_at=excluded.deleted_at;");
+        "kind=excluded.kind, folder_id=excluded.folder_id, "
+        "favorite=excluded.favorite, trashed_at=excluded.trashed_at, "
+        "updated_at=excluded.updated_at, paper_json=excluded.paper_json, "
+        "brushes_json=excluded.brushes_json, cover_json=excluded.cover_json, "
+        "book_format=excluded.book_format, source_blob=excluded.source_blob, "
+        "source_name=excluded.source_name, author=excluded.author, "
+        "original_title=excluded.original_title, encrypted=excluded.encrypted, "
+        "page_count=excluded.page_count, outline_json=excluded.outline_json, "
+        "page_labels_json=excluded.page_labels_json, hlc=excluded.hlc, "
+        "local_seq=0, deleted_at=excluded.deleted_at;");
     for (const auto& d : delta["documents"]) {
       const std::string id = d.at("id").get<std::string>();
       const std::string rhlc = d.at("hlc").get<std::string>();
@@ -579,10 +654,17 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         ups.bind_text(12, d["bookFormat"].get<std::string>());
       else
         ups.bind_null(12);
-      if (d.contains("sourceBlob") && d["sourceBlob"].is_string())
-        ups.bind_text(13, d["sourceBlob"].get<std::string>());
-      else
+      if (d.contains("sourceBlob") && d["sourceBlob"].is_string()) {
+        const std::string source_blob = d["sourceBlob"].get<std::string>();
+        const std::string fmt = d.value("bookFormat", "");
+        const std::string blob_kind = fmt == "epub"   ? "book_epub"
+                                      : fmt == "pdf"  ? "book_pdf"
+                                                      : "attachment";
+        ensure_remote_blob_placeholder(db, source_blob, blob_kind);
+        ups.bind_text(13, source_blob);
+      } else {
         ups.bind_null(13);
+      }
       if (d.contains("sourceName") && d["sourceName"].is_string())
         ups.bind_text(14, d["sourceName"].get<std::string>());
       else
@@ -612,19 +694,20 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
   // 3. Pages (HLC LWW resolution)
   std::unordered_set<std::string> docs_to_renumber_pages;
   if (delta.contains("pages") && delta["pages"].is_array()) {
-    Statement sel(db, "SELECT hlc FROM pages WHERE id = ? LIMIT 1;");
+    Statement sel(db, "SELECT hlc, document_id FROM pages WHERE id = ? LIMIT 1;");
     Statement ups(
         db,
         "INSERT INTO pages(id, document_id, sort_key, page_index, width, "
         "height, background, is_note_page, source_index, margin_json, "
         "title, updated_at, hlc, local_seq, deleted_at) "
         "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?) "
-        "ON CONFLICT(id) DO UPDATE SET sort_key=excluded.sort_key, "
-        "page_index=excluded.page_index, width=excluded.width, "
-        "height=excluded.height, background=excluded.background, "
-        "margin_json=excluded.margin_json, title=excluded.title, "
-        "updated_at=excluded.updated_at, hlc=excluded.hlc, local_seq=0, "
-        "deleted_at=excluded.deleted_at;");
+        "ON CONFLICT(id) DO UPDATE SET document_id=excluded.document_id, "
+        "sort_key=excluded.sort_key, page_index=excluded.page_index, "
+        "width=excluded.width, height=excluded.height, "
+        "background=excluded.background, is_note_page=excluded.is_note_page, "
+        "source_index=excluded.source_index, margin_json=excluded.margin_json, "
+        "title=excluded.title, updated_at=excluded.updated_at, "
+        "hlc=excluded.hlc, local_seq=0, deleted_at=excluded.deleted_at;");
     for (const auto& p : delta["pages"]) {
       const std::string id = p.at("id").get<std::string>();
       const std::string doc_id = p.at("documentId").get<std::string>();
@@ -632,7 +715,8 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
 
       sel.reset();
       sel.bind_text_static(1, id);
-      if (sel.step_row() && sel.column_text(0) >= rhlc) {
+      if (sel.step_row() &&
+          (sel.column_text(0) >= rhlc || sel.column_text(1) != doc_id)) {
         ++stats.skipped_stale;
         continue;
       }
@@ -666,13 +750,15 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
 
   // 4. Layers
   if (delta.contains("layers") && delta["layers"].is_array()) {
-    Statement sel(db, "SELECT hlc FROM layers WHERE id = ? LIMIT 1;");
+    Statement sel(
+        db, "SELECT hlc, page_id, document_id FROM layers WHERE id = ? LIMIT 1;");
     Statement ups(
         db,
         "INSERT INTO layers(id, page_id, document_id, sort_key, layer_index, "
         "name, visible, locked, opacity, updated_at, hlc, local_seq, deleted_at) "
         "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?) "
-        "ON CONFLICT(id) DO UPDATE SET sort_key=excluded.sort_key, "
+        "ON CONFLICT(id) DO UPDATE SET page_id=excluded.page_id, "
+        "document_id=excluded.document_id, sort_key=excluded.sort_key, "
         "layer_index=excluded.layer_index, name=excluded.name, "
         "visible=excluded.visible, locked=excluded.locked, "
         "opacity=excluded.opacity, updated_at=excluded.updated_at, "
@@ -680,16 +766,20 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
     for (const auto& l : delta["layers"]) {
       const std::string id = l.at("id").get<std::string>();
       const std::string rhlc = l.at("hlc").get<std::string>();
+      const std::string page_id = l.at("pageId").get<std::string>();
+      const std::string doc_id = l.at("documentId").get<std::string>();
       sel.reset();
       sel.bind_text_static(1, id);
-      if (sel.step_row() && sel.column_text(0) >= rhlc) {
+      if (sel.step_row() &&
+          (sel.column_text(0) >= rhlc || sel.column_text(1) != page_id ||
+           sel.column_text(2) != doc_id)) {
         ++stats.skipped_stale;
         continue;
       }
       ups.reset();
       ups.bind_text_static(1, id);
-      ups.bind_text(2, l.at("pageId").get<std::string>());
-      ups.bind_text(3, l.at("documentId").get<std::string>());
+      ups.bind_text_static(2, page_id);
+      ups.bind_text_static(3, doc_id);
       ups.bind_text(4, l.value("sortKey", "a00000"));
       ups.bind_int(5, l.value("layerIndex", 0));
       ups.bind_text(6, l.value("name", ""));
@@ -711,7 +801,8 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
   //    order materialized deterministically from Fractional `sort_key`!)
   std::unordered_set<std::string> layers_to_renumber;
   if (delta.contains("elements") && delta["elements"].is_array()) {
-    Statement sel(db, "SELECT hlc FROM elements WHERE id = ? LIMIT 1;");
+    Statement sel(
+        db, "SELECT hlc, document_id FROM elements WHERE id = ? LIMIT 1;");
     Statement ups(
         db,
         "INSERT INTO elements(id, layer_id, page_id, document_id, sort_key, "
@@ -719,20 +810,29 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         "updated_at, hlc, local_seq, deleted_at) "
         "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?) "
         "ON CONFLICT(id) DO UPDATE SET layer_id=excluded.layer_id, "
+        "page_id=excluded.page_id, document_id=excluded.document_id, "
         "sort_key=excluded.sort_key, element_index=excluded.element_index, "
-        "data_json=excluded.data_json, points_blob=excluded.points_blob, "
-        "blob_sha256=excluded.blob_sha256, plain_text=excluded.plain_text, "
-        "updated_at=excluded.updated_at, hlc=excluded.hlc, local_seq=0, "
-        "deleted_at=excluded.deleted_at;");
+        "kind=excluded.kind, data_json=excluded.data_json, "
+        "points_blob=excluded.points_blob, blob_sha256=excluded.blob_sha256, "
+        "plain_text=excluded.plain_text, updated_at=excluded.updated_at, "
+        "hlc=excluded.hlc, local_seq=0, deleted_at=excluded.deleted_at;");
     for (const auto& e : delta["elements"]) {
       const std::string id = e.at("id").get<std::string>();
       const std::string lid = e.at("layerId").get<std::string>();
+      const std::string doc_id = e.at("documentId").get<std::string>();
+      const std::string elem_kind = e.value("kind", "stroke");
       const std::string rhlc = e.at("hlc").get<std::string>();
       sel.reset();
       sel.bind_text_static(1, id);
-      if (sel.step_row() && sel.column_text(0) >= rhlc) {
+      if (sel.step_row() &&
+          (sel.column_text(0) >= rhlc || sel.column_text(1) != doc_id)) {
         ++stats.skipped_stale;
         continue;
+      }
+      if (e.contains("blobSha256") && e["blobSha256"].is_string()) {
+        ensure_remote_blob_placeholder(
+            db, e["blobSha256"].get<std::string>(),
+            elem_kind == "image" ? "image" : "attachment");
       }
       std::vector<uint8_t> pts_blob;
       bool has_pb = false;
@@ -780,9 +880,11 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         "source_ref_json, pinned, created_at, updated_at, hlc, local_seq, "
         "deleted_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?) "
         "ON CONFLICT(id) DO UPDATE SET basic_markdown=excluded.basic_markdown, "
-        "detail_markdown=excluded.detail_markdown, pinned=excluded.pinned, "
-        "updated_at=excluded.updated_at, hlc=excluded.hlc, local_seq=0, "
-        "deleted_at=excluded.deleted_at;");
+        "detail_markdown=excluded.detail_markdown, "
+        "source_doc_id=excluded.source_doc_id, "
+        "source_ref_json=excluded.source_ref_json, pinned=excluded.pinned, "
+        "created_at=excluded.created_at, updated_at=excluded.updated_at, "
+        "hlc=excluded.hlc, local_seq=0, deleted_at=excluded.deleted_at;");
     for (const auto& m : delta["memos"]) {
       const std::string id = m.at("id").get<std::string>();
       const std::string rhlc = m.at("hlc").get<std::string>();
@@ -881,9 +983,12 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         "completed_at=excluded.completed_at, important=excluded.important, "
         "my_day_date=excluded.my_day_date, due_date=excluded.due_date, "
         "note=excluded.note, steps_json=excluded.steps_json, "
+        "source_doc_id=excluded.source_doc_id, "
+        "source_ref_json=excluded.source_ref_json, "
+        "recurrence_json=excluded.recurrence_json, "
         "sort_key=excluded.sort_key, sort_order=excluded.sort_order, "
-        "updated_at=excluded.updated_at, hlc=excluded.hlc, local_seq=0, "
-        "deleted_at=excluded.deleted_at;");
+        "created_at=excluded.created_at, updated_at=excluded.updated_at, "
+        "hlc=excluded.hlc, local_seq=0, deleted_at=excluded.deleted_at;");
     for (const auto& t : delta["todoItems"]) {
       const std::string id = t.at("id").get<std::string>();
       const std::string rhlc = t.at("hlc").get<std::string>();
@@ -948,7 +1053,7 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
     Statement doc_chk(db, "SELECT 1 FROM documents WHERE id = ? LIMIT 1;");
     Statement sel(
         db,
-        "SELECT hlc, local_seq, title, content_markdown "
+        "SELECT hlc, local_seq, title, content_markdown, document_id "
         "FROM outline_pages WHERE id = ? LIMIT 1;");
     Statement ups(
         db,
@@ -956,13 +1061,15 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         "icon, cover_json, content_markdown, pinned, is_template, archived_at, "
         "trashed_at, created_at, updated_at, hlc, local_seq, deleted_at, word_count, excerpt) "
         "VALUES(?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?) "
-        "ON CONFLICT(id) DO UPDATE SET parent_id=NULL, "
-        "sort_key=excluded.sort_key, title=excluded.title, icon=excluded.icon, "
-        "cover_json=excluded.cover_json, content_markdown=excluded.content_markdown, "
-        "pinned=excluded.pinned, is_template=excluded.is_template, "
-        "archived_at=excluded.archived_at, trashed_at=excluded.trashed_at, "
+        "ON CONFLICT(id) DO UPDATE SET document_id=excluded.document_id, "
+        "parent_id=NULL, sort_key=excluded.sort_key, title=excluded.title, "
+        "icon=excluded.icon, cover_json=excluded.cover_json, "
+        "content_markdown=excluded.content_markdown, pinned=excluded.pinned, "
+        "is_template=excluded.is_template, archived_at=excluded.archived_at, "
+        "trashed_at=excluded.trashed_at, created_at=excluded.created_at, "
         "updated_at=excluded.updated_at, hlc=excluded.hlc, local_seq=0, "
-        "deleted_at=excluded.deleted_at, word_count=excluded.word_count, excerpt=excluded.excerpt;");
+        "deleted_at=excluded.deleted_at, word_count=excluded.word_count, "
+        "excerpt=excluded.excerpt;");
     struct PendingOutlineParent {
       std::string id;
       std::string doc_id;
@@ -997,7 +1104,12 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
       std::string loser_md;
       bool has_conflict = false;
       bool remote_wins = true;
-      if (sel.step_row()) {
+      const bool exists = sel.step_row();
+      if (exists && sel.column_text(4) != doc_id) {
+        ++stats.skipped_stale;
+        continue;
+      }
+      if (exists) {
         const std::string lhlc = sel.column_text(0);
         const int64_t lseq = sel.column_int64(1);
         const std::string ltitle = sel.column_text(2);
@@ -1055,6 +1167,9 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
                 ? std::optional<std::string>(op["parentId"].get<std::string>())
                 : std::nullopt;
         pending_parents.push_back(PendingOutlineParent{id, doc_id, rp});
+        ensure_remote_blobs_in_outline(
+            db, remote_deleted ? std::string() : rmd,
+            remote_deleted ? std::nullopt : rcov);
         sync_outline_page_blobs(
             db, id, doc_id, remote_deleted ? "" : rmd,
             remote_deleted ? std::nullopt : rcov);
@@ -1088,6 +1203,7 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         cins.bind_int(10, count_outline_words(loser_md));
         cins.bind_text_static(11, cexcerpt);
         cins.step_done();
+        ensure_remote_blobs_in_outline(db, loser_md, std::nullopt);
         sync_outline_page_blobs(db, cid, doc_id, loser_md, std::nullopt);
         touched_outline_docs.insert(doc_id);
         ++stats.conflict_copies;
