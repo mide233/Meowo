@@ -33,6 +33,11 @@ extension _WorkspaceControllerStudy on WorkspaceController {
     activeTab = controller;
     _notifyShell();
     await refresh(reloadReadingProgress: false);
+    if (filter != LibraryFilter.all ||
+        selectedFolderId != null ||
+        query.trim().isNotEmpty) {
+      await _refreshCatalogSummaryCounts();
+    }
   }
 
   Future<void> _openDocumentImpl(String id) async {
@@ -412,7 +417,16 @@ extension _WorkspaceControllerStudy on WorkspaceController {
       background: background,
     );
     if (!_disposed) {
-      unawaited(refresh(reloadFolders: false, reloadReadingProgress: false));
+      unawaited(
+        refresh(reloadFolders: false, reloadReadingProgress: false).then((_) async {
+          if (_disposed) return;
+          if (filter != LibraryFilter.all ||
+              selectedFolderId != null ||
+              query.trim().isNotEmpty) {
+            await _refreshCatalogSummaryCounts();
+          }
+        }),
+      );
     }
     return sendExcerptToDocument(
       targetDocId: opened.document.id,

@@ -800,6 +800,9 @@ class WorkspaceController extends ChangeNotifier {
     repository.restoreDocument(id);
     if (_trashDocumentCount > 0) _trashDocumentCount--;
     await refresh(reloadReadingProgress: false);
+    if (filter != LibraryFilter.all || selectedFolderId != null) {
+      await _refreshCatalogSummaryCounts();
+    }
   }
 
   Future<void> purgeDocument(String id) async {
@@ -856,6 +859,9 @@ class WorkspaceController extends ChangeNotifier {
       _trashDocumentCount = math.max(0, _trashDocumentCount - updatedCount);
     }
     await refresh(reloadReadingProgress: false);
+    if (filter != LibraryFilter.all || selectedFolderId != null) {
+      await _refreshCatalogSummaryCounts();
+    }
   }
 
   Future<void> bulkMove(Iterable<String> ids, String? folderId) => _bulkMoveImpl(ids, folderId);

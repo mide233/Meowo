@@ -835,13 +835,23 @@ extension _LibraryScreenActions on LibraryScreenState {
     if (workspace.readOnly || workspace.importing) return;
     final dir = await getDirectoryPath();
     if (dir == null || !mounted) return;
-    final res = workspace.repository.importOutlineMarkdownTree(
-      dir,
-      folderId: workspace.selectedFolderId,
-    );
-    await workspace.refresh(reloadFolders: false, reloadReadingProgress: false);
-    if (!mounted) return;
-    await workspace.openDocument(res.document.id);
+    await _guard(() async {
+      workspace.beginImportBatch(ImportKind.markdown);
+      try {
+        final res = await workspace.repository.importOutlineMarkdownTreeAsync(
+          dir,
+          folderId: workspace.selectedFolderId,
+        );
+        await workspace.refresh(
+          reloadFolders: false,
+          reloadReadingProgress: false,
+        );
+        if (!mounted) return;
+        await workspace.openDocument(res.document.id);
+      } finally {
+        workspace.endImportBatch();
+      }
+    });
   }
 
   Future<void> _pickAndImport(ImportKind kind) async {

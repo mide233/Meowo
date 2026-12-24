@@ -156,10 +156,11 @@ class MemoScreenState extends State<MemoScreen> {
     if (!mounted) return;
     final targetId = memoController.consumePendingFocusMemoId();
     if (targetId == null || targetId.isEmpty) return;
-    _handledFocusGen = memoController.focusGeneration;
+    final generation = memoController.focusGeneration;
+    _handledFocusGen = generation;
     _didInitialScroll = true;
     final found = await memoController.revealMemo(targetId);
-    if (!mounted) return;
+    if (!mounted || memoController.focusGeneration != generation) return;
     if (_search.text != memoController.query) {
       _search.text = memoController.query;
     }
@@ -175,9 +176,10 @@ class MemoScreenState extends State<MemoScreen> {
         setState(() => _highlightedMemoId = null);
       }
     });
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _scrollToMemo(targetId),
-    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || memoController.focusGeneration != generation) return;
+      _scrollToMemo(targetId);
+    });
   }
 
   void _scrollToMemo(String memoId, {int attempt = 0}) {
