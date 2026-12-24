@@ -55,6 +55,8 @@ class OutlineScreenState extends State<OutlineScreen> {
   static const String _navTabSettingKey = 'editor.navPanelTab';
 
   final ScrollController _scrollCtrl = ScrollController();
+  final Map<String, GlobalKey> _blockKeys = <String, GlobalKey>{};
+  String? _lastRevealedBlockId;
   final TextEditingController _findCtrl = TextEditingController();
   final TextEditingController _replaceCtrl = TextEditingController();
   final FocusNode _findFocus = FocusNode();
@@ -151,16 +153,69 @@ class OutlineScreenState extends State<OutlineScreen> {
     final nextPageId = ctrl.activePage?.id;
     if (nextPageId != _lastScrolledPageId) {
       _lastScrolledPageId = nextPageId;
+      _blockKeys.clear();
+      _lastRevealedBlockId = null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _scrollCtrl.hasClients) {
           _scrollCtrl.jumpTo(0);
         }
       });
     }
+    final focusedId = ctrl.focusedBlockId;
+    if (focusedId != _lastRevealedBlockId) {
+      _lastRevealedBlockId = focusedId;
+      if (focusedId != null) _revealBlock(focusedId);
+    }
     if (!ctrl.findOpen && _findCtrl.text.isNotEmpty) {
       _findCtrl.clear();
     }
     setState(() {});
+  }
+
+  void _revealBlock(String blockId) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final ctx = _blockKeys[blockId]?.currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          duration: MeowoMotion.reduce(context)
+              ? Duration.zero
+              : MeowoMotion.enterFast,
+          alignment: 0.25,
+          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        );
+        return;
+      }
+      final idx = ctrl.blocks.indexWhere((b) => b.id == blockId);
+      if (idx < 0 || !_scrollCtrl.hasClients || ctrl.blocks.isEmpty) return;
+      final max = _scrollCtrl.position.maxScrollExtent;
+      final target = (max * (idx + 0.5) / ctrl.blocks.length).clamp(0.0, max);
+      _scrollCtrl.jumpTo(target);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final retryCtx = _blockKeys[blockId]?.currentContext;
+        if (retryCtx != null) {
+          Scrollable.ensureVisible(
+            retryCtx,
+            duration: MeowoMotion.reduce(context)
+                ? Duration.zero
+                : MeowoMotion.enterFast,
+            alignment: 0.25,
+            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+          );
+        }
+      });
+    });
+  }
+
+  void _focusFindMatch(bool forward) {
+    final m = forward ? ctrl.nextFindMatch() : ctrl.prevFindMatch();
+    if (m == null || m.blockIndex < 0 || m.blockIndex >= ctrl.blocks.length) {
+      return;
+    }
+    final b = ctrl.blocks[m.blockIndex];
+    ctrl.focusBlock(b.id, offset: m.start.clamp(0, b.text.length));
   }
 
   bool handleBack() {
@@ -1315,7 +1370,7 @@ class OutlineScreenState extends State<OutlineScreen> {
                     ),
                   ),
                   onChanged: ctrl.setFindQuery,
-                  onSubmitted: (_) => ctrl.nextFindMatch(),
+                  onSubmitted: (_) => _focusFindMatch(true),
                 ),
               ),
               const SizedBox(width: 6),
@@ -1332,7 +1387,7 @@ class OutlineScreenState extends State<OutlineScreen> {
                 padding: EdgeInsets.zero,
                 constraints: MeowoControl.toolbarIconConstraints,
                 icon: const Icon(Icons.keyboard_arrow_up_rounded),
-                onPressed: ctrl.prevFindMatch,
+                onPressed: () => _focusFindMatch(false),
               ),
               IconButton(
                 iconSize: MeowoIconSize.sm,
@@ -1340,7 +1395,7 @@ class OutlineScreenState extends State<OutlineScreen> {
                 padding: EdgeInsets.zero,
                 constraints: MeowoControl.toolbarIconConstraints,
                 icon: const Icon(Icons.keyboard_arrow_down_rounded),
-                onPressed: ctrl.nextFindMatch,
+                onPressed: () => _focusFindMatch(true),
               ),
               IconButton(
                 iconSize: MeowoIconSize.sm,
@@ -1565,6 +1620,7 @@ class OutlineScreenState extends State<OutlineScreen> {
                   return KeyedSubtree(
                     key: ValueKey('outline-block-${b.id}'),
                     child: RepaintBoundary(
+                      key: _blockKeys.putIfAbsent(b.id, GlobalKey.new),
                       child: OutlineBlockRow(
                         index: i,
                         block: b,
