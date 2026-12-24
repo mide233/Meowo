@@ -1,7 +1,9 @@
 #include "helpers.h"
 
+#include <chrono>
 #include <cmath>
 #include <fstream>
+#include <thread>
 
 #include <gtest/gtest.h>
 #include <sqlite3.h>
@@ -413,6 +415,51 @@ TEST(TodoMemoTest, ListDocumentBacklinksAggregatesAndFiltersByPage) {
   EXPECT_CORE_ERROR(
       core.call({{"op", "list_document_backlinks"}, {"documentId", "../bad"}}),
       "bad_request");
+}
+
+TEST(TodoMemoTest, ListDocumentBacklinksFiltersPageBeforeApplyingLimit) {
+  TempDir dir;
+  Core core(dir.path);
+
+  const json doc = core.call({{"op", "create_document"}, {"title", "Limit Test"}});
+  const std::string doc_id = doc["document"]["id"];
+
+  // Matching rows are created first so they sort after the non-matching rows
+  // that would fill a SQL LIMIT applied before pageIndex filtering.
+  core.call({{"op", "create_memo"},
+             {"basicMarkdown", "Matching memo"},
+             {"sourceRef", {{"documentId", doc_id}, {"pageIndex", 7}}}});
+  core.call({{"op", "create_memo"},
+             {"basicMarkdown", "Pinned memo A"},
+             {"pinned", true},
+             {"sourceRef", {{"documentId", doc_id}, {"pageIndex", 1}}}});
+  core.call({{"op", "create_memo"},
+             {"basicMarkdown", "Pinned memo B"},
+             {"pinned", true},
+             {"sourceRef", {{"documentId", doc_id}, {"pageIndex", 1}}}});
+
+  core.call({{"op", "create_todo_item"},
+             {"title", "Matching todo"},
+             {"sourceRef", {{"documentId", doc_id}, {"pageIndex", 7}}}});
+  std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  core.call({{"op", "create_todo_item"},
+             {"title", "Later todo A"},
+             {"sourceRef", {{"documentId", doc_id}, {"pageIndex", 3}}}});
+  core.call({{"op", "create_todo_item"},
+             {"title", "Later todo B"},
+             {"sourceRef", {{"documentId", doc_id}, {"pageIndex", 3}}}});
+
+  const json filtered = core.call(
+      {{"op", "list_document_backlinks"},
+       {"documentId", doc_id},
+       {"pageIndex", 7},
+       {"limit", 1}});
+  EXPECT_EQ(filtered["totalMemos"], 1);
+  EXPECT_EQ(filtered["memos"].size(), 1u);
+  EXPECT_EQ(filtered["memos"][0]["basicMarkdown"], "Matching memo");
+  EXPECT_EQ(filtered["totalTodos"], 1);
+  EXPECT_EQ(filtered["todos"].size(), 1u);
+  EXPECT_EQ(filtered["todos"][0]["title"], "Matching todo");
 }
 
 TEST(TodoMemoTest, ClearMyDayAndListAcceptsCanonicalAndLegacyKeys) {

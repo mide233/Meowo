@@ -2119,10 +2119,10 @@ json Workspace::list_document_backlinks(const json& request) {
         "SELECT id, basic_markdown, detail_markdown, source_ref_json, pinned, "
         "created_at, updated_at FROM memos "
         "WHERE deleted_at IS NULL AND source_doc_id = ? "
-        "ORDER BY pinned DESC, updated_at DESC LIMIT ?;");
+        "ORDER BY pinned DESC, updated_at DESC;");
     stmt.bind_text_static(1, doc_id);
-    stmt.bind_int64(2, limit);
     while (stmt.step_row()) {
+      if (total_memos >= limit) break;
       json m = build_memo_json(*db_, stmt);
       if (page_index) {
         if (!m["sourceRef"].is_object() ||
@@ -2147,10 +2147,10 @@ json Workspace::list_document_backlinks(const json& request) {
         "my_day_date, due_date, note, steps_json, sort_order, created_at, "
         "updated_at, source_ref_json, recurrence_json "
         "FROM todo_items WHERE deleted_at IS NULL AND source_doc_id = ? "
-        "ORDER BY completed ASC, updated_at DESC LIMIT ?;");
+        "ORDER BY completed ASC, updated_at DESC;");
     stmt.bind_text_static(1, doc_id);
-    stmt.bind_int64(2, limit);
     while (stmt.step_row()) {
+      if (total_todos >= limit) break;
       json t = todo_item_from_stmt(stmt);
       if (page_index) {
         if (!t["sourceRef"].is_object() ||
