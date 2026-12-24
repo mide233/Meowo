@@ -786,7 +786,11 @@ extension _WorkspaceControllerCatalog on WorkspaceController {
     final previous = activeTab;
     if (previous != null && previous != controller) {
       final saved = await previous.flush();
-      if (_disposed || token != _activationGeneration) return;
+      if (_disposed ||
+          token != _activationGeneration ||
+          !identical(activeTab, previous)) {
+        return;
+      }
       if (!saved) throw MeowoException('save_failed', 'Unable to save the current document.');
     }
     if (touchOpened && !readOnly) {
