@@ -835,6 +835,36 @@ TEST(StorageVNext, PackageImportRejectsDuplicateIds) {
       core.call({{"op", "import_document"},
                  {"sourcePath", duplicate_stroke_pkg.string()}}),
       "invalid_document_format");
+
+  json kind_mismatch = doc_json;
+  kind_mismatch["pages"][0]["layers"][0]["elements"][0]["kind"] = "text";
+  const fs::path kind_mismatch_pkg = dir.path / "kind_mismatch.meowo";
+  write_package(kind_mismatch_pkg, kind_mismatch, strokes_raw);
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "import_document"},
+                 {"sourcePath", kind_mismatch_pkg.string()}}),
+      "invalid_document_format");
+
+  json dangling_asset = doc_json;
+  auto& dangling_el = dangling_asset["pages"][0]["layers"][0]["elements"][0];
+  dangling_el["kind"] = "attachment";
+  dangling_el["data"]["type"] = "attachment";
+  dangling_el["data"]["assetId"] = std::string(64, 'f');
+  const fs::path dangling_asset_pkg = dir.path / "dangling_asset.meowo";
+  write_package(dangling_asset_pkg, dangling_asset, strokes_raw);
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "import_document"},
+                 {"sourcePath", dangling_asset_pkg.string()}}),
+      "invalid_document_format");
+
+  json dangling_source = doc_json;
+  dangling_source["document"]["sourceBlob"] = std::string(64, 'a');
+  const fs::path dangling_source_pkg = dir.path / "dangling_source.meowo";
+  write_package(dangling_source_pkg, dangling_source, strokes_raw);
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "import_document"},
+                 {"sourcePath", dangling_source_pkg.string()}}),
+      "invalid_document_format");
 }
 
 TEST(StorageVNextTest, AudioNoteBlobsProtectedFromGcAndDeleteAsset) {

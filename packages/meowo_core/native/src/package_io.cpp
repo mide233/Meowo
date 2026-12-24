@@ -539,6 +539,98 @@ json import_document_package(
   std::vector<StagedBlob> staged;
   std::vector<TempPath> guards;
 
+  const auto blob_available = [&](const std::string& sha) {
+    return blobs_meta.contains(sha) || blobs.has_local_file(sha);
+  };
+  const auto require_blob_reference = [&](const std::string& sha,
+                                          const char* label) {
+    if (!Sha256::is_valid_hex(sha)) {
+      throw CoreError("invalid_document_format",
+                      std::string("Invalid ") + label + " SHA-256");
+    }
+    if (!blob_available(sha)) {
+      throw CoreError("invalid_document_format",
+                      std::string("Package missing referenced blob for ") +
+                          label + ": " + sha);
+    }
+  };
+  const auto is_lower_hex64 = [](std::string_view s) {
+    if (s.size() != 64) return false;
+    for (char c : s) {
+      if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    }
+    return true;
+  };
+  {
+    const json& doc = pkg["document"];
+    if (doc.contains("sourceBlob") && doc["sourceBlob"].is_string()) {
+      require_blob_reference(doc["sourceBlob"].get<std::string>(),
+                             "document sourceBlob");
+    }
+    for (const auto& p : pkg["pages"]) {
+      if (!p.is_object() || !p.contains("layers") || !p["layers"].is_array()) {
+        continue;
+      }
+      for (const auto& l : p["layers"]) {
+        if (!l.is_object() || !l.contains("elements") ||
+            !l["elements"].is_array()) {
+          continue;
+        }
+        for (const auto& e : l["elements"]) {
+          if (!e.is_object()) continue;
+          const json& data =
+              e.contains("data") && e["data"].is_object() ? e["data"]
+                                                          : json::object();
+          const std::string kind = e.value("kind", "");
+          const std::string data_type = data.value("type", "");
+          if (!kind.empty() && !data_type.empty() && kind != data_type) {
+            throw CoreError("invalid_document_format",
+                            "Element kind does not match element data type");
+          }
+          const std::string effective_kind =
+              kind.empty() ? data_type : kind;
+          if ((effective_kind == "image" || effective_kind == "attachment") &&
+              data.contains("assetId") && data["assetId"].is_string()) {
+            const std::string asset_id = data["assetId"].get<std::string>();
+            if (!asset_id.empty()) {
+              require_blob_reference(asset_id, "element assetId");
+            }
+          }
+        }
+      }
+    }
+    if (doc.value("kind", "") == "outline" &&
+        pkg.contains("outlinePages") && pkg["outlinePages"].is_array()) {
+      for (const auto& op : pkg["outlinePages"]) {
+        if (!op.is_object()) continue;
+        const std::string md = op.value("contentMarkdown", "");
+        size_t pos = 0;
+        constexpr std::string_view kScheme = "meowo-blob://";
+        while ((pos = md.find(kScheme, pos)) != std::string::npos) {
+          const size_t sha_start = pos + kScheme.size();
+          if (sha_start + 64 <= md.size()) {
+            const std::string cand = md.substr(sha_start, 64);
+            if (is_lower_hex64(cand)) {
+              require_blob_reference(cand, "outline markdown blob");
+            }
+          }
+          pos = sha_start;
+        }
+        if (op.contains("coverJson") && op["coverJson"].is_string()) {
+          const json cov =
+              json::parse(op["coverJson"].get<std::string>(), nullptr, false);
+          if (cov.is_object() && cov.value("type", "") == "blob" &&
+              cov.contains("value") && cov["value"].is_string()) {
+            const std::string sha = cov["value"].get<std::string>();
+            if (is_lower_hex64(sha)) {
+              require_blob_reference(sha, "outline cover blob");
+            }
+          }
+        }
+      }
+    }
+  }
+
   ensure_directory(blobs.tmp_dir(), "storage_failed");
   for (const auto& kv : blobs_meta.items()) {
     if (cancel_check && cancel_check()) {
