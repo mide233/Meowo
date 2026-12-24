@@ -512,8 +512,12 @@ json import_document_package(
     if (!validate_mpt1_blob(sb + pos, blob_len, pt_cnt)) {
       throw CoreError("invalid_document_format", "Corrupt MPT1 stroke blob");
     }
-    strokes_by_old_id[std::move(old_id)] =
-        std::vector<uint8_t>(sb + pos, sb + pos + blob_len);
+    if (strokes_by_old_id.count(old_id)) {
+      throw CoreError("invalid_document_format",
+                      "Duplicate stroke id in strokes.mpt1");
+    }
+    strokes_by_old_id.emplace(std::move(old_id),
+                              std::vector<uint8_t>(sb + pos, sb + pos + blob_len));
     pos += blob_len;
   }
   if (pos != strokes_raw.size()) {
@@ -697,15 +701,30 @@ json import_document_package(
       throw CoreError("invalid_document_format", "Page must be an object");
     }
     const std::string old_pid = p.value("id", "");
-    page_id_map[old_pid] = new_uuidv7();
+    if (old_pid.empty()) {
+      throw CoreError("invalid_document_format", "Page id is required");
+    }
+    if (page_id_map.count(old_pid)) {
+      throw CoreError("invalid_document_format", "Duplicate page id in package");
+    }
+    page_id_map.emplace(old_pid, new_uuidv7());
     if (p.contains("layers") && p["layers"].is_array()) {
       for (const auto& l : p["layers"]) {
         if (l.is_object() && l.contains("elements") && l["elements"].is_array()) {
           for (const auto& e : l["elements"]) {
-            if (e.is_object()) {
-              const std::string old_eid = e.value("id", "");
-              if (!old_eid.empty()) elem_id_map[old_eid] = new_uuidv7();
+            if (!e.is_object()) {
+              throw CoreError("invalid_document_format",
+                              "Element must be an object");
             }
+            const std::string old_eid = e.value("id", "");
+            if (old_eid.empty()) {
+              throw CoreError("invalid_document_format", "Element id is required");
+            }
+            if (elem_id_map.count(old_eid)) {
+              throw CoreError("invalid_document_format",
+                              "Duplicate element id in package");
+            }
+            elem_id_map.emplace(old_eid, new_uuidv7());
           }
         }
       }
@@ -911,9 +930,20 @@ json import_document_package(
       pkg["outlinePages"].is_array()) {
     std::unordered_map<std::string, std::string> op_id_map;
     for (const auto& op : pkg["outlinePages"]) {
-      if (!op.is_object()) continue;
+      if (!op.is_object()) {
+        throw CoreError("invalid_document_format",
+                        "Outline page must be an object");
+      }
       const std::string old_id = op.value("id", "");
-      if (!old_id.empty()) op_id_map[old_id] = new_uuidv7();
+      if (old_id.empty()) {
+        throw CoreError("invalid_document_format",
+                        "Outline page id is required");
+      }
+      if (op_id_map.count(old_id)) {
+        throw CoreError("invalid_document_format",
+                        "Duplicate outline page id in package");
+      }
+      op_id_map.emplace(old_id, new_uuidv7());
     }
     Statement ins(
         db,

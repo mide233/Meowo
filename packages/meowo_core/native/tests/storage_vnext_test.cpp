@@ -743,6 +743,100 @@ TEST(StorageVNext, SyncEngineRejectsCrossDocumentPagesAndRegistersRemoteBlobs) {
   EXPECT_EQ(still_owned["id"], page_a_id);
 }
 
+TEST(StorageVNext, PackageImportRejectsDuplicateIds) {
+  TempDir dir;
+  Core core(dir.path);
+  const json created =
+      core.call({{"op", "create_document"}, {"title", "Duplicate IDs"},
+                 {"kind", "paged"}});
+  const std::string doc_id = created["document"]["id"];
+  const std::string page_id = created["pages"][0]["id"];
+  const json page =
+      core.call({{"op", "get_page"}, {"documentId", doc_id}, {"pageIndex", 0}});
+  const std::string layer_id = page["layers"][0]["id"];
+  core.call({{"op", "save_document"},
+             {"documentId", doc_id},
+             {"upsertElements",
+              json::array({{{"id", "dup-stroke"},
+                            {"layerId", layer_id},
+                            {"index", 0},
+                            {"data",
+                             {{"id", "dup-stroke"},
+                              {"type", "stroke"},
+                              {"color", "#112233"},
+                              {"width", 3.0},
+                              {"opacity", 1.0},
+                              {"highlighter", false},
+                              {"points", {{10.0, 20.0, 0.5}}}}}}})}});
+
+  const fs::path pkg_path = dir.path / "dup.meowo";
+  core.call({{"op", "export_document"},
+             {"documentId", doc_id},
+             {"targetPath", pkg_path.string()}});
+
+  meowo::ZipReader reader;
+  reader.open(pkg_path);
+  const meowo::ZipReadEntry* doc_entry = reader.find("document.json");
+  const meowo::ZipReadEntry* strokes_entry = reader.find("strokes.mpt1");
+  ASSERT_NE(doc_entry, nullptr);
+  ASSERT_NE(strokes_entry, nullptr);
+  const json doc_json =
+      json::parse(reader.read_entry_bytes(*doc_entry, 8ull * 1024ull * 1024ull));
+  const std::string strokes_raw =
+      reader.read_entry_bytes(*strokes_entry, 64ull * 1024ull * 1024ull);
+  reader.close();
+
+  auto write_package = [&](const fs::path& dest, const json& document_json,
+                           const std::string& strokes) {
+    meowo::ZipWriter writer;
+    writer.open(dest, false);
+    json entries = json::array();
+    const auto record = [&](const meowo::ZipWriteEntryStats& st) {
+      entries.push_back(json{{"name", st.name},
+                             {"size", st.uncompressed_size},
+                             {"sha256", st.sha256}});
+    };
+    record(writer.write_string("document.json", document_json.dump(),
+                               meowo::ZipCompression::kDeflate));
+    record(writer.write_string("strokes.mpt1", strokes,
+                               meowo::ZipCompression::kDeflate));
+    const json manifest{{"format", "meowo-doc-zip"},
+                        {"version", 1},
+                        {"schemaVersion", meowo::kWorkspaceSchemaVNext},
+                        {"createdAt", 1},
+                        {"entries", entries}};
+    writer.write_string("manifest.json", manifest.dump(),
+                        meowo::ZipCompression::kDeflate);
+    writer.finish();
+  };
+
+  json duplicate_element = doc_json;
+  auto& elements =
+      duplicate_element["pages"][0]["layers"][0]["elements"];
+  ASSERT_FALSE(elements.empty());
+  elements.push_back(elements[0]);
+  const fs::path duplicate_elem_pkg = dir.path / "dup_elem.meowo";
+  write_package(duplicate_elem_pkg, duplicate_element, strokes_raw);
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "import_document"},
+                 {"sourcePath", duplicate_elem_pkg.string()}}),
+      "invalid_document_format");
+
+  ASSERT_GE(strokes_raw.size(), 8u);
+  std::string duplicate_strokes = strokes_raw;
+  duplicate_strokes[4] = 2;
+  duplicate_strokes[5] = 0;
+  duplicate_strokes[6] = 0;
+  duplicate_strokes[7] = 0;
+  duplicate_strokes.append(strokes_raw.substr(8));
+  const fs::path duplicate_stroke_pkg = dir.path / "dup_stroke.meowo";
+  write_package(duplicate_stroke_pkg, doc_json, duplicate_strokes);
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "import_document"},
+                 {"sourcePath", duplicate_stroke_pkg.string()}}),
+      "invalid_document_format");
+}
+
 TEST(StorageVNextTest, AudioNoteBlobsProtectedFromGcAndDeleteAsset) {
   TempDir dir;
   Core core(dir.path);
