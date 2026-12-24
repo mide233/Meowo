@@ -2359,6 +2359,26 @@ json Workspace::upsert_bookmark(const json& request) {
   const auto anchor = optional_string_field(request, "anchorJson");
   const std::string label =
       optional_string_field(request, "label").value_or("");
+  if (page_id && !page_id->empty()) {
+    if (!safe_id(*page_id)) {
+      throw CoreError("bad_request", "Invalid bookmark pageId");
+    }
+    Statement page_owner(
+        *db_, "SELECT 1 FROM pages WHERE id = ? AND document_id = ? LIMIT 1;");
+    page_owner.bind_text_static(1, *page_id);
+    page_owner.bind_text_static(2, doc_id);
+    if (!page_owner.step_row()) {
+      throw CoreError("bad_request", "Bookmark page does not belong to document");
+    }
+  }
+  {
+    Statement existing(*db_,
+                       "SELECT document_id FROM bookmarks WHERE id = ? LIMIT 1;");
+    existing.bind_text_static(1, id);
+    if (existing.step_row() && existing.column_text(0) != doc_id) {
+      throw CoreError("bad_request", "Bookmark id belongs to another document");
+    }
+  }
 
   Transaction tx(*db_);
   const int64_t now = now_ms();

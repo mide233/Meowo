@@ -698,6 +698,65 @@ TEST(StorageVNext, SyncEnginePacksAndAppliesBookmarksProgressAnnotationsListsSet
   sqlite3_close(probe);
 }
 
+TEST(StorageVNext, UpsertBookmarkAndAnnotationRejectCrossDocumentIds) {
+  TempDir dir;
+  Core core(dir.path);
+  const json doc_a = core.call(
+      {{"op", "create_document"}, {"title", "Owner A"}, {"kind", "paged"}});
+  const json doc_b = core.call(
+      {{"op", "create_document"}, {"title", "Owner B"}, {"kind", "paged"}});
+  const std::string doc_a_id = doc_a["document"]["id"];
+  const std::string doc_b_id = doc_b["document"]["id"];
+  const std::string page_a_id = doc_a["pages"][0]["id"];
+
+  core.call({{"op", "upsert_bookmark"},
+             {"id", "bookmark-owner"},
+             {"documentId", doc_a_id},
+             {"pageId", page_a_id},
+             {"label", "Owned mark"}});
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "upsert_bookmark"},
+                 {"id", "bookmark-owner"},
+                 {"documentId", doc_b_id},
+                 {"label", "Hijacked"}}),
+      "bad_request");
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "upsert_bookmark"},
+                 {"id", "bookmark-cross-page"},
+                 {"documentId", doc_b_id},
+                 {"pageId", page_a_id},
+                 {"label", "Wrong page"}}),
+      "bad_request");
+  const json marks_a =
+      core.call({{"op", "list_bookmarks"}, {"documentId", doc_a_id}});
+  ASSERT_EQ(marks_a["items"].size(), 1u);
+  EXPECT_EQ(marks_a["items"][0]["label"], "Owned mark");
+  const json marks_b =
+      core.call({{"op", "list_bookmarks"}, {"documentId", doc_b_id}});
+  EXPECT_TRUE(marks_b["items"].empty());
+
+  core.call({{"op", "upsert_epub_annotation"},
+             {"id", "annotation-owner"},
+             {"documentId", doc_a_id},
+             {"quoteExact", "owned quote"},
+             {"noteMarkdown", "owned note"}});
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "upsert_epub_annotation"},
+                 {"id", "annotation-owner"},
+                 {"documentId", doc_b_id},
+                 {"quoteExact", "hijacked quote"},
+                 {"noteMarkdown", "hijacked note"}}),
+      "bad_request");
+  const json anns_a =
+      core.call({{"op", "list_epub_annotations"}, {"documentId", doc_a_id}});
+  ASSERT_EQ(anns_a["items"].size(), 1u);
+  EXPECT_EQ(anns_a["items"][0]["quoteExact"], "owned quote");
+  EXPECT_EQ(anns_a["items"][0]["noteMarkdown"], "owned note");
+  const json anns_b =
+      core.call({{"op", "list_epub_annotations"}, {"documentId", doc_b_id}});
+  EXPECT_TRUE(anns_b["items"].empty());
+}
+
 TEST(StorageVNext, SyncEngineRejectsCrossDocumentPagesAndRegistersRemoteBlobs) {
   TempDir dir_a;
   TempDir dir_b;

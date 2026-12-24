@@ -1230,6 +1230,15 @@ json Workspace::upsert_epub_annotation(const json& request) {
   }
   const std::string note =
       optional_string_field(request, "noteMarkdown").value_or("");
+  {
+    Statement existing(
+        *db_, "SELECT document_id FROM epub_annotations WHERE id = ? LIMIT 1;");
+    existing.bind_text_static(1, id);
+    if (existing.step_row() && existing.column_text(0) != doc_id) {
+      throw CoreError("bad_request",
+                      "Annotation id belongs to another document");
+    }
+  }
 
   Transaction tx(*db_);
   const int64_t now = now_ms();
