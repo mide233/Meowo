@@ -65,28 +65,51 @@ class OpenTempRegistry {
 
   static final OpenTempRegistry instance = OpenTempRegistry();
 
-  final Set<String> _protected = <String>{};
+  final Map<String, DateTime> _protectedAt = <String, DateTime>{};
 
   /// Registers [path] (a leaf directory or any path inside an active leaf).
-  void protect(String path) {
+  void protect(String path, {DateTime? at}) {
     final normalized = normalizeOpenTempPath(path);
     if (normalized.isEmpty) return;
-    _protected.add(normalized);
+    _protectedAt[normalized] = at ?? DateTime.now();
   }
 
   /// Removes all registrations. Intended for tests and process reset.
   void clear() {
-    _protected.clear();
+    _protectedAt.clear();
   }
 
   /// Normalized protected paths (snapshot).
-  List<String> get protectedPaths => List<String>.unmodifiable(_protected);
+  List<String> get protectedPaths =>
+      List<String>.unmodifiable(_protectedAt.keys);
+
+  void _pruneExpired(DateTime now, Duration retention) {
+    if (_protectedAt.isEmpty) return;
+    final expired = <String>[];
+    for (final entry in _protectedAt.entries) {
+      final age = now.difference(entry.value);
+      if (!age.isNegative && age >= retention) {
+        expired.add(entry.key);
+      }
+    }
+    for (final key in expired) {
+      _protectedAt.remove(key);
+    }
+  }
 
   /// Whether [leafPath] overlaps any protected path.
-  bool isProtected(String leafPath) {
+  bool isProtected(String leafPath) => isProtectedAt(leafPath, DateTime.now());
+
+  /// Whether [leafPath] has an unexpired protection at [now].
+  bool isProtectedAt(
+    String leafPath,
+    DateTime now, {
+    Duration retention = openTempRetention,
+  }) {
     final normalized = normalizeOpenTempPath(leafPath);
     if (normalized.isEmpty) return false;
-    return _overlapsAny(normalized, _protected);
+    _pruneExpired(now, retention);
+    return _overlapsAny(normalized, _protectedAt.keys);
   }
 }
 
@@ -236,7 +259,7 @@ abstract class _BoundedCleanupRunner {
   bool _isProtectedNow(String dirPath) {
     final normalized = normalizeOpenTempPath(dirPath);
     if (normalized.isEmpty) return false;
-    if (activeRegistry.isProtected(normalized)) return true;
+    if (activeRegistry.isProtectedAt(normalized, now)) return true;
     return _overlapsAny(normalized, protectedPaths);
   }
 }

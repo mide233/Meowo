@@ -242,6 +242,31 @@ void main() {
     expect(doc.existsSync(), isTrue);
   });
 
+  test('expires stale temp protections while keeping recent ones', () async {
+    final root = _root(tempRoot)..createSync();
+    final doc = Directory('${root.path}/$_docA')..createSync();
+    final stale = await _makeLeafAt(doc.path, 21, _old);
+    final fresh = await _makeLeafAt(doc.path, 22, _old);
+    final registry = OpenTempRegistry();
+    registry.protect(stale.path, at: _old);
+    registry.protect(fresh.path, at: _now.subtract(const Duration(hours: 1)));
+
+    final report = await sweepOpenTemp(
+      tempRoot: tempRoot,
+      now: _now,
+      registry: registry,
+    );
+    expect(report.deletedLeaves, 1);
+    expect(report.protectedLeaves, 1);
+    expect(stale.existsSync(), isFalse);
+    expect(fresh.existsSync(), isTrue);
+    expect(
+      registry.protectedPaths,
+      isNot(contains(normalizeOpenTempPath(stale.path))),
+    );
+    expect(registry.isProtectedAt(fresh.path, _now), isTrue);
+  });
+
   test('skips symlink root, doc and leaf entries without touching targets', () async {
     final externalRootTarget = Directory('${tempRoot.path}/external-open')
       ..createSync();

@@ -68,6 +68,8 @@ class TodoScreen extends StatefulWidget {
 final ValueNotifier<double> _kZeroTodoHeaderCollapse = ValueNotifier<double>(0.0);
 
 class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
+  final GlobalKey<_TodoDetailPanelState> _dockedDetailKey =
+      GlobalKey<_TodoDetailPanelState>();
   final TextEditingController _quickAdd = TextEditingController();
   final FocusNode _quickAddFocus = FocusNode();
   final TextEditingController _search = TextEditingController();
@@ -497,6 +499,11 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
   }) async {
     FocusManager.instance.primaryFocus?.unfocus();
     if (inlineDetail) {
+      if (_selectedTaskId != null && _selectedTaskId != item.id) {
+        final flushed =
+            _dockedDetailKey.currentState?.flushBeforeLeave() ?? true;
+        if (!flushed) return;
+      }
       setState(() => _selectedTaskId = item.id);
       return;
     }
@@ -1158,15 +1165,18 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                           ),
                         ),
                       ),
-                      child: _TodoDetailPanel(
+                      child: KeyedSubtree(
                         key: ValueKey('todo-detail-${selectedTask.id}'),
-                        controller: todo,
-                        workspace: widget.workspace,
-                        taskId: selectedTask.id,
-                        docked: true,
-                        onOpenSourceRef: (ref) =>
-                            unawaited(_openSourceRef(ref)),
-                        onClose: () => setState(() => _selectedTaskId = null),
+                        child: _TodoDetailPanel(
+                          key: _dockedDetailKey,
+                          controller: todo,
+                          workspace: widget.workspace,
+                          taskId: selectedTask.id,
+                          docked: true,
+                          onOpenSourceRef: (ref) =>
+                              unawaited(_openSourceRef(ref)),
+                          onClose: () => setState(() => _selectedTaskId = null),
+                        ),
                       ),
                     ),
                 ],

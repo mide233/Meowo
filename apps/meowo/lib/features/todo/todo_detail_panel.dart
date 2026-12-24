@@ -82,6 +82,10 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
       oldWidget.workspace.unregisterBackgroundFlushHook(_onBackgroundFlush);
       widget.workspace.registerBackgroundFlushHook(_onBackgroundFlush);
     }
+    if (oldWidget.taskId != widget.taskId) {
+      _saveDebounce?.cancel();
+      _deleted = false;
+    }
   }
 
   void _onBackgroundFlush() {
@@ -108,6 +112,14 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
     if (_flushTitleAndNote(fromDispose: false)) {
       widget.onClose();
     }
+  }
+
+  bool flushBeforeLeave() => _flushTitleAndNote(fromDispose: false);
+
+  void _handleOpenSourceRef(SourceRef ref) {
+    if (_deleted || !mounted) return;
+    if (!_flushTitleAndNote(fromDispose: false)) return;
+    widget.onOpenSourceRef?.call(ref);
   }
 
   bool _flushTitleAndNote({required bool fromDispose}) {
@@ -686,7 +698,7 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                       alignment: AlignmentDirectional.centerStart,
                       child: SourceRefChip(
                         sourceRef: item.sourceRef!,
-                        onTap: () => widget.onOpenSourceRef!(item.sourceRef!),
+                        onTap: () => _handleOpenSourceRef(item.sourceRef!),
                       ),
                     ),
                     const SizedBox(height: 10),
