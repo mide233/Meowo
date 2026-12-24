@@ -49,6 +49,8 @@ class AnnotationsIndexSheet extends StatefulWidget {
   State<AnnotationsIndexSheet> createState() => _AnnotationsIndexSheetState();
 }
 
+final RegExp _annotationWhitespaceRe = RegExp(r'\s+');
+
 class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
   final Map<String, _PageAnnotationDigest> _digests = {};
   int _scanGeneration = 0;
@@ -143,7 +145,7 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
           }
         } else if (element is TextElement) {
           final rawFull = element.markdown.trim();
-          final cleaned = rawFull.replaceAll(RegExp(r'\s+'), ' ').trim();
+          final cleaned = rawFull.replaceAll(_annotationWhitespaceRe, ' ').trim();
           if (cleaned.isNotEmpty) {
             textSnippets.add(
               cleaned.length > 140 ? '${cleaned.substring(0, 140)}…' : cleaned,
