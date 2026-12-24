@@ -655,4 +655,36 @@ TEST(BookImport, RejectsSourcePageBodyChangesButAllowsSourceAnnotations) {
   EXPECT_EQ(updated["layers"][0]["elements"][0]["id"], "src-ink");
 }
 
+
+TEST(BookImport, RejectsProgressPathInsideWorkspaceInternals) {
+  TempDir temp;
+  Core core(temp.path);
+  const fs::path pdf = temp.path / "book.pdf";
+  write_vector_pdf(pdf);
+  const fs::path sqlite_path = temp.path / "workspace.sqlite";
+  ASSERT_TRUE(fs::exists(sqlite_path));
+  const fs::path sqlite_copy = temp.path / "sqlite-before.copy";
+  fs::copy_file(sqlite_path, sqlite_copy);
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "import_book"},
+                 {"sourcePath", pdf.string()},
+                 {"progressPath", sqlite_path.string()}}),
+      "bad_request");
+  expect_files_equal_byte_for_byte(sqlite_path, sqlite_copy);
+  const fs::path blob_target = temp.path / "blobs" / "aa" / "aa";
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "import_book"},
+                 {"sourcePath", pdf.string()},
+                 {"progressPath", blob_target.string()}}),
+      "bad_request");
+  EXPECT_FALSE(fs::exists(blob_target));
+  const fs::path link_path = temp.path / "progress-link";
+  fs::create_symlink(sqlite_path, link_path);
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "import_book"},
+                 {"sourcePath", pdf.string()},
+                 {"progressPath", link_path.string()}}),
+      "bad_request");
+  expect_files_equal_byte_for_byte(sqlite_path, sqlite_copy);
+}
 #endif

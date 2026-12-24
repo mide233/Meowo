@@ -300,6 +300,11 @@ json Workspace::import_book(const json& request) {
       optional_string_field(request, "password").value_or("");
   const std::string progress_path =
       optional_path_field(request, "progressPath").value_or("");
+  if (!progress_path.empty() &&
+      path_is_workspace_internal(fs::path(progress_path), root_)) {
+    throw CoreError("bad_request",
+                    "Progress path cannot target workspace internal files");
+  }
   const std::string cancel_path =
       optional_path_field(request, "cancelPath").value_or("");
   const auto folder_opt = optional_string_field(request, "folderId");

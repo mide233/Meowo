@@ -376,6 +376,13 @@ VaultBackupInfo extract_and_verify_vault_backup(
                         "Restored workspace.sqlite failed quick_check");
       }
     }
+    {
+      Statement fk(verify_db, "PRAGMA foreign_key_check;");
+      if (fk.step_row()) {
+        throw CoreError("invalid_backup",
+                        "Restored workspace.sqlite failed foreign_key_check");
+      }
+    }
     // Verify every local_state='local' blob row exists on disk with exact size.
     {
       Statement bstmt(
