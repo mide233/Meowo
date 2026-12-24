@@ -678,25 +678,31 @@ class MemoController extends ChangeNotifier {
   void batchSetPinned(Iterable<String> ids, bool pinned) {
     if (_disposed || readOnly) return;
     var mutated = false;
-    for (final id in ids) {
-      final existing = memoById(id);
-      if (existing != null && existing.pinned == pinned) continue;
-      repository.updateMemo(id: id, pinned: pinned);
-      mutated = true;
+    try {
+      for (final id in ids) {
+        final existing = memoById(id);
+        if (existing != null && existing.pinned == pinned) continue;
+        repository.updateMemo(id: id, pinned: pinned);
+        mutated = true;
+      }
+    } finally {
+      if (mutated) refresh();
     }
-    if (mutated) refresh();
   }
 
   void batchDelete(Iterable<String> ids) {
     if (_disposed || readOnly) return;
     var mutated = false;
-    for (final id in ids) {
-      final target = memoById(id);
-      repository.deleteMemo(id);
-      if (target != null) _evictMemoThumbs(target.documentId);
-      mutated = true;
+    try {
+      for (final id in ids) {
+        final target = memoById(id);
+        repository.deleteMemo(id);
+        if (target != null) _evictMemoThumbs(target.documentId);
+        mutated = true;
+      }
+    } finally {
+      if (mutated) refresh();
     }
-    if (mutated) refresh();
   }
 
   ({String id, String title}) promoteMemoToNote(
