@@ -106,6 +106,8 @@ class OutlineScreenState extends State<OutlineScreen> {
   void initState() {
     super.initState();
     ctrl.addListener(_onChanged);
+    _findFocus.addListener(_onFindFocusChanged);
+    _replaceFocus.addListener(_onFindFocusChanged);
     _lastScrolledPageId = ctrl.activePage?.id;
     if (widget.initialPageId != null && widget.initialPageId!.isNotEmpty) {
       unawaited(ctrl.initialize(initialPageId: widget.initialPageId!));
@@ -130,12 +132,18 @@ class OutlineScreenState extends State<OutlineScreen> {
   @override
   void dispose() {
     ctrl.removeListener(_onChanged);
+    _findFocus.removeListener(_onFindFocusChanged);
+    _replaceFocus.removeListener(_onFindFocusChanged);
     _scrollCtrl.dispose();
     _findCtrl.dispose();
     _replaceCtrl.dispose();
     _findFocus.dispose();
     _replaceFocus.dispose();
     super.dispose();
+  }
+
+  void _onFindFocusChanged() {
+    if (mounted) setState(() {});
   }
 
   void _onChanged() {
@@ -578,44 +586,44 @@ class OutlineScreenState extends State<OutlineScreen> {
           });
         },
         const SingleActivator(LogicalKeyboardKey.keyB, control: true): () {
-          if (canMutate) _applyFormatMarker('**');
+          if (canMutate && !_isFindInputFocused) _applyFormatMarker('**');
         },
         const SingleActivator(LogicalKeyboardKey.keyB, meta: true): () {
-          if (canMutate) _applyFormatMarker('**');
+          if (canMutate && !_isFindInputFocused) _applyFormatMarker('**');
         },
         const SingleActivator(LogicalKeyboardKey.keyI, control: true): () {
-          if (canMutate) _applyFormatMarker('*');
+          if (canMutate && !_isFindInputFocused) _applyFormatMarker('*');
         },
         const SingleActivator(LogicalKeyboardKey.keyI, meta: true): () {
-          if (canMutate) _applyFormatMarker('*');
+          if (canMutate && !_isFindInputFocused) _applyFormatMarker('*');
         },
         const SingleActivator(LogicalKeyboardKey.keyE, control: true): () {
-          if (canMutate) _applyFormatMarker('`');
+          if (canMutate && !_isFindInputFocused) _applyFormatMarker('`');
         },
         const SingleActivator(LogicalKeyboardKey.keyE, meta: true): () {
-          if (canMutate) _applyFormatMarker('`');
+          if (canMutate && !_isFindInputFocused) _applyFormatMarker('`');
         },
         const SingleActivator(LogicalKeyboardKey.keyK, control: true): () {
-          if (canMutate) unawaited(_insertLinkDialog());
+          if (canMutate && !_isFindInputFocused) unawaited(_insertLinkDialog());
         },
         const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () {
-          if (canMutate) unawaited(_insertLinkDialog());
+          if (canMutate && !_isFindInputFocused) unawaited(_insertLinkDialog());
         },
         const SingleActivator(LogicalKeyboardKey.keyS, control: true, shift: true):
             () {
-              if (canMutate) _applyFormatMarker('~~');
+              if (canMutate && !_isFindInputFocused) _applyFormatMarker('~~');
             },
         const SingleActivator(LogicalKeyboardKey.keyS, meta: true, shift: true):
             () {
-              if (canMutate) _applyFormatMarker('~~');
+              if (canMutate && !_isFindInputFocused) _applyFormatMarker('~~');
             },
         const SingleActivator(LogicalKeyboardKey.keyH, control: true, shift: true):
             () {
-              if (canMutate) _applyFormatMarker('==');
+              if (canMutate && !_isFindInputFocused) _applyFormatMarker('==');
             },
         const SingleActivator(LogicalKeyboardKey.keyH, meta: true, shift: true):
             () {
-              if (canMutate) _applyFormatMarker('==');
+              if (canMutate && !_isFindInputFocused) _applyFormatMarker('==');
             },
         if (!_isFindInputFocused) ...{
           const SingleActivator(LogicalKeyboardKey.keyZ, control: true): () {
