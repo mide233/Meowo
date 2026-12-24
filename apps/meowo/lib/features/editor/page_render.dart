@@ -56,15 +56,17 @@ Future<Uint8List> _encodePicture(ui.Picture picture, int width, int height) asyn
   }
 }
 
-Future<Uint8List> renderPagedPagePng({
+Future<Uint8List> _renderPagedContent({
   required DocumentMeta document,
   required PageModel page,
   required Map<String, ui.Image> images,
   BookRasterPage? raster,
   required double pixelRatio,
-  double maxDimension = 4096,
-  double maxPixels = 12000000,
-}) async {
+  required double maxDimension,
+  required double maxPixels,
+  required bool paintBackground,
+  required bool paintStrokes,
+}) {
   final totalW = page.expandedWidth;
   final totalH = page.expandedHeight;
   final ratio = _fitRatio(
@@ -88,12 +90,31 @@ Future<Uint8List> renderPagedPagePng({
     page: page,
     images: images,
     raster: raster,
-    paintBackground: true,
-    paintStrokes: true,
+    paintBackground: paintBackground,
+    paintStrokes: paintStrokes,
   );
-  final picture = recorder.endRecording();
-  return _encodePicture(picture, width, height);
+  return _encodePicture(recorder.endRecording(), width, height);
 }
+
+Future<Uint8List> renderPagedPagePng({
+  required DocumentMeta document,
+  required PageModel page,
+  required Map<String, ui.Image> images,
+  BookRasterPage? raster,
+  required double pixelRatio,
+  double maxDimension = 4096,
+  double maxPixels = 12000000,
+}) => _renderPagedContent(
+  document: document,
+  page: page,
+  images: images,
+  raster: raster,
+  pixelRatio: pixelRatio,
+  maxDimension: maxDimension,
+  maxPixels: maxPixels,
+  paintBackground: true,
+  paintStrokes: true,
+);
 
 Future<Uint8List> renderInfiniteRegionPng({
   required DocumentMeta document,
@@ -147,15 +168,7 @@ Future<Uint8List> renderPageOverlayPng({
       defaultTargetPlatform == TargetPlatform.iOS;
   final double maxDim = isMobile ? 4096 : 8192;
   final double maxPx = isMobile ? 16000000 : 32000000;
-  final totalW = region?.width ?? page.expandedWidth;
-  final totalH = region?.height ?? page.expandedHeight;
-  final ratio = _fitRatio(
-    width: totalW,
-    height: totalH,
-    requested: dpi / 72.0,
-    maxDimension: maxDim,
-    maxPixels: maxPx,
-  );
+  final requested = dpi / 72.0;
   if (document.isInfinite) {
     final area = region ?? Rect.fromLTWH(0, 0, page.width, page.height);
     return renderInfiniteRegionPng(
@@ -163,28 +176,21 @@ Future<Uint8List> renderPageOverlayPng({
       page: page,
       images: images,
       region: area,
-      pixelRatio: ratio,
+      pixelRatio: requested,
       maxDimension: maxDim,
       maxPixels: maxPx,
       paintStrokes: false,
       paintBackground: includeBackground,
     );
   }
-  final width = math.max(1, (totalW * ratio).round());
-  final height = math.max(1, (totalH * ratio).round());
-  final recorder = ui.PictureRecorder();
-  final canvas = Canvas(recorder);
-  canvas.scale(ratio);
-  if (!page.margins.isZero) {
-    canvas.translate(page.margins.left, page.margins.top);
-  }
-  paintPagedContent(
-    canvas,
+  return _renderPagedContent(
     document: document,
     page: page,
     images: images,
+    pixelRatio: requested,
+    maxDimension: maxDim,
+    maxPixels: maxPx,
     paintBackground: includeBackground,
     paintStrokes: false,
   );
-  return _encodePicture(recorder.endRecording(), width, height);
 }

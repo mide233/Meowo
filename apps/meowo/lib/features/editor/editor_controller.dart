@@ -6853,6 +6853,28 @@ class EditorController extends ChangeNotifier {
     return (x: repairedX, y: repairedY, w: repairedW, h: repairedH);
   }
 
+  T? _visibleUnlockedElement<T extends CanvasElement>(
+    PageModel page,
+    String id,
+  ) {
+    for (final layer in page.layers) {
+      for (final element in layer.elements) {
+        if (element.id != id) continue;
+        if (element is! T) return null;
+        if (!layer.visible) {
+          _notice('layer_hidden');
+          return null;
+        }
+        if (layer.locked) {
+          _notice('layer_locked');
+          return null;
+        }
+        return element;
+      }
+    }
+    return null;
+  }
+
   bool updateTextElementStyle(
     String id, {
     double? fontSize,
@@ -6865,28 +6887,8 @@ class EditorController extends ChangeNotifier {
     _commitLiveGestures();
     final page = _page;
     if (page == null) return false;
-    CanvasElement? found;
-    PageLayer? owner;
-    for (final layer in page.layers) {
-      for (final element in layer.elements) {
-        if (element.id == id) {
-          found = element;
-          owner = layer;
-          break;
-        }
-      }
-      if (found != null) break;
-    }
-    final element = found;
-    if (element is! TextElement || owner == null) return false;
-    if (!owner.visible) {
-      _notice('layer_hidden');
-      return false;
-    }
-    if (owner.locked) {
-      _notice('layer_locked');
-      return false;
-    }
+    final element = _visibleUnlockedElement<TextElement>(page, id);
+    if (element == null) return false;
     final nextFontSize =
         _finiteClamped(fontSize, 4.0, 200.0) ?? element.fontSize;
     final nextLineHeight =
@@ -6928,28 +6930,8 @@ class EditorController extends ChangeNotifier {
     _commitLiveGestures();
     final page = _page;
     if (page == null) return false;
-    CanvasElement? found;
-    PageLayer? owner;
-    for (final layer in page.layers) {
-      for (final element in layer.elements) {
-        if (element.id == id) {
-          found = element;
-          owner = layer;
-          break;
-        }
-      }
-      if (found != null) break;
-    }
-    final element = found;
-    if (element is! TextElement || owner == null) return false;
-    if (!owner.visible) {
-      _notice('layer_hidden');
-      return false;
-    }
-    if (owner.locked) {
-      _notice('layer_locked');
-      return false;
-    }
+    final element = _visibleUnlockedElement<TextElement>(page, id);
+    if (element == null) return false;
     final base = _repairedTextGeometry(element, page);
     if (!base.w.isFinite || base.w <= 0) return false;
     final contentRect = cardTextContentRect(

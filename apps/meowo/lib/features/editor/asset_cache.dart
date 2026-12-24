@@ -36,14 +36,28 @@ Map<String, ui.Image> resolveCachedImages(
   return images;
 }
 
-/// Resolves all cached images referenced by [page].
+/// Resolves all cached images referenced by [page] without allocating an
+/// intermediate id list.
 Map<String, ui.Image> resolvePageImages(
   AssetImageCache cache,
   PageModel page,
 ) {
-  final ids = collectPageImageIds(page);
-  if (ids.isEmpty) return const {};
-  return resolveCachedImages(cache, ids);
+  final images = <String, ui.Image>{};
+  final bgId = page.sourceAssetId;
+  if (bgId != null) {
+    final bg = cache.peek(bgId);
+    if (bg != null) images[bgId] = bg;
+  }
+  for (final layer in page.layers) {
+    if (!layer.visible) continue;
+    for (final element in layer.elements) {
+      if (element is ImageElement && element.assetId.isNotEmpty) {
+        final image = cache.peek(element.assetId);
+        if (image != null) images[element.assetId] = image;
+      }
+    }
+  }
+  return images;
 }
 /// Remembers the ordered image ids for one page instance and resolves its
 /// currently cached images.
