@@ -565,12 +565,29 @@ json Workspace::index_book_pages_step(const json& request) {
   const auto extracted = book_sessions_->extract_page_texts_range(
       meta.blob_path, doc_id, meta.sha256, meta.format, meta.password,
       indexed_pages, batch_size, kMaxPageSearchBytes);
+  const int64_t now = now_ms();
+  const int expected = std::min(batch_size, total_pages - indexed_pages);
+  if (expected > 0 && static_cast<int>(extracted.size()) < expected) {
+    // Do not advance a failed/incomplete extraction to done; otherwise
+    // search_book_text would trust an empty FTS5 index and skip scanning.
+    Statement fail(
+        *db_,
+        "UPDATE book_index_jobs SET status = 'failed', updated_at = ? "
+        "WHERE document_id = ?;");
+    fail.bind_int64(1, now);
+    fail.bind_text_static(2, doc_id);
+    fail.step_done();
+    return json{{"documentId", doc_id},
+                {"status", "failed"},
+                {"indexedPages", indexed_pages},
+                {"totalPages", total_pages},
+                {"done", false}};
+  }
 
   const int next_indexed =
-      std::min(total_pages, indexed_pages + std::max(batch_size, static_cast<int>(extracted.size())));
+      std::min(total_pages, indexed_pages + static_cast<int>(extracted.size()));
   const bool finished = next_indexed >= total_pages;
   const std::string next_status = finished ? "done" : "running";
-  const int64_t now = now_ms();
 
   Transaction tx(*db_);
   Statement ins(

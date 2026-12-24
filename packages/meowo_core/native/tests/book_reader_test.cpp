@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <limits>
 #include <optional>
 #include <set>
@@ -1919,6 +1920,47 @@ TEST(BookReader, SearchCancelsDuringPagesAndCleansTemp) {
   EXPECT_TRUE(result["matches"].empty());
   EXPECT_EQ(result["truncated"], false);
   EXPECT_EQ(reader_temp_entries(), temp_before);
+}
+
+TEST(BookReader, IndexingFailureDoesNotMarkBookDone) {
+  TempDir temp;
+  fs::path blob_path;
+  std::string id;
+  {
+    Core core(temp.path);
+    const fs::path pdf = temp.path / "index-failure.pdf";
+    write_vector_pdf(pdf);
+    const json imported = core.call(
+        {{"op", "import_book"}, {"sourcePath", pdf.string()}});
+    id = imported["id"];
+    const std::string sha = imported["sourceBlob"];
+    blob_path = temp.path / "blobs" / sha.substr(0, 2) / sha;
+  }
+  ASSERT_TRUE(fs::exists(blob_path));
+  const fs::path backup = temp.path / "index-failure.bak";
+  fs::rename(blob_path, backup);
+  {
+    std::ofstream corrupt(blob_path, std::ios::binary | std::ios::trunc);
+    corrupt << "not a valid pdf";
+  }
+
+  Core core(temp.path);
+  const json failed = core.call(
+      {{"op", "index_book_pages_step"}, {"documentId", id}, {"batchSize", 1}});
+  EXPECT_EQ(failed["status"], "failed");
+  EXPECT_EQ(failed["done"], false);
+  EXPECT_EQ(failed["indexedPages"], 0);
+
+  fs::remove(blob_path);
+  fs::rename(backup, blob_path);
+  const json recovered = core.call(
+      {{"op", "index_book_pages_step"}, {"documentId", id}, {"batchSize", 1}});
+  EXPECT_EQ(recovered["status"], "running");
+  EXPECT_EQ(recovered["indexedPages"], 1);
+  const json done = core.call(
+      {{"op", "index_book_pages_step"}, {"documentId", id}, {"batchSize", 1}});
+  EXPECT_EQ(done["status"], "done");
+  EXPECT_EQ(done["done"], true);
 }
 
 TEST(BookReader, StoredTextSearchWorksAfterIncrementalIndexing) {
