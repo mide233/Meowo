@@ -33,10 +33,7 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
 
   bool handleBack() {
     if (_globalSearchScope) {
-      setState(() {
-        _globalSearchScope = false;
-        _globalQuery = '';
-      });
+      _exitGlobalSearch();
       return true;
     }
     return switch (widget.workspace.homeSection) {
@@ -44,6 +41,12 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
       HomeSection.todo => _todoKey.currentState?.handleBack() ?? false,
       HomeSection.memo => _memoKey.currentState?.handleBack() ?? false,
     };
+  }
+
+  void _exitGlobalSearch() {
+    final section = widget.workspace.homeSection;
+    _dismissGlobalSearchPreservingQuery(_sharedSearch.text.trim());
+    _onSharedSearchChanged(section, _sharedSearch.text);
   }
 
   void _dismissGlobalSearchPreservingQuery(String query) {
@@ -573,10 +576,7 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
       canPop: !_globalSearchScope,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && _globalSearchScope) {
-          setState(() {
-            _globalSearchScope = false;
-            _globalQuery = '';
-          });
+          _exitGlobalSearch();
         }
       },
       child: ColoredBox(
