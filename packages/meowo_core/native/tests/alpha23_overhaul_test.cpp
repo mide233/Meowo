@@ -743,6 +743,7 @@ TEST(Alpha23, ImportMeowoPackageValidatesMigratesAndAssignsFreshId) {
       {{"op", "create_document"}, {"title", "Calculus Notes"}, {"kind", "paged"}});
   const std::string orig_id = created["document"]["id"];
   const std::string orig_page_id = created["pages"][0]["id"];
+  src_core.call({{"op", "toggle_favorite"}, {"id", orig_id}});
   const json orig_page = src_core.call(
       {{"op", "get_page"}, {"documentId", orig_id}, {"pageId", orig_page_id}});
   const std::string layer_id = orig_page["layers"][0]["id"];
@@ -781,6 +782,7 @@ TEST(Alpha23, ImportMeowoPackageValidatesMigratesAndAssignsFreshId) {
   EXPECT_EQ(imported["title"], "Calculus Notes");
   EXPECT_EQ(imported["kind"], "paged");
   EXPECT_EQ(imported["pages"], 1);
+  EXPECT_EQ(imported["favorite"], true);
 
   const json docs =
       dst_core.call({{"op", "list_documents"}, {"folderId", folder_id}});

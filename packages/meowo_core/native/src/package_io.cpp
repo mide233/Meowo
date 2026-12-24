@@ -754,6 +754,7 @@ json import_document_package(
   const std::string author = doc.value("author", "");
   const std::string orig_title = doc.value("originalTitle", "");
   const bool encrypted = doc.value("encrypted", false);
+  const bool favorite = doc.value("favorite", false);
   std::optional<std::string> outline_json;
   if (doc.contains("outline") && !doc["outline"].is_null()) {
     outline_json = doc["outline"].dump();
@@ -776,30 +777,31 @@ json import_document_package(
         "brushes_json, cover_json, book_format, source_blob, source_name, "
         "author, original_title, encrypted, page_count, outline_json, "
         "page_labels_json, hlc, local_seq, deleted_at) "
-        "VALUES(?, ?, ?, ?, 0, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+        "VALUES(?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
         "?, ?, ?, ?, NULL);");
     ins.bind_text_static(1, new_doc_id);
     ins.bind_text_static(2, title);
     ins.bind_text_static(3, kind);
     ins.bind_text_optional(4, folder_id);
-    ins.bind_int64(5, now);
+    ins.bind_int(5, favorite ? 1 : 0);
     ins.bind_int64(6, now);
+    ins.bind_int64(7, now);
     const std::string paper_s = paper.dump();
     const std::string brushes_s = brushes.dump();
-    ins.bind_text_static(7, paper_s);
-    ins.bind_text_static(8, brushes_s);
-    ins.bind_text_optional(9, cover_json);
-    ins.bind_text_optional(10, book_format);
-    ins.bind_text_optional(11, source_blob);
-    ins.bind_text_optional(12, source_name);
-    ins.bind_text_static(13, author);
-    ins.bind_text_static(14, orig_title);
-    ins.bind_int(15, encrypted ? 1 : 0);
-    ins.bind_int(16, static_cast<int>(pages.size()));
-    ins.bind_text_optional(17, outline_json);
-    ins.bind_text_optional(18, page_labels_json);
-    ins.bind_text_static(19, stamp.hlc);
-    ins.bind_int64(20, stamp.local_seq);
+    ins.bind_text_static(8, paper_s);
+    ins.bind_text_static(9, brushes_s);
+    ins.bind_text_optional(10, cover_json);
+    ins.bind_text_optional(11, book_format);
+    ins.bind_text_optional(12, source_blob);
+    ins.bind_text_optional(13, source_name);
+    ins.bind_text_static(14, author);
+    ins.bind_text_static(15, orig_title);
+    ins.bind_int(16, encrypted ? 1 : 0);
+    ins.bind_int(17, static_cast<int>(pages.size()));
+    ins.bind_text_optional(18, outline_json);
+    ins.bind_text_optional(19, page_labels_json);
+    ins.bind_text_static(20, stamp.hlc);
+    ins.bind_int64(21, stamp.local_seq);
     ins.step_done();
   }
 
@@ -1195,7 +1197,7 @@ json import_document_package(
       {"createdAt", now},
       {"updatedAt", now},
       {"folderId", folder_id ? json(*folder_id) : json(nullptr)},
-      {"favorite", false},
+      {"favorite", favorite},
       {"deletedAt", nullptr},
       {"lastOpened", nullptr},
       {"pageCount", kind == "outline" ? static_cast<int>(outline_page_count)
