@@ -34,6 +34,7 @@ class DocumentNavPanel extends StatelessWidget {
     this.onSelectOutlinePage,
     this.onJumpOutlineBlock,
     this.onOpenOutlineBacklink,
+    this.onToggleTodo,
     this.docked = false,
     this.active = true,
   });
@@ -48,6 +49,7 @@ class DocumentNavPanel extends StatelessWidget {
   final ValueChanged<String>? onSelectOutlinePage;
   final ValueChanged<int>? onJumpOutlineBlock;
   final void Function(String docId, String? outlinePageId)? onOpenOutlineBacklink;
+  final ValueChanged<TodoItemModel>? onToggleTodo;
   final bool docked;
   final bool active;
 
@@ -145,6 +147,7 @@ class DocumentNavPanel extends StatelessWidget {
         onOpenMemo: onOpenMemo,
         onOpenDocument: onOpenDocument,
         onOpenOutlineBacklink: onOpenOutlineBacklink,
+        onToggleTodo: onToggleTodo,
         keepOpenOnNavigate: docked,
       ),
     );
@@ -406,6 +409,7 @@ Future<int?> showDocumentNavigationSideSheet(
   ValueChanged<String>? onSelectOutlinePage,
   ValueChanged<int>? onJumpOutlineBlock,
   void Function(String docId, String? outlinePageId)? onOpenOutlineBacklink,
+  ValueChanged<TodoItemModel>? onToggleTodo,
 }) {
   final reduced = MeowoMotion.reduce(context);
   final isOutline = controller.meta.kind == DocumentKind.outline &&
@@ -441,6 +445,7 @@ Future<int?> showDocumentNavigationSideSheet(
           onSelectOutlinePage: onSelectOutlinePage,
           onJumpOutlineBlock: onJumpOutlineBlock,
           onOpenOutlineBacklink: onOpenOutlineBacklink,
+          onToggleTodo: onToggleTodo,
         );
       },
       transitionsBuilder: (dialogContext, animation, secondaryAnimation, child) {
@@ -477,6 +482,7 @@ class _ModalDocumentNavSheet extends StatefulWidget {
     this.onSelectOutlinePage,
     this.onJumpOutlineBlock,
     this.onOpenOutlineBacklink,
+    this.onToggleTodo,
   });
 
   final EditorController controller;
@@ -487,6 +493,7 @@ class _ModalDocumentNavSheet extends StatefulWidget {
   final ValueChanged<String>? onSelectOutlinePage;
   final ValueChanged<int>? onJumpOutlineBlock;
   final void Function(String docId, String? outlinePageId)? onOpenOutlineBacklink;
+  final ValueChanged<TodoItemModel>? onToggleTodo;
 
   @override
   State<_ModalDocumentNavSheet> createState() => _ModalDocumentNavSheetState();
@@ -529,6 +536,7 @@ class _ModalDocumentNavSheetState extends State<_ModalDocumentNavSheet> {
                 onSelectOutlinePage: widget.onSelectOutlinePage,
                 onJumpOutlineBlock: widget.onJumpOutlineBlock,
                 onOpenOutlineBacklink: widget.onOpenOutlineBacklink,
+                onToggleTodo: widget.onToggleTodo,
                 onTabChanged: (next) {
                   if (next != _tab) {
                     setState(() => _tab = next);

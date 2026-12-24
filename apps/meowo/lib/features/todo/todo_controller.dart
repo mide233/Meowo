@@ -479,9 +479,14 @@ class TodoController extends ChangeNotifier {
       for (final id in ids) {
         final existing = itemById(id);
         if (existing != null && existing.completed == completed) continue;
+        final stampMyDay =
+            completed &&
+            filter == TodoSmartFilter.myDay &&
+            (existing == null || !existing.isInMyDay(today));
         repository.updateTodoItem(
           id: id,
           completed: completed,
+          myDayDate: stampMyDay ? today : null,
           today: today,
         );
         mutated = true;

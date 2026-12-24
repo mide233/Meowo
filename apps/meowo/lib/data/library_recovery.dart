@@ -59,21 +59,34 @@ Future<int> exportLibraryDirectoryToTarGz({
     await sink.flush();
     await sink.close();
     sink = null;
-    if (await targetFile.exists()) {
-      final targetType = FileSystemEntity.typeSync(
-        targetPath,
-        followLinks: false,
+    final targetType = await FileSystemEntity.type(
+      targetPath,
+      followLinks: false,
+    );
+    if (targetType == FileSystemEntityType.notFound) {
+      await tempFile.rename(targetPath);
+    } else if (targetType == FileSystemEntityType.file) {
+      final backup = File(
+        '$targetPath.bak-${DateTime.now().microsecondsSinceEpoch}',
       );
-      if (targetType == FileSystemEntityType.file) {
-        await targetFile.delete();
-      } else {
-        throw FileSystemException(
-          'Export destination is not a regular file.',
-          targetPath,
-        );
+      await targetFile.rename(backup.path);
+      try {
+        await tempFile.rename(targetPath);
+        try {
+          await backup.delete();
+        } catch (_) {}
+      } catch (_) {
+        try {
+          await backup.rename(targetPath);
+        } catch (_) {}
+        rethrow;
       }
+    } else {
+      throw FileSystemException(
+        'Export destination is not a regular file.',
+        targetPath,
+      );
     }
-    await tempFile.rename(targetPath);
     completed = true;
     return entries.length;
   } finally {

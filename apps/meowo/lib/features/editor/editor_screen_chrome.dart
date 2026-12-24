@@ -372,6 +372,9 @@ extension _EditorScreenChrome on EditorScreenState {
               onOpenOutlineBacklink: (docId, outlinePageId) => unawaited(
                 _openBacklinkDocument(docId, outlinePageId: outlinePageId),
               ),
+              onToggleTodo: (todo) {
+                widget.workspace.todoController.toggleCompleted(todo);
+              },
               onClose: () => _setState(() {
                 _navPanelUserToggled = true;
                 _navPanelOpen = false;

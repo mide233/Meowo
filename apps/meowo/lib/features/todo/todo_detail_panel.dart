@@ -828,9 +828,9 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                         );
                         if (ok != true || !mounted) return;
                         _runSafely(() {
+                          widget.controller.deleteTask(item.id);
                           _saveDebounce?.cancel();
                           _deleted = true;
-                          widget.controller.deleteTask(item.id);
                           widget.onClose();
                         });
                       },

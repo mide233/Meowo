@@ -21,6 +21,7 @@ class BacklinksInspectorTab extends StatefulWidget {
     this.onOpenMemo,
     this.onOpenDocument,
     this.onOpenOutlineBacklink,
+    this.onToggleTodo,
     this.keepOpenOnNavigate = false,
   });
 
@@ -30,6 +31,7 @@ class BacklinksInspectorTab extends StatefulWidget {
   final ValueChanged<String>? onOpenDocument;
   final void Function(String docId, String? outlinePageId)?
       onOpenOutlineBacklink;
+  final ValueChanged<TodoItemModel>? onToggleTodo;
   final bool keepOpenOnNavigate;
 
   @override
@@ -134,10 +136,15 @@ class _BacklinksInspectorTabState extends State<BacklinksInspectorTab> {
     if (controller.readOnly) return;
     unawaited(HapticFeedback.selectionClick());
     try {
-      controller.repository.updateTodoItem(
-        id: todo.id,
-        completed: !todo.completed,
-      );
+      final onToggleTodo = widget.onToggleTodo;
+      if (onToggleTodo != null) {
+        onToggleTodo(todo);
+      } else {
+        controller.repository.updateTodoItem(
+          id: todo.id,
+          completed: !todo.completed,
+        );
+      }
       await _reload();
     } catch (e) {
       if (!mounted) return;

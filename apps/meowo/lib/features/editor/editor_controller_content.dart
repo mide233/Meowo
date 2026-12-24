@@ -899,6 +899,61 @@ extension _EditorControllerContent on EditorController {
     return true;
   }
 
+  List<PageLayer> _duplicatePageLayers(PageModel page) {
+    final idMap = <String, String>{};
+    final clonedLayers = <PageLayer>[];
+    for (final layer in page.layers) {
+      final elements = <CanvasElement>[];
+      for (final element in layer.elements) {
+        final cloned = _cloneWithNewId(element);
+        idMap[element.id] = cloned.id;
+        elements.add(cloned);
+      }
+      clonedLayers.add(
+        PageLayer(
+          id: IdGenerator.next(),
+          index: layer.index,
+          name: layer.name,
+          visible: layer.visible,
+          locked: layer.locked,
+          opacity: layer.opacity,
+          elements: elements,
+        ),
+      );
+    }
+    return [
+      for (var i = 0; i < page.layers.length; i++)
+        PageLayer(
+          id: clonedLayers[i].id,
+          index: clonedLayers[i].index,
+          name: clonedLayers[i].name,
+          visible: clonedLayers[i].visible,
+          locked: clonedLayers[i].locked,
+          opacity: clonedLayers[i].opacity,
+          elements: [
+            for (var j = 0; j < page.layers[i].elements.length; j++)
+              _remapDuplicatedConnector(
+                page.layers[i].elements[j],
+                clonedLayers[i].elements[j],
+                idMap,
+              ),
+          ],
+        ),
+    ];
+  }
+
+  CanvasElement _remapDuplicatedConnector(
+    CanvasElement original,
+    CanvasElement cloned,
+    Map<String, String> idMap,
+  ) {
+    if (original is! StrokeElement || cloned is! StrokeElement) return cloned;
+    final from = idMap[original.fromElementId];
+    final to = idMap[original.toElementId];
+    if (from == null || to == null) return cloned;
+    return cloned.copyWith(fromElementId: from, toElementId: to);
+  }
+
   bool _duplicateCurrentPageImpl() {
     if (!_requireWritable()) return false;
     final current = _page;
@@ -931,18 +986,7 @@ extension _EditorControllerContent on EditorController {
       textContent: page.textContent,
       margins: page.margins,
       title: page.title,
-      layers: [
-        for (final layer in page.layers)
-          PageLayer(
-            id: IdGenerator.next(),
-            index: layer.index,
-            name: layer.name,
-            visible: layer.visible,
-            locked: layer.locked,
-            opacity: layer.opacity,
-            elements: [for (final element in layer.elements) _cloneWithNewId(element)],
-          ),
-      ],
+      layers: _duplicatePageLayers(page),
     );
     _applyPageInsertion(
       beforePages: beforePages,

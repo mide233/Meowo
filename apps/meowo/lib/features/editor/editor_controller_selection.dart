@@ -997,6 +997,7 @@ extension _EditorControllerSelection on EditorController {
           align: element.align,
           rotation: element.rotation,
           opacity: element.opacity,
+          cardTint: element.cardTint,
         );
       case ImageElement():
         return ImageElement(
