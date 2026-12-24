@@ -33,6 +33,8 @@ class OutlineSidebar extends StatefulWidget {
 
 class _OutlineSidebarState extends State<OutlineSidebar> {
   final Set<String> _expandedIds = {};
+  List<OutlinePageSummary>? _branchSource;
+  Map<String, OutlinePageSummary> _branchById = const {};
   bool _showTemplates = false;
   bool _showArchived = false;
   bool _showTrash = false;
@@ -759,8 +761,17 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
     ];
   }
 
+  Map<String, OutlinePageSummary> _branchLookup() {
+    final pages = widget.controller.allPages;
+    if (!identical(pages, _branchSource)) {
+      _branchSource = pages;
+      _branchById = {for (final page in pages) page.id: page};
+    }
+    return _branchById;
+  }
+
   bool _branchContains(String pageId, String ancestorId) {
-    final byId = {for (final page in widget.controller.allPages) page.id: page};
+    final byId = _branchLookup();
     String? current = pageId;
     var guard = 0;
     while (current != null && guard++ < 1024) {
