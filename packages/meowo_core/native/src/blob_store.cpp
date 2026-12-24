@@ -128,9 +128,18 @@ BlobRecord BlobStore::upsert_blob_row(Database& db, const std::string& sha256,
   return rec;
 }
 
+BlobStore::PublishRollback::~PublishRollback() {
+  for (const auto& path : paths_) remove_path_quietly(path);
+}
+
+void BlobStore::PublishRollback::track(const fs::path& path) {
+  paths_.push_back(path);
+}
+
 BlobRecord BlobStore::put_file(Database& db, const fs::path& source,
                                const std::string& mime,
-                               const std::string& kind, bool pinned) {
+                               const std::string& kind, bool pinned,
+                               PublishRollback* rollback) {
   if (!is_valid_kind(kind)) {
     throw CoreError("bad_request", "Unknown blob kind: " + kind);
   }
@@ -190,14 +199,15 @@ BlobRecord BlobStore::put_file(Database& db, const fs::path& source,
 
   const std::string sha256 = hasher.final_hex();
   BlobRecord rec = adopt_temp_file(db, temp_path, sha256, copied, mime, kind,
-                                   pinned);
+                                   pinned, rollback);
   guard.release();
   return rec;
 }
 
 BlobRecord BlobStore::put_bytes(Database& db, const void* data, size_t size,
                                 const std::string& mime,
-                                const std::string& kind, bool pinned) {
+                                const std::string& kind, bool pinned,
+                                PublishRollback* rollback) {
   if (!is_valid_kind(kind)) {
     throw CoreError("bad_request", "Unknown blob kind: " + kind);
   }
@@ -234,7 +244,7 @@ BlobRecord BlobStore::put_bytes(Database& db, const void* data, size_t size,
 
   BlobRecord rec = adopt_temp_file(db, temp_path, sha256,
                                    static_cast<int64_t>(size), mime, kind,
-                                   pinned);
+                                   pinned, rollback);
   guard.release();
   return rec;
 }
@@ -265,7 +275,8 @@ BlobRecord BlobStore::register_local_blob(Database& db,
 BlobRecord BlobStore::adopt_temp_file(Database& db, const fs::path& temp_file,
                                       const std::string& sha256, int64_t size,
                                       const std::string& mime,
-                                      const std::string& kind, bool pinned) {
+                                      const std::string& kind, bool pinned,
+                                      PublishRollback* rollback) {
   if (!Sha256::is_valid_hex(sha256)) {
     throw CoreError("bad_request", "Invalid SHA-256 hash");
   }
@@ -278,6 +289,7 @@ BlobRecord BlobStore::adopt_temp_file(Database& db, const fs::path& temp_file,
   }
   std::string err;
   bool deduplicated = false;
+  bool published_target = false;
 
   if (file_matches_sha256(target, size, sha256)) {
     remove_path_quietly(temp_file);
@@ -298,13 +310,17 @@ BlobRecord BlobStore::adopt_temp_file(Database& db, const fs::path& temp_file,
           throw CoreError("storage_failed",
                           "Unable to publish blob file: " + err);
         }
+        published_target = true;
       }
     } else if (pub != PublishStatus::kOk) {
       remove_path_quietly(temp_file);
       throw CoreError("storage_failed", "Unable to publish blob file: " + err);
+    } else {
+      published_target = true;
     }
   }
 
+  if (published_target && rollback) rollback->track(target);
   return upsert_blob_row(db, sha256, size, mime, kind, pinned, deduplicated);
 }
 

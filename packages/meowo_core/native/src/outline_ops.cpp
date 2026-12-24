@@ -1729,6 +1729,7 @@ json Workspace::import_outline_markdown_tree(const json& request) {
   const std::string clean_doc_title = validate_outline_title(doc_title);
 
   Transaction tx(*db_);
+  BlobStore::PublishRollback blob_rollback;
   if (doc_id.empty()) {
     const int64_t now = now_ms();
     const SyncStamp stamp = next_sync_stamp(*db_, sync_, now);
@@ -1825,8 +1826,8 @@ json Workspace::import_outline_markdown_tree(const json& request) {
             const std::string mime = mime_for_ext(ext);
             const std::string bkind = blob_kind_for_mime(mime);
             try {
-              const BlobRecord rec =
-                  blobs_.put_file(*db_, cand, mime, bkind, false);
+              const BlobRecord rec = blobs_.put_file(
+                  *db_, cand, mime, bkind, false, &blob_rollback);
               sha = rec.sha256;
               local_file_to_sha[key] = sha;
               if (!rec.deduplicated) ++imported_blobs;
@@ -1979,6 +1980,7 @@ json Workspace::import_outline_markdown_tree(const json& request) {
   walk(source_dir, std::nullopt, 0);
   refresh_outline_doc_stats(*db_, sync_, doc_id, now_ms());
   tx.commit();
+  blob_rollback.disarm();
 
   json doc_meta;
   {

@@ -2545,8 +2545,12 @@ json Workspace::add_asset_file(const json& request) {
     kind = BlobStore::infer_kind(mime, name);
   }
   Transaction tx(*db_);
-  const BlobRecord rec = blobs_.put_file(*db_, fs::path(source), mime, kind);
+  BlobStore::PublishRollback blob_rollback;
+  const BlobRecord rec =
+      blobs_.put_file(*db_, fs::path(source), mime, kind, false,
+                      &blob_rollback);
   tx.commit();
+  blob_rollback.disarm();
   return json{
       {"id", rec.sha256},
       {"sha256", rec.sha256},

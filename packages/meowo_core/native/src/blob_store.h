@@ -51,21 +51,38 @@ class BlobStore {
   // Streams |source| in 1 MiB chunks to tmp/, computes SHA-256, deduplicates or
   // atomically publishes into blobs/, and upserts the `blobs` row in |db|.
   // Caller may wrap in an active Transaction or let this run standalone.
+  // Tracks newly created blob files so callers can remove them on rollback.
+  class PublishRollback {
+   public:
+    PublishRollback() = default;
+    ~PublishRollback();
+    PublishRollback(const PublishRollback&) = delete;
+    PublishRollback& operator=(const PublishRollback&) = delete;
+    void track(const std::filesystem::path& path);
+    void disarm() { paths_.clear(); }
+
+   private:
+    std::vector<std::filesystem::path> paths_;
+  };
+
   BlobRecord put_file(Database& db, const std::filesystem::path& source,
                       const std::string& mime, const std::string& kind,
-                      bool pinned = false);
+                      bool pinned = false,
+                      PublishRollback* rollback = nullptr);
 
   // Writes an in-memory buffer into the content-addressed blob store.
   BlobRecord put_bytes(Database& db, const void* data, size_t size,
                        const std::string& mime, const std::string& kind,
-                       bool pinned = false);
+                       bool pinned = false,
+                       PublishRollback* rollback = nullptr);
 
   // Registers an existing file already verified at |sha256| (e.g. during ZIP
   // restore/import) without re-copying when already in blobs/.
   BlobRecord adopt_temp_file(Database& db, const std::filesystem::path& temp_file,
                              const std::string& sha256, int64_t size,
                              const std::string& mime, const std::string& kind,
-                             bool pinned = false);
+                             bool pinned = false,
+                             PublishRollback* rollback = nullptr);
 
   // Registers an existing local blob file already verified at |sha256| without
   // touching it (used when an imported package references a local blob).

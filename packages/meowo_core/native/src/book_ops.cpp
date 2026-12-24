@@ -372,7 +372,9 @@ json Workspace::import_book(const json& request) {
   const json brushes = default_brushes();
 
   Transaction tx(*db_);
-  const BlobRecord blob = blobs_.put_file(*db_, src_path, mime, blob_kind, true);
+  BlobStore::PublishRollback blob_rollback;
+  const BlobRecord blob =
+      blobs_.put_file(*db_, src_path, mime, blob_kind, true, &blob_rollback);
   const SyncStamp stamp = next_sync_stamp(*db_, sync_, now);
 
   {
@@ -477,6 +479,7 @@ json Workspace::import_book(const json& request) {
   }
   upsert_fts_row(*db_, "doc_meta", doc_id, doc_id, std::nullopt, fts_meta);
   tx.commit();
+  blob_rollback.disarm();
 
   // Keep user-supplied password in RAM for the current session only.
   if (inspected.encrypted && !password.empty()) {
