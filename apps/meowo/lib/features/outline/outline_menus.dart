@@ -426,83 +426,91 @@ class OutlineFormatToolbar extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Container(
-      height: 42,
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLow,
         border: Border(
           top: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.45)),
         ),
       ),
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 6),
-        children: [
-          _ToolBtn(
-            icon: Icons.add_circle_outline_rounded,
-            tooltip: zh ? '插入块 (/)' : 'Insert block (/)',
-            onPressed: onInsertSlash,
+      child: SafeArea(
+        top: false,
+        left: false,
+        right: false,
+        bottom: true,
+        child: SizedBox(
+          height: 41,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            children: [
+              _ToolBtn(
+                icon: Icons.add_circle_outline_rounded,
+                tooltip: zh ? '插入块 (/)' : 'Insert block (/)',
+                onPressed: onInsertSlash,
+              ),
+              _ToolBtn(
+                icon: Icons.title_rounded,
+                tooltip: zh ? '块类型' : 'Block type',
+                onPressed: onPickBlockType,
+              ),
+              _ToolBtn(
+                icon: Icons.format_bold_rounded,
+                tooltip: zh ? '加粗' : 'Bold',
+                onPressed: () => onFormatMarker('**'),
+              ),
+              _ToolBtn(
+                icon: Icons.format_italic_rounded,
+                tooltip: zh ? '斜体' : 'Italic',
+                onPressed: () => onFormatMarker('*'),
+              ),
+              _ToolBtn(
+                icon: Icons.format_strikethrough_rounded,
+                tooltip: zh ? '删除线' : 'Strikethrough',
+                onPressed: () => onFormatMarker('~~'),
+              ),
+              _ToolBtn(
+                icon: Icons.highlight_rounded,
+                tooltip: zh ? '高亮' : 'Highlight',
+                onPressed: () => onFormatMarker('=='),
+              ),
+              _ToolBtn(
+                icon: Icons.code_rounded,
+                tooltip: zh ? '行内代码' : 'Inline code',
+                onPressed: () => onFormatMarker('`'),
+              ),
+              _ToolBtn(
+                icon: Icons.functions_rounded,
+                tooltip: zh ? '行内公式' : 'Inline math',
+                onPressed: () => onFormatMarker(r'$'),
+              ),
+              _ToolBtn(
+                icon: Icons.link_rounded,
+                tooltip: zh ? '插入链接' : 'Insert link',
+                onPressed: onInsertLink,
+              ),
+              _ToolBtn(
+                icon: Icons.format_indent_decrease_rounded,
+                tooltip: zh ? '减少缩进' : 'Outdent',
+                onPressed: onOutdent,
+              ),
+              _ToolBtn(
+                icon: Icons.format_indent_increase_rounded,
+                tooltip: zh ? '增加缩进' : 'Indent',
+                onPressed: onIndent,
+              ),
+              _ToolBtn(
+                icon: Icons.undo_rounded,
+                tooltip: zh ? '撤销' : 'Undo',
+                onPressed: canUndo ? onUndo : null,
+              ),
+              _ToolBtn(
+                icon: Icons.redo_rounded,
+                tooltip: zh ? '重做' : 'Redo',
+                onPressed: canRedo ? onRedo : null,
+              ),
+            ],
           ),
-          _ToolBtn(
-            icon: Icons.title_rounded,
-            tooltip: zh ? '块类型' : 'Block type',
-            onPressed: onPickBlockType,
-          ),
-          _ToolBtn(
-            icon: Icons.format_bold_rounded,
-            tooltip: zh ? '加粗' : 'Bold',
-            onPressed: () => onFormatMarker('**'),
-          ),
-          _ToolBtn(
-            icon: Icons.format_italic_rounded,
-            tooltip: zh ? '斜体' : 'Italic',
-            onPressed: () => onFormatMarker('*'),
-          ),
-          _ToolBtn(
-            icon: Icons.format_strikethrough_rounded,
-            tooltip: zh ? '删除线' : 'Strikethrough',
-            onPressed: () => onFormatMarker('~~'),
-          ),
-          _ToolBtn(
-            icon: Icons.highlight_rounded,
-            tooltip: zh ? '高亮' : 'Highlight',
-            onPressed: () => onFormatMarker('=='),
-          ),
-          _ToolBtn(
-            icon: Icons.code_rounded,
-            tooltip: zh ? '行内代码' : 'Inline code',
-            onPressed: () => onFormatMarker('`'),
-          ),
-          _ToolBtn(
-            icon: Icons.functions_rounded,
-            tooltip: zh ? '行内公式' : 'Inline math',
-            onPressed: () => onFormatMarker(r'$'),
-          ),
-          _ToolBtn(
-            icon: Icons.link_rounded,
-            tooltip: zh ? '插入链接' : 'Insert link',
-            onPressed: onInsertLink,
-          ),
-          _ToolBtn(
-            icon: Icons.format_indent_decrease_rounded,
-            tooltip: zh ? '减少缩进' : 'Outdent',
-            onPressed: onOutdent,
-          ),
-          _ToolBtn(
-            icon: Icons.format_indent_increase_rounded,
-            tooltip: zh ? '增加缩进' : 'Indent',
-            onPressed: onIndent,
-          ),
-          _ToolBtn(
-            icon: Icons.undo_rounded,
-            tooltip: zh ? '撤销' : 'Undo',
-            onPressed: canUndo ? onUndo : null,
-          ),
-          _ToolBtn(
-            icon: Icons.redo_rounded,
-            tooltip: zh ? '重做' : 'Redo',
-            onPressed: canRedo ? onRedo : null,
-          ),
-        ],
+        ),
       ),
     );
   }

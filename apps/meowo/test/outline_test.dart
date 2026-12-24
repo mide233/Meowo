@@ -436,5 +436,58 @@ final greeting = 'hello';
       expect(tester.takeException(), isNull);
       editorCtrl.dispose();
     });
+
+    testWidgets('format toolbar sits flush above soft keyboard inside outer Scaffold', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final opened = repo.createDocument(
+        title: 'Keyboard Wiki',
+        kind: DocumentKind.outline,
+      );
+      final editorCtrl = EditorController(
+        repository: repo,
+        opened: opened,
+        readOnly: false,
+      );
+      final ctrl = editorCtrl.outlineController!;
+      await tester.runAsync(() async {
+        await ctrl.initialize();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: MeowoTheme.light(),
+          locale: const Locale('zh'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(360, 800),
+              viewInsets: EdgeInsets.only(bottom: 300),
+            ),
+            child: Scaffold(
+              body: OutlineScreen(
+                editorController: editorCtrl,
+                controller: ctrl,
+                workspace: workspace,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final toolbarFinder = find.byType(OutlineFormatToolbar);
+      expect(toolbarFinder, findsOneWidget);
+      expect(tester.getBottomLeft(toolbarFinder).dy, 500.0);
+      expect(tester.getSize(toolbarFinder).height, 42.0);
+      expect(tester.takeException(), isNull);
+      editorCtrl.dispose();
+    });
   });
 }

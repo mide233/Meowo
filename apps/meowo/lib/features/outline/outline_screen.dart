@@ -495,10 +495,10 @@ class OutlineScreenState extends State<OutlineScreen> {
                 )
               : const SizedBox.shrink();
 
-          return Scaffold(
-            backgroundColor: MeowoSurface.pageColor(scheme),
-            body: SafeArea(
-              bottom: true,
+          return Material(
+            color: MeowoSurface.pageColor(scheme),
+            child: SafeArea(
+              bottom: false,
               child: Column(
                 children: [
                   if (widget.leadingTabsSlot != null) widget.leadingTabsSlot!,
