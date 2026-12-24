@@ -51,7 +51,7 @@ class MeowoRichMarkdownView extends StatelessWidget {
   }
 
   static final RegExp _kInteractiveTaskRe = RegExp(
-    r'^[ \t]*[-*+][ \t]+\[[ xX]\][ \t]',
+    r'^[ \t]*(?:>[ \t]*)*(?:[-*+]|\d+[.)])[ \t]+\[[ xX]\][ \t]',
     multiLine: true,
   );
   static const int _kSegmentCacheCapacity = 128;
@@ -460,7 +460,9 @@ final class _TaskLineSegment extends _RichSegment {
 
 final RegExp _kRichFenceOpenRe = RegExp(r'^[ \t]{0,3}(`{3,}|~{3,})');
 final RegExp _kRichFenceCloseRe = RegExp(r'^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$');
-final RegExp _kRichTaskRe = RegExp(r'^([ \t]*[-*+][ \t]+)\[([ xX])\]([ \t]+.*)$');
+final RegExp _kRichTaskRe = RegExp(
+  r'^([ \t]*(?:>[ \t]*)*(?:[-*+]|\d+[.)])[ \t]+)\[([ xX])\]([ \t]+.*)$',
+);
 
 String _toggleTaskAtExactLine(String raw, int lineIndex) {
   final lines = raw.split('\n');

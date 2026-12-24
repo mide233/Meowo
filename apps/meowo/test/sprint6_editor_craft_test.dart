@@ -210,7 +210,7 @@ void main() {
 
   group('Sprint 6 Unified 2D LaTeX Rich Markdown & Memo Sketch', () {
     testWidgets('MeowoRichMarkdownView renders 2D LaTeX display blocks and toggles interactive checkboxes', (tester) async {
-      var latest = '# Formulas\n\n\$\$\n\\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\n\$\$\n\n- [ ] Review proof\n- [x] Done step\n';
+      var latest = '# Formulas\n\n\$\$\n\\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\n\$\$\n\n- [ ] Review proof\n- [x] Done step\n1. [ ] Numbered step\n';
       await tester.pumpWidget(
         _wrapApp(
           StatefulBuilder(
@@ -229,11 +229,17 @@ void main() {
       expect(find.byType(MathBoxWidget), findsOneWidget);
       expect(find.byKey(const ValueKey('rich-md-task-0')), findsOneWidget);
       expect(find.byKey(const ValueKey('rich-md-task-1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('rich-md-task-2')), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('rich-md-task-0')));
       await tester.pump();
       expect(latest, contains('- [x] Review proof'));
       expect(latest, contains('- [x] Done step'));
+      expect(latest, contains('1. [ ] Numbered step'));
+
+      await tester.tap(find.byKey(const ValueKey('rich-md-task-2')));
+      await tester.pump();
+      expect(latest, contains('1. [x] Numbered step'));
     });
 
     testWidgets('showMemoSketchSheet draws strokes and exports a PNG PickedFile', (tester) async {
