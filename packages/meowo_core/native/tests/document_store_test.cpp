@@ -781,3 +781,59 @@ TEST(DocumentStore, ClearsStrokePointsOnSoftDeleteAndStaleIndexesOnTypeChange) {
   EXPECT_EQ(points_type("stroke-del"), SQLITE_NULL);
   sqlite3_close(db);
 }
+
+TEST(DocumentStore, RejectsCrossDocumentPageLayerAndElementIds) {
+  TempDir dir;
+  Core core(dir.path);
+  const json doc_a = create_paged(core, "Doc A");
+  const json doc_b = create_paged(core, "Doc B");
+  const std::string a_id = doc_a["document"]["id"];
+  const std::string b_id = doc_b["document"]["id"];
+  const std::string page_a = doc_a["pages"][0]["id"];
+  const std::string page_b = doc_b["pages"][0]["id"];
+  const json loaded_a = core.call({{"op", "get_page"}, {"documentId", a_id}, {"pageId", page_a}});
+  const json loaded_b = core.call({{"op", "get_page"}, {"documentId", b_id}, {"pageId", page_b}});
+  const std::string layer_a = loaded_a["layers"][0]["id"];
+  const std::string layer_b = loaded_b["layers"][0]["id"];
+
+  const json stroke_data{{"id", "shared-elem"}, {"type", "stroke"},
+                         {"color", "#112233"}, {"width", 2.0},
+                         {"highlighter", false}, {"opacity", 1.0},
+                         {"points", json::array({json::array({1.0, 2.0, 0.5}),
+                                                json::array({3.0, 4.0, 1.0})})}};
+  core.call({{"op", "save_document"}, {"documentId", a_id},
+             {"upsertElements", json::array({json{
+                  {"id", "shared-elem"}, {"layerId", layer_a}, {"index", 0},
+                  {"data", stroke_data}}})}});
+
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "save_document"}, {"documentId", b_id},
+                 {"upsertPages", json::array({json{
+                      {"id", page_a}, {"index", 0}, {"width", 100.0},
+                      {"height", 100.0}, {"background", "blank"},
+                      {"isNotePage", false}}})}}),
+      "bad_request");
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "save_document"}, {"documentId", b_id},
+                 {"upsertLayers", json::array({json{
+                      {"id", layer_a}, {"pageId", page_b}, {"index", 0}}})}}),
+      "bad_request");
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "save_document"}, {"documentId", b_id},
+                 {"upsertElements", json::array({json{
+                      {"id", "shared-elem"}, {"layerId", layer_b}, {"index", 0},
+                      {"data", stroke_data}}})}}),
+      "bad_request");
+
+  const json after_a = core.call({{"op", "get_page"}, {"documentId", a_id}, {"pageId", page_a}});
+  ASSERT_EQ(after_a["layers"].size(), 1u);
+  EXPECT_EQ(after_a["layers"][0]["id"], layer_a);
+  ASSERT_EQ(after_a["layers"][0]["elements"].size(), 1u);
+  EXPECT_EQ(after_a["layers"][0]["elements"][0]["id"], "shared-elem");
+  EXPECT_EQ(after_a["layers"][0]["elements"][0]["width"], 2.0);
+
+  const json after_b = core.call({{"op", "get_page"}, {"documentId", b_id}, {"pageId", page_b}});
+  ASSERT_EQ(after_b["layers"].size(), 1u);
+  EXPECT_EQ(after_b["layers"][0]["id"], layer_b);
+  EXPECT_EQ(after_b["layers"][0]["elements"].size(), 0u);
+}

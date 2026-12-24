@@ -811,6 +811,14 @@ void insert_page_in_tx(Database& db, const std::string& document_id,
           ? sanitize_page_title(page["title"].get<std::string>())
           : std::string();
 
+  {
+    Statement existing(db, "SELECT document_id FROM pages WHERE id = ? LIMIT 1;");
+    existing.bind_text_static(1, id);
+    if (existing.step_row() && existing.column_text(0) != document_id) {
+      throw CoreError("bad_request", "Page belongs to another document");
+    }
+  }
+
   Statement stmt(
       db,
       "INSERT INTO pages(id, document_id, sort_key, page_index, width, height, "
@@ -898,6 +906,13 @@ void insert_layer_in_tx(Database& db, const std::string& document_id,
       throw CoreError("bad_request", "Layer references a missing page");
     }
   }
+  {
+    Statement existing(db, "SELECT document_id FROM layers WHERE id = ? LIMIT 1;");
+    existing.bind_text_static(1, id);
+    if (existing.step_row() && existing.column_text(0) != document_id) {
+      throw CoreError("bad_request", "Layer belongs to another document");
+    }
+  }
   Statement stmt(
       db,
       "INSERT INTO layers(id, page_id, document_id, sort_key, layer_index, "
@@ -973,6 +988,14 @@ void insert_element_in_tx(
 
   const std::string plain_text = extract_element_plain_text(type, data);
   const auto blob_sha = extract_element_blob_sha256(db, type, data);
+
+  {
+    Statement existing(db, "SELECT document_id FROM elements WHERE id = ? LIMIT 1;");
+    existing.bind_text_static(1, id);
+    if (existing.step_row() && existing.column_text(0) != document_id) {
+      throw CoreError("bad_request", "Element belongs to another document");
+    }
+  }
 
   Statement stmt(
       db,
@@ -1912,6 +1935,8 @@ SaveDocumentResult save_document_in_db(
           db,
           "SELECT layer_id, kind, element_index FROM elements "
           "WHERE id = ? AND document_id = ? AND deleted_at IS NULL LIMIT 1;");
+      Statement elem_owner(
+          db, "SELECT document_id FROM elements WHERE id = ? LIMIT 1;");
       Statement upsert_elem(
           db,
           "INSERT INTO elements(id, layer_id, page_id, document_id, sort_key, "
@@ -1952,6 +1977,11 @@ SaveDocumentResult save_document_in_db(
           throw CoreError("bad_request", "Element id mismatch");
         }
         validate_element_payload(data);
+        elem_owner.reset();
+        elem_owner.bind_text_static(1, id);
+        if (elem_owner.step_row() && elem_owner.column_text(0) != document_id) {
+          throw CoreError("bad_request", "Element belongs to another document");
+        }
 
         // Resolve layer_id -> (page_id, page_index, next_append_index) via O(log N) MAX.
         auto lcit = layer_cache.find(layer_id);
