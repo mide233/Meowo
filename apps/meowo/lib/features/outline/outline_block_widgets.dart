@@ -251,7 +251,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
           MeowoAnchoredMenuButton<String>(
             padding: EdgeInsets.zero,
             iconSize: MeowoIconSize.xs,
-            iconConstraints: const BoxConstraints(minWidth: 22, minHeight: 28),
+            iconConstraints: const BoxConstraints(minWidth: 30, minHeight: 32),
             tooltip: l10n.outlineBlockActions,
             onSelected: (v) {
               switch (v) {
@@ -354,8 +354,9 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
               child: Semantics(
                 button: true,
                 label: l10n.outlineDragHandle,
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 4, left: 2),
+                child: SizedBox(
+                  width: 14,
+                  height: 32,
                   child: Icon(
                     Icons.drag_indicator_rounded,
                     size: MeowoIconSize.xs,

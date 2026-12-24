@@ -550,25 +550,36 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
           child: Row(
             children: [
               SizedBox(
-                width: 24,
-                height: 24,
+                width: 28,
+                height: 28,
                 child: hasChildren
-                    ? InkWell(
-                        borderRadius: BorderRadius.circular(MeowoRadius.xs),
-                        onTap: () => setState(() {
-                          if (!_expandedIds.remove(p.id)) {
-                            _expandedIds.add(p.id);
-                          }
-                        }),
-                        child: AnimatedRotation(
-                          turns: expanded ? 0.25 : 0.0,
-                          duration: MeowoMotion.reduce(context)
-                              ? Duration.zero
-                              : MeowoMotion.enterFast,
-                          child: Icon(
-                            Icons.chevron_right_rounded,
-                            size: MeowoIconSize.xs,
-                            color: scheme.onSurfaceVariant,
+                    ? Tooltip(
+                        message: expanded
+                            ? l10n.outlineCollapse
+                            : l10n.outlineExpand,
+                        child: Semantics(
+                          button: true,
+                          label: expanded
+                              ? l10n.outlineCollapse
+                              : l10n.outlineExpand,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(MeowoRadius.xs),
+                            onTap: () => setState(() {
+                              if (!_expandedIds.remove(p.id)) {
+                                _expandedIds.add(p.id);
+                              }
+                            }),
+                            child: AnimatedRotation(
+                              turns: expanded ? 0.25 : 0.0,
+                              duration: MeowoMotion.reduce(context)
+                                  ? Duration.zero
+                                  : MeowoMotion.enterFast,
+                              child: Icon(
+                                Icons.chevron_right_rounded,
+                                size: MeowoIconSize.xs,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
                           ),
                         ),
                       )
@@ -599,27 +610,36 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
                 ),
               ),
               if (!ctrl.readOnly) ...[
-                InkWell(
-                  borderRadius: BorderRadius.circular(MeowoRadius.xs),
-                  onTap: () {
-                    _expandedIds.add(p.id);
-                    widget.onCreatePage(parentId: p.id);
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: Icon(
-                      Icons.add_rounded,
-                      size: MeowoIconSize.xs,
-                      color: scheme.onSurfaceVariant.withValues(alpha: 0.72),
+                Tooltip(
+                  message: l10n.outlineNewSubPage,
+                  child: Semantics(
+                    button: true,
+                    label: l10n.outlineNewSubPage,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(MeowoRadius.xs),
+                      onTap: () {
+                        _expandedIds.add(p.id);
+                        widget.onCreatePage(parentId: p.id);
+                      },
+                      child: SizedBox(
+                        width: 28,
+                        height: 28,
+                        child: Icon(
+                          Icons.add_rounded,
+                          size: MeowoIconSize.xs,
+                          color: scheme.onSurfaceVariant.withValues(alpha: 0.72),
+                        ),
+                      ),
                     ),
                   ),
                 ),
                 MeowoAnchoredMenuButton<String>(
                   padding: EdgeInsets.zero,
                   iconSize: MeowoIconSize.xs,
+                  tooltip: l10n.more,
                   iconConstraints: const BoxConstraints(
-                    minWidth: 28,
-                    minHeight: 28,
+                    minWidth: 32,
+                    minHeight: 32,
                   ),
                   icon: Icon(
                     Icons.more_horiz_rounded,
