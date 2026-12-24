@@ -1,18 +1,18 @@
 import 'dart:io';
 
 import '../core/ids.dart';
+import 'export_target.dart';
 
 /// Directory under the OS temp root used for extracted attachments opened
 /// through an external viewer.
 const String openTempDirectoryName = 'meowo-open';
 
 /// Sanitizes an asset file name for staging under the open-temp directory.
-String openTempFileName(String name) {
-  final safeName = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
-  return safeName.isEmpty || safeName == '.' || safeName == '..'
-      ? 'asset'
-      : safeName;
-}
+///
+/// Reuses the export filename policy so control characters, path separators
+/// and very long UTF-8 names cannot escape staging or trigger ENAMETOOLONG.
+String openTempFileName(String name) =>
+    sanitizeExportFileName(name, fallback: 'asset');
 
 /// Ensures the per-document staging directory exists and returns it.
 Future<Directory> ensureOpenTempDocumentDirectory(String documentId) async {

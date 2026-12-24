@@ -480,8 +480,13 @@ class OutlineScreenState extends State<OutlineScreen> {
   }
 
   Future<void> _handleLinkTap(String href) async {
-    if (href.startsWith('http://') || href.startsWith('https://')) {
+    if (!href.startsWith('http://') && !href.startsWith('https://')) return;
+    try {
       await openExternalUrl(href);
+    } catch (error) {
+      if (mounted) {
+        showErrorSnackBar(context, describeError(context.l10n, error));
+      }
     }
   }
 

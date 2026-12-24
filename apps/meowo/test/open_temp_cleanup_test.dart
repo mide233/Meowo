@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
@@ -95,6 +96,18 @@ void main() {
     try {
       tempRoot.deleteSync(recursive: true);
     } catch (_) {}
+  });
+
+  test('openTempFileName sanitizes unsafe characters and UTF-8 byte length', () {
+    expect(openTempFileName('report.pdf'), 'report.pdf');
+    expect(openTempFileName('a/b\\c:d*e?f"g<h>i|j'), 'a_b_c_d_e_f_g_h_i_j');
+    expect(openTempFileName('bad\nname\u0001.txt'), 'bad_name_.txt');
+    expect(openTempFileName(' .. '), 'asset');
+    final long = '笔' * 200;
+    final sanitized = openTempFileName('$long.png');
+    expect(sanitized.endsWith('.png'), isTrue);
+    expect(utf8.encode(sanitized).length, lessThanOrEqualTo(200));
+    expect(sanitized.runes.length, greaterThan(1));
   });
 
   test('deletes only old leaf directories and preserves root and doc parents', () async {

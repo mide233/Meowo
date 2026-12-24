@@ -29,6 +29,11 @@ void main() {
     expect(errorCodeText(en, 'no_pages'), en.exportRangeNoExportPages);
     expect(errorCodeText(zh, 'file_pick_failed'), zh.errorFilePickFailed);
     expect(errorCodeText(en, 'some_unknown_code'), en.errorGeneric);
+    expect(errorCodeText(en, 'clipboard_failed'), en.copyFailed);
+    expect(errorCodeText(en, 'url_open_failed'), en.openExternalLinkFailed);
+    expect(errorCodeText(en, 'invalid_url'), en.openExternalLinkFailed);
+    expect(errorCodeText(zh, 'clipboard_failed'), zh.copyFailed);
+    expect(errorCodeText(zh, 'invalid_url'), zh.openExternalLinkFailed);
 
     expect(
       describeError(en, MeowoException('attachment_open_failed', 'no_handler')),

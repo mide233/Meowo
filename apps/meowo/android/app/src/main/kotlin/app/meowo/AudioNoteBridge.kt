@@ -443,6 +443,7 @@ class AudioNoteBridge(private val activity: Activity) {
                             } catch (_: Exception) {
                             }
                         }
+                        abandonAudioFocus()
                     }
                 }
                 .build()

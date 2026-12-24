@@ -17,6 +17,22 @@ void main() {
       expect((en[key] as String).trim(), isNotEmpty, reason: 'empty en[$key]');
       expect((zh[key] as String).trim(), isNotEmpty, reason: 'empty zh[$key]');
     }
+    final placeholder = RegExp(r'\{([A-Za-z0-9_]+)[,}]');
+    for (final key in enKeys) {
+      final enPlaceholders = placeholder
+          .allMatches(en[key] as String)
+          .map((m) => m.group(1)!)
+          .toSet();
+      final zhPlaceholders = placeholder
+          .allMatches(zh[key] as String)
+          .map((m) => m.group(1)!)
+          .toSet();
+      expect(
+        zhPlaceholders,
+        enPlaceholders,
+        reason: 'placeholder mismatch for $key',
+      );
+    }
     for (final key in [
       'readerLayoutScroll',
       'readerLayoutPaged',

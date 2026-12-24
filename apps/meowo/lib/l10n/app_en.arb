@@ -939,7 +939,7 @@
   "audioPlay": "Play",
   "audioPause": "Pause",
   "audioSpeed": "Playback speed",
-  "audioSyncedStrokes": "{count, plural, =1{1 synced note} other{{count} synced notes}}",
+  "audioSyncedStrokes": "{count, plural, =1{1 synced stroke} other{{count} synced strokes}}",
   "@audioSyncedStrokes": {
     "placeholders": {
       "count": {

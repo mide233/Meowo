@@ -105,20 +105,39 @@ def check_android_packaging() -> None:
 def check_method_channel_contract() -> None:
     kotlin = read("apps/meowo/android/app/src/main/kotlin/app/meowo/MainActivity.kt")
     dart = read("apps/meowo/lib/platform/export_target.dart")
-    for method in ("createDocument", "openDocument", "copyFileToUri", "deleteDocument", "cancelCopy", "openFile"):
+    dart_channel_methods = {
+        "createDocument": dart,
+        "openDocument": dart,
+        "openDocuments": dart,
+        "copyFileToUri": dart,
+        "deleteDocument": dart,
+        "cancelCopy": dart,
+        "openFile": dart,
+        "openUrl": dart,
+        "copyImageToClipboard": dart,
+        "getDynamicPalette": read("apps/meowo/lib/platform/dynamic_color.dart"),
+    }
+    for method, dart_source in dart_channel_methods.items():
         require(f'"{method}"' in kotlin, f"MainActivity missing MethodChannel method {method}")
-        require(f"'{method}'" in dart, f"export_target.dart missing MethodChannel method {method}")
+        require(f"'{method}'" in dart_source, f"Dart bridge missing MethodChannel method {method}")
     require('CHANNEL_NAME = "app.meowo/files"' in kotlin, "MainActivity channel name changed")
     require("MethodChannel('app.meowo/files')" in dart, "Dart channel name changed")
     require("Executors.newFixedThreadPool(" in kotlin, "MainActivity must copy/stream off the main thread on a bounded pool")
     require("ByteArray(1024 * 1024)" in kotlin, "stream buffer must be 1 MiB")
     require("cancelCopy" in kotlin and "deleteDocumentBlocking" in kotlin,
             "MainActivity must implement copy cancellation and SAF deletion")
+    require("cancelledCopyUris.add(uriText)" in kotlin and
+            "activeCopyFutures[uriText]?.cancel(true)" not in kotlin,
+            "cancelCopy must let the copy task complete its pending result")
+    require("pendingOpenMultipleResult != null" in
+            extract_kotlin_function(kotlin, "private fun createDocument("),
+            "createDocument must respect the openDocuments picker busy guard")
     for signature in (
         "const MethodChannel _filesChannel = MethodChannel('app.meowo/files');",
         "class ExportDestination {",
         "class PickedFile {",
         "Future<PickedFile?> pickFileForImport({",
+        "Future<List<PickedFile>> pickFilesForImport({",
         "Future<void> discardPickedFile(PickedFile file) async",
         "Future<ExportDestination?> chooseExportDestination({",
         "Future<void> commitExportDestination(ExportDestination destination) async",
@@ -126,6 +145,8 @@ def check_method_channel_contract() -> None:
         "Future<void> cancelSafCopy(String contentUri) async",
         "Future<void> deleteSafDocument(String contentUri)",
         "Future<void> openFileWithSystem({required String path, required String mime}) async",
+        "Future<void> openExternalUrl(String raw) async",
+        "Future<void> copyPngImageToClipboard(Uint8List pngBytes) async",
     ):
         require(signature in dart, f"export_target.dart public contract missing: {signature}")
     require("isInside(canonicalSource, cacheOpenRoot)" in kotlin,

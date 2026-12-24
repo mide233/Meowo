@@ -58,6 +58,9 @@ String? _mappedErrorCode(AppLocalizations l10n, String code) {
     'no_pages' => l10n.exportRangeNoExportPages,
     'image_unavailable' => l10n.imageUnavailable,
     'page_load_failed' || 'render_failed' => l10n.errorPageLoadFailed,
+    'clipboard_failed' => l10n.copyFailed,
+    'url_open_failed' || 'invalid_url' || 'url_open_unsupported' =>
+      l10n.openExternalLinkFailed,
     _ => null,
   };
 }

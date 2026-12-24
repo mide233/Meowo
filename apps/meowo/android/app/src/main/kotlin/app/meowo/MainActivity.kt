@@ -413,7 +413,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun createDocument(name: String?, mime: String?, result: MethodChannel.Result) {
-        if (pendingCreateResult != null || pendingOpenResult != null) {
+        if (pendingCreateResult != null || pendingOpenResult != null || pendingOpenMultipleResult != null) {
             result.error("busy", "Another file picker is already open.", null)
             return
         }
@@ -531,6 +531,10 @@ class MainActivity : FlutterActivity() {
                     if (!source.isFile || !source.canRead()) {
                         throw IOException("Source file is not readable.")
                     }
+                    if (Thread.currentThread().isInterrupted || cancelledCopyUris.contains(uriText)) {
+                        cancelled = true
+                        throw IOException("Copy cancelled.")
+                    }
                     val output = contentResolver.openOutputStream(uri, "wt")
                         ?: throw IOException("Unable to open destination.")
                     output.use { out ->
@@ -641,8 +645,10 @@ class MainActivity : FlutterActivity() {
 
     private fun cancelCopy(uriText: String?, result: MethodChannel.Result) {
         if (!uriText.isNullOrBlank() && activeCopyUris.contains(uriText)) {
+            // Let the queued/running copy task observe this flag and complete its
+            // MethodChannel result; cancelling a queued FutureTask would skip its
+            // finally block and leave the Dart Future pending forever.
             cancelledCopyUris.add(uriText)
-            activeCopyFutures[uriText]?.cancel(true)
         }
         result.success(true)
     }

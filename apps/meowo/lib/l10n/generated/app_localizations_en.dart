@@ -2447,8 +2447,8 @@ class AppLocalizationsEn extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count synced notes',
-      one: '1 synced note',
+      other: '$count synced strokes',
+      one: '1 synced stroke',
     );
     return '$_temp0';
   }

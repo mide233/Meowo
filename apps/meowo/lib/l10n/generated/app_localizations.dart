@@ -4571,7 +4571,7 @@ abstract class AppLocalizations {
   /// No description provided for @audioSyncedStrokes.
   ///
   /// In en, this message translates to:
-  /// **'{count, plural, =1{1 synced note} other{{count} synced notes}}'**
+  /// **'{count, plural, =1{1 synced stroke} other{{count} synced strokes}}'**
   String audioSyncedStrokes(int count);
 
   /// No description provided for @audioEmpty.
