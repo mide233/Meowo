@@ -67,6 +67,7 @@ class MemoScreenState extends State<MemoScreen> {
   final TextEditingController _search = TextEditingController();
   final ScrollController _scroll = ScrollController();
   final List<StagedMemoAttachment> _staged = [];
+  final Set<StagedMemoAttachment> _inFlightStaged = {};
   Timer? _searchDebounce;
   bool _showFormatBar = false;
   bool _didInitialScroll = false;
@@ -216,7 +217,9 @@ class MemoScreenState extends State<MemoScreen> {
     _highlightTimer?.cancel();
     _searchDebounce?.cancel();
     for (final s in _staged) {
-      unawaited(discardPickedFile(s.picked));
+      if (!_inFlightStaged.contains(s)) {
+        unawaited(discardPickedFile(s.picked));
+      }
     }
     _staged.clear();
     _composer.dispose();
@@ -293,27 +296,49 @@ class MemoScreenState extends State<MemoScreen> {
     if (memoController.readOnly || memoController.sending) return;
     final text = _composer.text.trim();
     if (text.isEmpty && _staged.isEmpty) return;
+    final rawText = _composer.text;
     final toSend = List<StagedMemoAttachment>.of(_staged);
-    await _guard(() async {
-      await memoController.sendMemo(
-        basicMarkdown: text,
-        attachments: toSend,
-      );
-      // Only discard picked temp files AFTER sendMemo succeeds so a failed
-      // send keeps staged files intact on disk for retry.
-      for (final item in toSend) {
-        await discardPickedFile(item.picked);
-      }
-      if (!mounted) return;
-      _composer.clear();
-      setState(() {
-        _staged.clear();
+    _inFlightStaged.addAll(toSend);
+    var sent = false;
+    try {
+      await _guard(() async {
+        await memoController.sendMemo(
+          basicMarkdown: text,
+          attachments: toSend,
+        );
+        sent = true;
+        _inFlightStaged.removeAll(toSend);
+        if (!mounted) {
+          for (final item in toSend) {
+            await discardPickedFile(item.picked);
+          }
+          return;
+        }
+        setState(() {
+          _staged.removeWhere(toSend.contains);
+          if (_composer.text == rawText) _composer.clear();
+        });
+        // Only discard picked temp files AFTER sendMemo succeeds so a failed
+        // send keeps staged files intact on disk for retry.
+        for (final item in toSend) {
+          if (!_staged.contains(item)) {
+            await discardPickedFile(item.picked);
+          }
+        }
+        if (!mounted) return;
+        unawaited(HapticFeedback.lightImpact());
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _scrollToBottom(jump: false),
+        );
       });
-      unawaited(HapticFeedback.lightImpact());
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _scrollToBottom(jump: false),
-      );
-    });
+    } finally {
+      _inFlightStaged.removeAll(toSend);
+      if (!sent && !mounted) {
+        for (final item in toSend) {
+          await discardPickedFile(item.picked);
+        }
+      }
+    }
   }
 
   void _wrapComposer(String prefix, String suffix, String placeholder) {
@@ -904,7 +929,9 @@ class MemoScreenState extends State<MemoScreen> {
                             top: -6,
                             child: GestureDetector(
                               key: ValueKey('memo-staged-remove-$index'),
-                              onTap: () => _removeStaged(index),
+                              onTap: memoController.sending
+                                  ? null
+                                  : () => _removeStaged(index),
                               child: Container(
                                 width: 22,
                                 height: 22,
