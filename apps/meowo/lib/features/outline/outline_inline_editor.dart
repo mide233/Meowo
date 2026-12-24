@@ -263,24 +263,34 @@ void _appendWithFindHighlight(
   TextStyle style,
   String query,
   ColorScheme scheme,
-  bool isActive,
-) {
+  bool isActive, {
+  GestureRecognizer? recognizer,
+}) {
   final lower = text.toLowerCase();
   final needle = query.toLowerCase();
   var idx = 0;
   while (idx < text.length) {
     final hit = lower.indexOf(needle, idx);
     if (hit < 0) {
-      out.add(TextSpan(text: text.substring(idx), style: style));
+      out.add(TextSpan(
+        text: text.substring(idx),
+        style: style,
+        recognizer: recognizer,
+      ));
       break;
     }
     if (hit > idx) {
-      out.add(TextSpan(text: text.substring(idx, hit), style: style));
+      out.add(TextSpan(
+        text: text.substring(idx, hit),
+        style: style,
+        recognizer: recognizer,
+      ));
     }
     final dark = scheme.brightness == Brightness.dark;
     out.add(
       TextSpan(
         text: text.substring(hit, hit + needle.length),
+        recognizer: recognizer,
         style: style.copyWith(
           backgroundColor: isActive
               ? const Color(0xFFF59E0B)
@@ -380,11 +390,19 @@ class _OutlineInlineDisplayState extends State<OutlineInlineDisplay> {
 
     void pushStyled(String slice, TextStyle s, {GestureRecognizer? rec}) {
       if (slice.isEmpty) return;
-      if (q.isEmpty || rec != null) {
+      if (q.isEmpty) {
         spans.add(TextSpan(text: slice, style: s, recognizer: rec));
         return;
       }
-      _appendWithFindHighlight(spans, slice, s, q, scheme, widget.isActiveFindBlock);
+      _appendWithFindHighlight(
+        spans,
+        slice,
+        s,
+        q,
+        scheme,
+        widget.isActiveFindBlock,
+        recognizer: rec,
+      );
     }
 
     for (final m in OutlineTextEditingController._kTokenRe.allMatches(raw)) {
