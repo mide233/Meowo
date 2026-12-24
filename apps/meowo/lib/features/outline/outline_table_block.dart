@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../../l10n/l10n.dart';
 import '../../ui/surfaces.dart';
+import '../../ui/tokens.dart';
 import 'outline_block_model.dart';
 
 class OutlineTableBlockWidget extends StatelessWidget {
@@ -42,14 +44,15 @@ class OutlineTableBlockWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
     final rows = block.rows.isEmpty
-        ? const [
-            ['Column 1', 'Column 2'],
+        ? [
+            [l10n.outlineTableColDefault(1), l10n.outlineTableColDefault(2)],
             ['', ''],
           ]
         : block.rows;
     final colCount = rows.first.length;
-    final borderColor = scheme.outlineVariant.withValues(alpha: 0.72);
+    final borderColor = MeowoSurface.dividerColor(scheme);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -58,7 +61,7 @@ class OutlineTableBlockWidget extends StatelessWidget {
           scrollDirection: Axis.horizontal,
           child: Container(
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(MeowoRadius.xs),
               border: Border.all(color: borderColor),
             ),
             clipBehavior: Clip.antiAlias,
@@ -72,9 +75,7 @@ class OutlineTableBlockWidget extends StatelessWidget {
                 for (var r = 0; r < rows.length; r++)
                   TableRow(
                     decoration: BoxDecoration(
-                      color: r == 0
-                          ? scheme.surfaceContainerHighest.withValues(alpha: 0.65)
-                          : null,
+                      color: r == 0 ? MeowoSurface.insetColor(scheme) : null,
                     ),
                     children: [
                       for (var c = 0; c < colCount; c++)
@@ -115,14 +116,20 @@ class OutlineTableBlockWidget extends StatelessWidget {
               children: [
                 ActionChip(
                   visualDensity: VisualDensity.compact,
-                  avatar: const Icon(Icons.add_rounded, size: 14),
-                  label: const Text('Row', style: TextStyle(fontSize: 12)),
+                  avatar: const Icon(Icons.add_rounded, size: MeowoIconSize.xs - 2),
+                  label: Text(
+                    l10n.outlineTableAddRow,
+                    style: const TextStyle(fontSize: MeowoType.caption),
+                  ),
                   onPressed: onAddRow,
                 ),
                 ActionChip(
                   visualDensity: VisualDensity.compact,
-                  avatar: const Icon(Icons.add_rounded, size: 14),
-                  label: const Text('Column', style: TextStyle(fontSize: 12)),
+                  avatar: const Icon(Icons.add_rounded, size: MeowoIconSize.xs - 2),
+                  label: Text(
+                    l10n.outlineTableAddColumn,
+                    style: const TextStyle(fontSize: MeowoType.caption),
+                  ),
                   onPressed: onAddColumn,
                 ),
               ],

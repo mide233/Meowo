@@ -1,7 +1,14 @@
 import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
+import '../../l10n/l10n.dart';
+import '../../ui/anchored_menu.dart';
 import '../../ui/confirm_dialog.dart';
+import '../../ui/controls.dart';
+import '../../ui/home_chrome.dart';
+import '../../ui/motion.dart';
+import '../../ui/surfaces.dart';
+import '../../ui/tokens.dart';
 import 'outline_controller.dart';
 import 'outline_menus.dart';
 
@@ -9,17 +16,13 @@ class OutlineSidebar extends StatefulWidget {
   const OutlineSidebar({
     super.key,
     required this.controller,
-    required this.zh,
     required this.onSelectPage,
     required this.onCreatePage,
-    this.onCloseMobile,
   });
 
   final OutlineController controller;
-  final bool zh;
   final ValueChanged<String> onSelectPage;
   final void Function({String? parentId}) onCreatePage;
-  final VoidCallback? onCloseMobile;
 
   @override
   State<OutlineSidebar> createState() => _OutlineSidebarState();
@@ -30,7 +33,21 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
   bool _showTemplates = false;
   bool _showArchived = false;
   bool _showTrash = false;
-  final TextEditingController _searchCtrl = TextEditingController();
+  String? _lastActivePageId;
+  late final TextEditingController _searchCtrl =
+      TextEditingController(text: widget.controller.sidebarSearchQuery);
+
+  @override
+  void initState() {
+    super.initState();
+    _ensureActiveExpandedIfChanged();
+  }
+
+  @override
+  void didUpdateWidget(covariant OutlineSidebar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _ensureActiveExpandedIfChanged();
+  }
 
   @override
   void dispose() {
@@ -38,20 +55,21 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
     super.dispose();
   }
 
-  void _ensureActiveExpanded() {
-    final active = widget.controller.activePage;
-    if (active == null) return;
-    for (final a in outlineAncestors(widget.controller.allPages, active.id)) {
-      if (a.id != active.id) _expandedIds.add(a.id);
+  void _ensureActiveExpandedIfChanged() {
+    final activeId = widget.controller.activePage?.id;
+    if (activeId == null || activeId == _lastActivePageId) return;
+    _lastActivePageId = activeId;
+    for (final a in outlineAncestors(widget.controller.allPages, activeId)) {
+      if (a.id != activeId) _expandedIds.add(a.id);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    _ensureActiveExpanded();
+    _ensureActiveExpandedIfChanged();
     final ctrl = widget.controller;
     final scheme = Theme.of(context).colorScheme;
-    final zh = widget.zh;
+    final l10n = context.l10n;
     final searching = ctrl.sidebarSearchQuery.trim().isNotEmpty;
 
     return Column(
@@ -62,51 +80,27 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
           child: Row(
             children: [
               Expanded(
-                child: TextField(
+                child: MeowoPillSearchField(
                   controller: _searchCtrl,
-                  style: const TextStyle(fontSize: 13),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    hintText: zh ? '搜索页面...' : 'Search pages...',
-                    prefixIcon: const Icon(Icons.search_rounded, size: 17),
-                    suffixIcon: searching
-                        ? IconButton(
-                            iconSize: 16,
-                            icon: const Icon(Icons.clear_rounded),
-                            onPressed: () {
-                              _searchCtrl.clear();
-                              ctrl.setSidebarSearchQuery('');
-                            },
-                          )
-                        : null,
-                    filled: true,
-                    fillColor: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
-                    ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      borderSide: BorderSide.none,
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      borderSide: BorderSide.none,
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      borderSide: BorderSide(color: scheme.primary.withValues(alpha: 0.45)),
-                    ),
-                  ),
+                  hintText: l10n.outlineSearchPagesHint,
+                  clearTooltip: l10n.outlineFindHint,
+                  fillColor: MeowoSurface.blockColor(scheme),
+                  height: MeowoControl.compactHeight,
+                  fontSize: MeowoType.label,
                   onChanged: ctrl.setSidebarSearchQuery,
+                  onClear: () {
+                    _searchCtrl.clear();
+                    ctrl.setSidebarSearchQuery('');
+                  },
                 ),
               ),
               if (!ctrl.readOnly) ...[
                 const SizedBox(width: 4),
                 IconButton(
-                  iconSize: 20,
-                  tooltip: zh ? '新建页面' : 'New page',
-                  constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                  iconSize: MeowoIconSize.md,
+                  tooltip: l10n.outlineNewPage,
+                  padding: EdgeInsets.zero,
+                  constraints: MeowoControl.toolbarIconConstraints,
                   icon: const Icon(Icons.add_rounded),
                   onPressed: () => widget.onCreatePage(),
                 ),
@@ -114,191 +108,259 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
             ],
           ),
         ),
-          Expanded(
-            child: searching
-                ? _buildSearchResults(context, ctrl)
-                : ListView(
-                    padding: const EdgeInsets.fromLTRB(8, 0, 8, 24),
-                    children: [
-                      if (ctrl.pinnedPages.isNotEmpty) ...[
-                        _sectionLabel(context, zh ? '已置顶' : 'Pinned'),
-                        for (final p in ctrl.pinnedPages)
-                          _simpleRow(context, p, Icons.push_pin_rounded),
-                        const SizedBox(height: 8),
-                      ],
-                      _sectionLabel(context, zh ? '文档树' : 'Documents'),
-                      for (final node in ctrl.activeTree)
-                        ..._buildTreeRows(context, node),
-                      if (!ctrl.readOnly) ...[
-                        const SizedBox(height: 4),
-                        InkWell(
-                          borderRadius: BorderRadius.circular(8),
-                          onTap: () => widget.onCreatePage(),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 7,
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.add_rounded,
-                                  size: 16,
-                                  color: scheme.onSurfaceVariant,
+        Expanded(
+          child: searching
+              ? _buildSearchResults(context, ctrl, l10n)
+              : ListView(
+                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 24),
+                  children: [
+                    if (ctrl.pinnedPages.isNotEmpty) ...[
+                      _sectionLabel(context, l10n.outlineSectionPinned),
+                      for (final p in ctrl.pinnedPages)
+                        _simpleRow(context, p, Icons.push_pin_rounded, l10n),
+                      const SizedBox(height: 8),
+                    ],
+                    _sectionLabel(context, l10n.outlineSectionPages),
+                    for (final node in ctrl.activeTree)
+                      ..._buildTreeRows(context, node, l10n),
+                    if (!ctrl.readOnly) ...[
+                      const SizedBox(height: 4),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(MeowoRadius.xs),
+                        onTap: () => widget.onCreatePage(),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 7,
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.add_rounded,
+                                size: MeowoIconSize.xs,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                l10n.outlineNewPage,
+                                style: MeowoType.labelStyle(
+                                  scheme.onSurfaceVariant,
                                 ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  zh ? '新建页面' : 'New page',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
                         ),
-                      ],
-                      if (ctrl.templatePages.isNotEmpty) ...[
-                        const SizedBox(height: 12),
-                        _collapsibleSection(
-                          context,
-                          zh ? '模板 (${ctrl.templatePages.length})' : 'Templates (${ctrl.templatePages.length})',
-                          _showTemplates,
-                          () => setState(() => _showTemplates = !_showTemplates),
-                        ),
-                        if (_showTemplates)
-                          for (final t in ctrl.templatePages)
-                            ListTile(
-                              dense: true,
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-                              leading: Text(
-                                t.icon.isEmpty ? '📋' : t.icon,
-                                style: const TextStyle(fontSize: 15),
-                              ),
-                              title: Text(
-                                t.title.isEmpty ? (zh ? '无标题模板' : 'Untitled') : t.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                              trailing: ctrl.readOnly
-                                  ? null
-                                  : IconButton(
-                                      iconSize: 16,
-                                      tooltip: zh ? '使用模板' : 'Use template',
-                                      icon: const Icon(Icons.play_arrow_rounded),
-                                      onPressed: () async {
-                                        final p = await ctrl.instantiatePageTemplate(t.id);
-                                        if (p != null) widget.onSelectPage(p.id);
-                                      },
-                                    ),
-                              onTap: () => widget.onSelectPage(t.id),
-                            ),
-                      ],
-                      if (ctrl.archivedPages.isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        _collapsibleSection(
-                          context,
-                          zh ? '已归档 (${ctrl.archivedPages.length})' : 'Archived (${ctrl.archivedPages.length})',
-                          _showArchived,
-                          () => setState(() => _showArchived = !_showArchived),
-                        ),
-                        if (_showArchived)
-                          for (final a in ctrl.archivedPages)
-                            ListTile(
-                              dense: true,
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-                              leading: const Icon(Icons.archive_outlined, size: 16),
-                              title: Text(
-                                a.title.isEmpty ? (zh ? '无标题' : 'Untitled') : a.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                              trailing: ctrl.readOnly
-                                  ? null
-                                  : IconButton(
-                                      iconSize: 16,
-                                      tooltip: zh ? '取消归档' : 'Unarchive',
-                                      icon: const Icon(Icons.unarchive_outlined),
-                                      onPressed: () => ctrl.archivePage(a.id, archived: false),
-                                    ),
-                              onTap: () => widget.onSelectPage(a.id),
-                            ),
-                      ],
-                      if (ctrl.trashedPages.isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        _collapsibleSection(
-                          context,
-                          zh ? '回收站 (${ctrl.trashedPages.length})' : 'Trash (${ctrl.trashedPages.length})',
-                          _showTrash,
-                          () => setState(() => _showTrash = !_showTrash),
-                        ),
-                        if (_showTrash)
-                          for (final tr in ctrl.trashedPages)
-                            ListTile(
-                              dense: true,
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-                              leading: const Icon(Icons.delete_outline_rounded, size: 16),
-                              title: Text(
-                                tr.title.isEmpty ? (zh ? '无标题' : 'Untitled') : tr.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                              trailing: ctrl.readOnly
-                                  ? null
-                                  : Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        IconButton(
-                                          iconSize: 16,
-                                          tooltip: zh ? '恢复' : 'Restore',
-                                          icon: const Icon(Icons.restore_from_trash_rounded),
-                                          onPressed: () => ctrl.restorePage(tr.id),
-                                        ),
-                                        IconButton(
-                                          iconSize: 16,
-                                          tooltip: zh ? '永久删除' : 'Delete permanently',
-                                          icon: Icon(
-                                            Icons.delete_forever_outlined,
-                                            color: scheme.error,
-                                          ),
-                                          onPressed: () async {
-                                            final ok = await showConfirmDialog(
-                                              context,
-                                              title: zh ? '永久删除？' : 'Delete permanently?',
-                                              content: Text(
-                                                zh
-                                                    ? '此操作不可撤销，该页面及其子页面将被永久删除。'
-                                                    : 'This cannot be undone. This page and its sub-pages will be permanently deleted.',
-                                              ),
-                                              confirmLabel: zh ? '永久删除' : 'Delete',
-                                              destructive: true,
-                                            );
-                                            if (ok) await ctrl.purgePage(tr.id);
-                                          },
-                                        ),
-                                      ],
-                                    ),
-                            ),
-                      ],
+                      ),
                     ],
-                  ),
-          ),
-        ],
+                    if (ctrl.templatePages.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      _collapsibleSection(
+                        context,
+                        l10n.outlineSectionTemplates(ctrl.templatePages.length),
+                        _showTemplates,
+                        () => setState(() => _showTemplates = !_showTemplates),
+                      ),
+                      MeowoReveal(
+                        visible: _showTemplates,
+                        slideOffset: const Offset(0, -0.05),
+                        alignment: Alignment.topCenter,
+                        enterDuration: MeowoMotion.enterFast,
+                        exitDuration: MeowoMotion.exitFast,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (final t in ctrl.templatePages)
+                              ListTile(
+                                dense: true,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                                leading: Text(
+                                  t.icon.isEmpty ? '📋' : t.icon,
+                                  style: const TextStyle(fontSize: 15),
+                                ),
+                                title: Text(
+                                  t.title.isEmpty
+                                      ? l10n.outlineUntitledTemplate
+                                      : t.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: MeowoType.labelStyle(scheme.onSurface),
+                                ),
+                                trailing: ctrl.readOnly
+                                    ? null
+                                    : IconButton(
+                                        iconSize: MeowoIconSize.xs,
+                                        tooltip: l10n.outlineUseTemplate,
+                                        icon: const Icon(
+                                          Icons.play_arrow_rounded,
+                                        ),
+                                        onPressed: () async {
+                                          final p = await ctrl
+                                              .instantiatePageTemplate(t.id);
+                                          if (p != null) {
+                                            widget.onSelectPage(p.id);
+                                          }
+                                        },
+                                      ),
+                                onTap: () => widget.onSelectPage(t.id),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    if (ctrl.archivedPages.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      _collapsibleSection(
+                        context,
+                        l10n.outlineSectionArchived(ctrl.archivedPages.length),
+                        _showArchived,
+                        () => setState(() => _showArchived = !_showArchived),
+                      ),
+                      MeowoReveal(
+                        visible: _showArchived,
+                        slideOffset: const Offset(0, -0.05),
+                        alignment: Alignment.topCenter,
+                        enterDuration: MeowoMotion.enterFast,
+                        exitDuration: MeowoMotion.exitFast,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (final a in ctrl.archivedPages)
+                              ListTile(
+                                dense: true,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                                leading: const Icon(
+                                  Icons.archive_outlined,
+                                  size: MeowoIconSize.xs,
+                                ),
+                                title: Text(
+                                  a.title.isEmpty ? l10n.untitled : a.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: MeowoType.labelStyle(scheme.onSurface),
+                                ),
+                                trailing: ctrl.readOnly
+                                    ? null
+                                    : IconButton(
+                                        iconSize: MeowoIconSize.xs,
+                                        tooltip: l10n.outlineUnarchive,
+                                        icon: const Icon(
+                                          Icons.unarchive_outlined,
+                                        ),
+                                        onPressed: () => ctrl.archivePage(
+                                          a.id,
+                                          archived: false,
+                                        ),
+                                      ),
+                                onTap: () => widget.onSelectPage(a.id),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    if (ctrl.trashedPages.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      _collapsibleSection(
+                        context,
+                        l10n.outlineSectionTrash(ctrl.trashedPages.length),
+                        _showTrash,
+                        () => setState(() => _showTrash = !_showTrash),
+                      ),
+                      MeowoReveal(
+                        visible: _showTrash,
+                        slideOffset: const Offset(0, -0.05),
+                        alignment: Alignment.topCenter,
+                        enterDuration: MeowoMotion.enterFast,
+                        exitDuration: MeowoMotion.exitFast,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (final tr in ctrl.trashedPages)
+                              ListTile(
+                                dense: true,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                                leading: const Icon(
+                                  Icons.delete_outline_rounded,
+                                  size: MeowoIconSize.xs,
+                                ),
+                                title: Text(
+                                  tr.title.isEmpty ? l10n.untitled : tr.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: MeowoType.labelStyle(scheme.onSurface),
+                                ),
+                                trailing: ctrl.readOnly
+                                    ? null
+                                    : Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          IconButton(
+                                            iconSize: MeowoIconSize.xs,
+                                            tooltip: l10n.restore,
+                                            icon: const Icon(
+                                              Icons.restore_from_trash_rounded,
+                                            ),
+                                            onPressed: () =>
+                                                ctrl.restorePage(tr.id),
+                                          ),
+                                          IconButton(
+                                            iconSize: MeowoIconSize.xs,
+                                            tooltip:
+                                                l10n.outlineDeletePermanently,
+                                            icon: Icon(
+                                              Icons.delete_forever_outlined,
+                                              color: scheme.error,
+                                            ),
+                                            onPressed: () async {
+                                              final ok =
+                                                  await showConfirmDialog(
+                                                    context,
+                                                    title: l10n
+                                                        .outlineDeletePermanentlyTitle,
+                                                    content: Text(
+                                                      l10n
+                                                          .outlineDeletePermanentlyBody,
+                                                    ),
+                                                    confirmLabel: l10n
+                                                        .outlineDeletePermanently,
+                                                    destructive: true,
+                                                  );
+                                              if (ok) {
+                                                await ctrl.purgePage(tr.id);
+                                              }
+                                            },
+                                          ),
+                                        ],
+                                      ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+        ),
+      ],
     );
   }
 
-  Widget _buildSearchResults(BuildContext context, OutlineController ctrl) {
+  Widget _buildSearchResults(
+    BuildContext context,
+    OutlineController ctrl,
+    AppLocalizations l10n,
+  ) {
     final scheme = Theme.of(context).colorScheme;
     final hits = ctrl.sidebarSearchHits;
     if (hits.isEmpty) {
       return Center(
         child: Text(
-          widget.zh ? '无匹配页面' : 'No matching pages',
-          style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+          l10n.outlineNoMatches,
+          style: MeowoType.labelStyle(scheme.onSurfaceVariant),
         ),
       );
     }
@@ -309,22 +371,27 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
         final h = hits[i];
         return ListTile(
           dense: true,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(MeowoRadius.xs),
+          ),
           leading: Text(
             h.icon.isEmpty ? '📄' : h.icon,
             style: const TextStyle(fontSize: 15),
           ),
           title: Text(
-            h.title.isEmpty ? (widget.zh ? '无标题' : 'Untitled') : h.title,
+            h.title.isEmpty ? l10n.untitled : h.title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+            style: MeowoType.labelStyle(
+              scheme.onSurface,
+              weight: FontWeight.w500,
+            ),
           ),
           subtitle: h.match.isEmpty && h.before.isEmpty
               ? null
               : Text.rich(
                   TextSpan(
-                    style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+                    style: MeowoType.captionStyle(scheme.onSurfaceVariant),
                     children: [
                       TextSpan(text: h.before),
                       if (h.match.isNotEmpty)
@@ -353,10 +420,9 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
       child: Text(
         label,
-        style: TextStyle(
-          fontSize: 11.5,
-          fontWeight: FontWeight.w600,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        style: MeowoType.captionStyle(
+          Theme.of(context).colorScheme.onSurfaceVariant,
+          weight: FontWeight.w600,
         ),
       ),
     );
@@ -368,25 +434,29 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
     bool open,
     VoidCallback onTap,
   ) {
+    final scheme = Theme.of(context).colorScheme;
     return InkWell(
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(MeowoRadius.xs),
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
         child: Row(
           children: [
-            Icon(
-              open ? Icons.expand_more_rounded : Icons.chevron_right_rounded,
-              size: 16,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            AnimatedRotation(
+              turns: open ? 0.25 : 0.0,
+              duration: MeowoMotion.enterFast,
+              child: Icon(
+                Icons.chevron_right_rounded,
+                size: MeowoIconSize.xs,
+                color: scheme.onSurfaceVariant,
+              ),
             ),
             const SizedBox(width: 4),
             Text(
               label,
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              style: MeowoType.captionStyle(
+                scheme.onSurfaceVariant,
+                weight: FontWeight.w600,
               ),
             ),
           ],
@@ -395,17 +465,22 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
     );
   }
 
-  Widget _simpleRow(BuildContext context, OutlinePageSummary p, IconData fallback) {
+  Widget _simpleRow(
+    BuildContext context,
+    OutlinePageSummary p,
+    IconData fallback,
+    AppLocalizations l10n,
+  ) {
     final scheme = Theme.of(context).colorScheme;
     final active = widget.controller.activePage?.id == p.id;
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 1),
       decoration: BoxDecoration(
         color: active ? scheme.primaryContainer.withValues(alpha: 0.55) : null,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(MeowoRadius.xs),
       ),
       child: InkWell(
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(MeowoRadius.xs),
         onTap: () => widget.onSelectPage(p.id),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
@@ -413,16 +488,20 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
             children: [
               p.icon.isNotEmpty
                   ? Text(p.icon, style: const TextStyle(fontSize: 14))
-                  : Icon(fallback, size: 15, color: scheme.onSurfaceVariant),
+                  : Icon(
+                      fallback,
+                      size: MeowoIconSize.xs,
+                      color: scheme.onSurfaceVariant,
+                    ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  p.title.isEmpty ? (widget.zh ? '无标题' : 'Untitled') : p.title,
+                  p.title.isEmpty ? l10n.untitled : p.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                  style: MeowoType.labelStyle(
+                    scheme.onSurface,
+                    weight: active ? FontWeight.w600 : FontWeight.w400,
                   ),
                 ),
               ),
@@ -433,141 +512,171 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
     );
   }
 
-  List<Widget> _buildTreeRows(BuildContext context, OutlineTreeNode node) {
+  List<Widget> _buildTreeRows(
+    BuildContext context,
+    OutlineTreeNode node,
+    AppLocalizations l10n,
+  ) {
     final ctrl = widget.controller;
     final p = node.page;
     final hasChildren = node.children.isNotEmpty;
     final expanded = _expandedIds.contains(p.id);
     final active = ctrl.activePage?.id == p.id;
     final scheme = Theme.of(context).colorScheme;
-    final zh = widget.zh;
 
     Widget rowContent({bool highlightDrop = false}) => Container(
       margin: const EdgeInsets.symmetric(vertical: 1),
-      padding: EdgeInsets.only(left: (node.depth * 14.0).clamp(0.0, 84.0)),
+      padding: EdgeInsetsDirectional.only(
+        start: (node.depth * 14.0).clamp(0.0, 84.0),
+      ),
       decoration: BoxDecoration(
         color: highlightDrop
             ? scheme.primary.withValues(alpha: 0.16)
             : (active
                   ? scheme.primaryContainer.withValues(alpha: 0.55)
                   : null),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(MeowoRadius.xs),
         border: highlightDrop
             ? Border.all(color: scheme.primary, width: 1.5)
             : null,
       ),
       child: InkWell(
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(MeowoRadius.xs),
         onTap: () => widget.onSelectPage(p.id),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(4, 5, 2, 5),
+          padding: const EdgeInsets.fromLTRB(4, 4, 2, 4),
           child: Row(
             children: [
               SizedBox(
-                width: 20,
-                height: 20,
+                width: 24,
+                height: 24,
                 child: hasChildren
                     ? InkWell(
+                        borderRadius: BorderRadius.circular(MeowoRadius.xs),
                         onTap: () => setState(() {
                           if (!_expandedIds.remove(p.id)) {
                             _expandedIds.add(p.id);
                           }
                         }),
-                        child: Icon(
-                          expanded
-                              ? Icons.expand_more_rounded
-                              : Icons.chevron_right_rounded,
-                          size: 16,
-                          color: scheme.onSurfaceVariant,
+                        child: AnimatedRotation(
+                          turns: expanded ? 0.25 : 0.0,
+                          duration: MeowoMotion.enterFast,
+                          child: Icon(
+                            Icons.chevron_right_rounded,
+                            size: MeowoIconSize.xs,
+                            color: scheme.onSurfaceVariant,
+                          ),
                         ),
                       )
                     : null,
               ),
               p.icon.isNotEmpty
                   ? Padding(
-                      padding: const EdgeInsets.only(right: 6),
+                      padding: const EdgeInsetsDirectional.only(end: 6),
                       child: Text(p.icon, style: const TextStyle(fontSize: 14)),
                     )
                   : Padding(
-                      padding: const EdgeInsets.only(right: 6),
+                      padding: const EdgeInsetsDirectional.only(end: 6),
                       child: Icon(
                         Icons.description_outlined,
-                        size: 15,
+                        size: MeowoIconSize.xs,
                         color: active ? scheme.primary : scheme.onSurfaceVariant,
                       ),
                     ),
               Expanded(
                 child: Text(
-                  p.title.isEmpty ? (zh ? '无标题' : 'Untitled') : p.title,
+                  p.title.isEmpty ? l10n.untitled : p.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                    color: active ? scheme.onPrimaryContainer : scheme.onSurface,
+                  style: MeowoType.labelStyle(
+                    active ? scheme.onPrimaryContainer : scheme.onSurface,
+                    weight: active ? FontWeight.w600 : FontWeight.w400,
                   ),
                 ),
               ),
               if (!ctrl.readOnly) ...[
                 InkWell(
-                  borderRadius: BorderRadius.circular(6),
+                  borderRadius: BorderRadius.circular(MeowoRadius.xs),
                   onTap: () {
                     _expandedIds.add(p.id);
                     widget.onCreatePage(parentId: p.id);
                   },
                   child: Padding(
-                    padding: const EdgeInsets.all(3),
+                    padding: const EdgeInsets.all(4),
                     child: Icon(
                       Icons.add_rounded,
-                      size: 15,
+                      size: MeowoIconSize.xs,
                       color: scheme.onSurfaceVariant.withValues(alpha: 0.72),
                     ),
                   ),
                 ),
-                PopupMenuButton<String>(
+                MeowoAnchoredMenuButton<String>(
                   padding: EdgeInsets.zero,
-                  iconSize: 16,
+                  iconSize: MeowoIconSize.xs,
+                  iconConstraints: const BoxConstraints(
+                    minWidth: 28,
+                    minHeight: 28,
+                  ),
                   icon: Icon(
                     Icons.more_horiz_rounded,
-                    size: 16,
+                    size: MeowoIconSize.xs,
                     color: scheme.onSurfaceVariant.withValues(alpha: 0.72),
                   ),
-                  onSelected: (action) => _handlePageAction(p, action),
+                  onSelected: (action) => _handlePageAction(p, action, l10n),
                   itemBuilder: (_) => [
                     PopupMenuItem(
                       value: 'child',
-                      child: Text(zh ? '新建子页面' : 'New sub-page'),
+                      child: MeowoMenuRow(
+                        icon: Icons.add_rounded,
+                        label: l10n.outlineNewSubPage,
+                      ),
                     ),
                     PopupMenuItem(
                       value: 'pin',
-                      child: Text(
-                        p.pinned
-                            ? (zh ? '取消置顶' : 'Unpin')
-                            : (zh ? '置顶' : 'Pin'),
+                      child: MeowoMenuRow(
+                        icon: p.pinned
+                            ? Icons.push_pin_rounded
+                            : Icons.push_pin_outlined,
+                        label: p.pinned
+                            ? l10n.outlineUnpinPage
+                            : l10n.outlinePinPage,
                       ),
                     ),
                     PopupMenuItem(
                       value: 'icon',
-                      child: Text(zh ? '更换图标' : 'Change icon'),
+                      child: MeowoMenuRow(
+                        icon: Icons.sentiment_satisfied_alt_outlined,
+                        label: l10n.outlineChangeIcon,
+                      ),
                     ),
                     PopupMenuItem(
                       value: 'move',
-                      child: Text(zh ? '移动到...' : 'Move to...'),
+                      child: MeowoMenuRow(
+                        icon: Icons.drive_file_move_outlined,
+                        label: l10n.outlineMoveTo,
+                      ),
                     ),
                     PopupMenuItem(
                       value: 'dup',
-                      child: Text(zh ? '复制页面' : 'Duplicate'),
+                      child: MeowoMenuRow(
+                        icon: Icons.content_copy_rounded,
+                        label: l10n.outlineDuplicatePage,
+                      ),
                     ),
                     PopupMenuItem(
                       value: 'archive',
-                      child: Text(zh ? '归档' : 'Archive'),
+                      child: MeowoMenuRow(
+                        icon: Icons.archive_outlined,
+                        label: l10n.outlineArchive,
+                      ),
                     ),
                     const PopupMenuDivider(),
                     PopupMenuItem(
                       value: 'trash',
-                      child: Text(
-                        zh ? '移到回收站' : 'Move to trash',
-                        style: TextStyle(color: scheme.error),
+                      child: MeowoMenuRow(
+                        icon: Icons.delete_outline_rounded,
+                        label: l10n.moveToTrash,
+                        destructive: true,
                       ),
                     ),
                   ],
@@ -590,15 +699,22 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
         builder: (context, candidates, _) {
           return LongPressDraggable<String>(
             data: p.id,
-            feedback: Material(
-              elevation: 6,
-              borderRadius: BorderRadius.circular(8),
-              color: scheme.surfaceContainerHighest,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            feedback: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: MeowoSurface.floatingColor(scheme),
+                borderRadius: BorderRadius.circular(MeowoRadius.xs),
+                border: MeowoSurface.hairlineBorder(context, strong: true),
+                boxShadow: MeowoSurface.elevatedShadows(
+                  context,
+                  floating: true,
+                ),
+              ),
+              child: Material(
+                type: MaterialType.transparency,
                 child: Text(
-                  '${p.icon.isEmpty ? '📄' : p.icon} ${p.title.isEmpty ? 'Untitled' : p.title}',
-                  style: TextStyle(fontSize: 13, color: scheme.onSurface),
+                  '${p.icon.isEmpty ? '📄' : p.icon} ${p.title.isEmpty ? l10n.untitled : p.title}',
+                  style: MeowoType.labelStyle(scheme.onSurface),
                 ),
               ),
             ),
@@ -611,11 +727,15 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
     return [
       interactiveRow,
       if (hasChildren && expanded)
-        for (final child in node.children) ..._buildTreeRows(context, child),
+        for (final child in node.children) ..._buildTreeRows(context, child, l10n),
     ];
   }
 
-  Future<void> _handlePageAction(OutlinePageSummary p, String action) async {
+  Future<void> _handlePageAction(
+    OutlinePageSummary p,
+    String action,
+    AppLocalizations l10n,
+  ) async {
     final ctrl = widget.controller;
     switch (action) {
       case 'child':
@@ -624,12 +744,11 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
       case 'pin':
         await ctrl.togglePinPage(p.id);
       case 'icon':
-        final icon = await showOutlineEmojiPicker(context, zh: widget.zh);
+        final icon = await showOutlineEmojiPicker(context);
         if (icon != null) await ctrl.setPageIcon(p.id, icon);
       case 'move':
         final picked = await showOutlineMoveParentPicker(
           context,
-          zh: widget.zh,
           pages: ctrl.activePages,
           movingPageId: p.id,
         );
@@ -643,13 +762,9 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
       case 'trash':
         final ok = await showConfirmDialog(
           context,
-          title: widget.zh ? '移到回收站？' : 'Move to trash?',
-          content: Text(
-            widget.zh
-                ? '该页面及其子页面将移入回收站。'
-                : 'This page and its sub-pages will be moved to trash.',
-          ),
-          confirmLabel: widget.zh ? '移到回收站' : 'Move to trash',
+          title: l10n.outlineMoveToTrashTitle,
+          content: Text(l10n.outlineMoveToTrashBody),
+          confirmLabel: l10n.moveToTrash,
           destructive: true,
         );
         if (ok) await ctrl.trashPage(p.id);

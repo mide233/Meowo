@@ -4987,6 +4987,810 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Import Markdown folder'**
   String get importMarkdownFolder;
+
+  /// No description provided for @outlineReadMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Read mode'**
+  String get outlineReadMode;
+
+  /// No description provided for @outlineEditMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit mode'**
+  String get outlineEditMode;
+
+  /// No description provided for @outlineFullWidth.
+  ///
+  /// In en, this message translates to:
+  /// **'Full width'**
+  String get outlineFullWidth;
+
+  /// No description provided for @outlineReadableWidth.
+  ///
+  /// In en, this message translates to:
+  /// **'Readable width'**
+  String get outlineReadableWidth;
+
+  /// No description provided for @outlineFindInPage.
+  ///
+  /// In en, this message translates to:
+  /// **'Find'**
+  String get outlineFindInPage;
+
+  /// No description provided for @outlinePinPage.
+  ///
+  /// In en, this message translates to:
+  /// **'Pin page'**
+  String get outlinePinPage;
+
+  /// No description provided for @outlineUnpinPage.
+  ///
+  /// In en, this message translates to:
+  /// **'Unpin page'**
+  String get outlineUnpinPage;
+
+  /// No description provided for @outlineSaveAsTemplate.
+  ///
+  /// In en, this message translates to:
+  /// **'Save as template'**
+  String get outlineSaveAsTemplate;
+
+  /// No description provided for @outlineSavedAsTemplate.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved as template'**
+  String get outlineSavedAsTemplate;
+
+  /// No description provided for @outlineExportMarkdownFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Export Markdown Folder'**
+  String get outlineExportMarkdownFolder;
+
+  /// No description provided for @outlineImportMarkdownFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Import Markdown Folder'**
+  String get outlineImportMarkdownFolder;
+
+  /// No description provided for @outlineExportedMarkdown.
+  ///
+  /// In en, this message translates to:
+  /// **'Markdown exported'**
+  String get outlineExportedMarkdown;
+
+  /// No description provided for @outlineExportedTreeSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Exported {pages} pages & {blobs} assets'**
+  String outlineExportedTreeSummary(int pages, int blobs);
+
+  /// No description provided for @outlineImportedTreeSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Imported {pages} pages'**
+  String outlineImportedTreeSummary(int pages);
+
+  /// No description provided for @outlineMoveToTrashTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Move to trash?'**
+  String get outlineMoveToTrashTitle;
+
+  /// No description provided for @outlineMoveToTrashBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This page and its sub-pages will be moved to trash.'**
+  String get outlineMoveToTrashBody;
+
+  /// No description provided for @outlineDeletePermanentlyTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete permanently?'**
+  String get outlineDeletePermanentlyTitle;
+
+  /// No description provided for @outlineDeletePermanentlyBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This cannot be undone. This page and its sub-pages will be permanently deleted.'**
+  String get outlineDeletePermanentlyBody;
+
+  /// No description provided for @outlineDeletePermanently.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete permanently'**
+  String get outlineDeletePermanently;
+
+  /// No description provided for @outlineSaveFailedExportCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Save failed; export cancelled'**
+  String get outlineSaveFailedExportCancelled;
+
+  /// No description provided for @outlineSaveFailedImportCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Save failed; import cancelled'**
+  String get outlineSaveFailedImportCancelled;
+
+  /// No description provided for @outlineSaveFailedRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Save failed, please retry'**
+  String get outlineSaveFailedRetry;
+
+  /// No description provided for @outlineCreateFirstPage.
+  ///
+  /// In en, this message translates to:
+  /// **'Create first page'**
+  String get outlineCreateFirstPage;
+
+  /// No description provided for @outlineEmptyReadOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'No pages in this notebook.'**
+  String get outlineEmptyReadOnly;
+
+  /// No description provided for @outlineFindHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Find...'**
+  String get outlineFindHint;
+
+  /// No description provided for @outlineReplaceHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Replace...'**
+  String get outlineReplaceHint;
+
+  /// No description provided for @outlineReplace.
+  ///
+  /// In en, this message translates to:
+  /// **'Replace'**
+  String get outlineReplace;
+
+  /// No description provided for @outlineReplaceAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All'**
+  String get outlineReplaceAll;
+
+  /// No description provided for @outlineToggleReplace.
+  ///
+  /// In en, this message translates to:
+  /// **'Toggle replace'**
+  String get outlineToggleReplace;
+
+  /// No description provided for @outlineAddIcon.
+  ///
+  /// In en, this message translates to:
+  /// **'Add icon'**
+  String get outlineAddIcon;
+
+  /// No description provided for @outlineAddCover.
+  ///
+  /// In en, this message translates to:
+  /// **'Add cover'**
+  String get outlineAddCover;
+
+  /// No description provided for @outlineApplyTemplate.
+  ///
+  /// In en, this message translates to:
+  /// **'Template'**
+  String get outlineApplyTemplate;
+
+  /// No description provided for @outlineUntitledPage.
+  ///
+  /// In en, this message translates to:
+  /// **'Untitled'**
+  String get outlineUntitledPage;
+
+  /// No description provided for @outlinePinnedBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Pinned'**
+  String get outlinePinnedBadge;
+
+  /// No description provided for @outlineWordReadStats.
+  ///
+  /// In en, this message translates to:
+  /// **'{words} words · {minutes} min read'**
+  String outlineWordReadStats(int words, int minutes);
+
+  /// No description provided for @outlineTemplateBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Template'**
+  String get outlineTemplateBadge;
+
+  /// No description provided for @outlineChangeCover.
+  ///
+  /// In en, this message translates to:
+  /// **'Change cover'**
+  String get outlineChangeCover;
+
+  /// No description provided for @outlineSubPages.
+  ///
+  /// In en, this message translates to:
+  /// **'Sub-pages'**
+  String get outlineSubPages;
+
+  /// No description provided for @outlineNewSubPage.
+  ///
+  /// In en, this message translates to:
+  /// **'New sub-page'**
+  String get outlineNewSubPage;
+
+  /// No description provided for @outlineSearchPagesHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Search pages...'**
+  String get outlineSearchPagesHint;
+
+  /// No description provided for @outlineNewPage.
+  ///
+  /// In en, this message translates to:
+  /// **'New page'**
+  String get outlineNewPage;
+
+  /// No description provided for @outlineNoMatches.
+  ///
+  /// In en, this message translates to:
+  /// **'No matching pages'**
+  String get outlineNoMatches;
+
+  /// No description provided for @outlineSectionPinned.
+  ///
+  /// In en, this message translates to:
+  /// **'Pinned'**
+  String get outlineSectionPinned;
+
+  /// No description provided for @outlineSectionPages.
+  ///
+  /// In en, this message translates to:
+  /// **'Documents'**
+  String get outlineSectionPages;
+
+  /// No description provided for @outlineSectionTemplates.
+  ///
+  /// In en, this message translates to:
+  /// **'Templates ({count})'**
+  String outlineSectionTemplates(int count);
+
+  /// No description provided for @outlineSectionArchived.
+  ///
+  /// In en, this message translates to:
+  /// **'Archived ({count})'**
+  String outlineSectionArchived(int count);
+
+  /// No description provided for @outlineSectionTrash.
+  ///
+  /// In en, this message translates to:
+  /// **'Trash ({count})'**
+  String outlineSectionTrash(int count);
+
+  /// No description provided for @outlineUntitledTemplate.
+  ///
+  /// In en, this message translates to:
+  /// **'Untitled template'**
+  String get outlineUntitledTemplate;
+
+  /// No description provided for @outlineUseTemplate.
+  ///
+  /// In en, this message translates to:
+  /// **'Use template'**
+  String get outlineUseTemplate;
+
+  /// No description provided for @outlineChangeIcon.
+  ///
+  /// In en, this message translates to:
+  /// **'Change icon'**
+  String get outlineChangeIcon;
+
+  /// No description provided for @outlineMoveTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Move to...'**
+  String get outlineMoveTo;
+
+  /// No description provided for @outlineDuplicatePage.
+  ///
+  /// In en, this message translates to:
+  /// **'Duplicate'**
+  String get outlineDuplicatePage;
+
+  /// No description provided for @outlineArchive.
+  ///
+  /// In en, this message translates to:
+  /// **'Archive'**
+  String get outlineArchive;
+
+  /// No description provided for @outlineUnarchive.
+  ///
+  /// In en, this message translates to:
+  /// **'Unarchive'**
+  String get outlineUnarchive;
+
+  /// No description provided for @outlineTocEmptyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Add headings to build an outline.'**
+  String get outlineTocEmptyHint;
+
+  /// No description provided for @outlineBacklinksEmptyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'No backlinks to this page yet.'**
+  String get outlineBacklinksEmptyHint;
+
+  /// No description provided for @outlineSlashText.
+  ///
+  /// In en, this message translates to:
+  /// **'Text'**
+  String get outlineSlashText;
+
+  /// No description provided for @outlineSlashH1.
+  ///
+  /// In en, this message translates to:
+  /// **'Heading 1'**
+  String get outlineSlashH1;
+
+  /// No description provided for @outlineSlashH2.
+  ///
+  /// In en, this message translates to:
+  /// **'Heading 2'**
+  String get outlineSlashH2;
+
+  /// No description provided for @outlineSlashH3.
+  ///
+  /// In en, this message translates to:
+  /// **'Heading 3'**
+  String get outlineSlashH3;
+
+  /// No description provided for @outlineSlashH4.
+  ///
+  /// In en, this message translates to:
+  /// **'Heading 4'**
+  String get outlineSlashH4;
+
+  /// No description provided for @outlineSlashBulletList.
+  ///
+  /// In en, this message translates to:
+  /// **'Bullet List'**
+  String get outlineSlashBulletList;
+
+  /// No description provided for @outlineSlashNumberedList.
+  ///
+  /// In en, this message translates to:
+  /// **'Numbered List'**
+  String get outlineSlashNumberedList;
+
+  /// No description provided for @outlineSlashChecklist.
+  ///
+  /// In en, this message translates to:
+  /// **'Checklist'**
+  String get outlineSlashChecklist;
+
+  /// No description provided for @outlineSlashToggle.
+  ///
+  /// In en, this message translates to:
+  /// **'Toggle'**
+  String get outlineSlashToggle;
+
+  /// No description provided for @outlineSlashQuote.
+  ///
+  /// In en, this message translates to:
+  /// **'Quote'**
+  String get outlineSlashQuote;
+
+  /// No description provided for @outlineSlashNoticeInfo.
+  ///
+  /// In en, this message translates to:
+  /// **'Notice (Info)'**
+  String get outlineSlashNoticeInfo;
+
+  /// No description provided for @outlineSlashNoticeTip.
+  ///
+  /// In en, this message translates to:
+  /// **'Notice (Tip)'**
+  String get outlineSlashNoticeTip;
+
+  /// No description provided for @outlineSlashNoticeWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'Notice (Warning)'**
+  String get outlineSlashNoticeWarning;
+
+  /// No description provided for @outlineSlashNoticeDanger.
+  ///
+  /// In en, this message translates to:
+  /// **'Notice (Danger)'**
+  String get outlineSlashNoticeDanger;
+
+  /// No description provided for @outlineSlashCodeBlock.
+  ///
+  /// In en, this message translates to:
+  /// **'Code Block'**
+  String get outlineSlashCodeBlock;
+
+  /// No description provided for @outlineSlashTable.
+  ///
+  /// In en, this message translates to:
+  /// **'Table'**
+  String get outlineSlashTable;
+
+  /// No description provided for @outlineSlashMath.
+  ///
+  /// In en, this message translates to:
+  /// **'Math Formula'**
+  String get outlineSlashMath;
+
+  /// No description provided for @outlineSlashDivider.
+  ///
+  /// In en, this message translates to:
+  /// **'Divider'**
+  String get outlineSlashDivider;
+
+  /// No description provided for @outlineSlashToc.
+  ///
+  /// In en, this message translates to:
+  /// **'Table of Contents'**
+  String get outlineSlashToc;
+
+  /// No description provided for @outlineSlashImage.
+  ///
+  /// In en, this message translates to:
+  /// **'Image'**
+  String get outlineSlashImage;
+
+  /// No description provided for @outlineSlashAttachment.
+  ///
+  /// In en, this message translates to:
+  /// **'File Attachment'**
+  String get outlineSlashAttachment;
+
+  /// No description provided for @outlineSlashSubPage.
+  ///
+  /// In en, this message translates to:
+  /// **'New Sub-Page'**
+  String get outlineSlashSubPage;
+
+  /// No description provided for @outlineNoMatchingCommands.
+  ///
+  /// In en, this message translates to:
+  /// **'No matching commands'**
+  String get outlineNoMatchingCommands;
+
+  /// No description provided for @outlineCreatePageQuoted.
+  ///
+  /// In en, this message translates to:
+  /// **'Create \"{title}\"'**
+  String outlineCreatePageQuoted(String title);
+
+  /// No description provided for @outlineNewSubPageTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'New embedded sub-page'**
+  String get outlineNewSubPageTitle;
+
+  /// No description provided for @outlinePageTitleHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Page title'**
+  String get outlinePageTitleHint;
+
+  /// No description provided for @outlineInsertBlock.
+  ///
+  /// In en, this message translates to:
+  /// **'Insert block (/)'**
+  String get outlineInsertBlock;
+
+  /// No description provided for @outlineBlockType.
+  ///
+  /// In en, this message translates to:
+  /// **'Block type'**
+  String get outlineBlockType;
+
+  /// No description provided for @outlineBold.
+  ///
+  /// In en, this message translates to:
+  /// **'Bold'**
+  String get outlineBold;
+
+  /// No description provided for @outlineItalic.
+  ///
+  /// In en, this message translates to:
+  /// **'Italic'**
+  String get outlineItalic;
+
+  /// No description provided for @outlineStrikethrough.
+  ///
+  /// In en, this message translates to:
+  /// **'Strikethrough'**
+  String get outlineStrikethrough;
+
+  /// No description provided for @outlineHighlight.
+  ///
+  /// In en, this message translates to:
+  /// **'Highlight'**
+  String get outlineHighlight;
+
+  /// No description provided for @outlineInlineCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Inline code'**
+  String get outlineInlineCode;
+
+  /// No description provided for @outlineInlineMath.
+  ///
+  /// In en, this message translates to:
+  /// **'Inline math'**
+  String get outlineInlineMath;
+
+  /// No description provided for @outlineInsertLink.
+  ///
+  /// In en, this message translates to:
+  /// **'Insert link'**
+  String get outlineInsertLink;
+
+  /// No description provided for @outlineInsert.
+  ///
+  /// In en, this message translates to:
+  /// **'Insert'**
+  String get outlineInsert;
+
+  /// No description provided for @outlineOutdent.
+  ///
+  /// In en, this message translates to:
+  /// **'Outdent'**
+  String get outlineOutdent;
+
+  /// No description provided for @outlineIndent.
+  ///
+  /// In en, this message translates to:
+  /// **'Indent'**
+  String get outlineIndent;
+
+  /// No description provided for @outlineChooseIcon.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose page icon'**
+  String get outlineChooseIcon;
+
+  /// No description provided for @outlineRemove.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove'**
+  String get outlineRemove;
+
+  /// No description provided for @outlinePageCover.
+  ///
+  /// In en, this message translates to:
+  /// **'Page cover'**
+  String get outlinePageCover;
+
+  /// No description provided for @outlineRemoveCover.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove cover'**
+  String get outlineRemoveCover;
+
+  /// No description provided for @outlineGradients.
+  ///
+  /// In en, this message translates to:
+  /// **'Gradients'**
+  String get outlineGradients;
+
+  /// No description provided for @outlineColors.
+  ///
+  /// In en, this message translates to:
+  /// **'Colors'**
+  String get outlineColors;
+
+  /// No description provided for @outlineChooseLocalImage.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose local image'**
+  String get outlineChooseLocalImage;
+
+  /// No description provided for @outlineNewFromTemplate.
+  ///
+  /// In en, this message translates to:
+  /// **'New page from template'**
+  String get outlineNewFromTemplate;
+
+  /// No description provided for @outlineTopLevelRoot.
+  ///
+  /// In en, this message translates to:
+  /// **'Top level (root)'**
+  String get outlineTopLevelRoot;
+
+  /// No description provided for @outlineBlockActions.
+  ///
+  /// In en, this message translates to:
+  /// **'Block actions'**
+  String get outlineBlockActions;
+
+  /// No description provided for @outlineInsertBelow.
+  ///
+  /// In en, this message translates to:
+  /// **'Insert below'**
+  String get outlineInsertBelow;
+
+  /// No description provided for @outlineDuplicateBlock.
+  ///
+  /// In en, this message translates to:
+  /// **'Duplicate'**
+  String get outlineDuplicateBlock;
+
+  /// No description provided for @outlineTurnInto.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn into {kind}'**
+  String outlineTurnInto(String kind);
+
+  /// No description provided for @outlineMoveUp.
+  ///
+  /// In en, this message translates to:
+  /// **'Move up'**
+  String get outlineMoveUp;
+
+  /// No description provided for @outlineMoveDown.
+  ///
+  /// In en, this message translates to:
+  /// **'Move down'**
+  String get outlineMoveDown;
+
+  /// No description provided for @outlineDeleteBlock.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete block'**
+  String get outlineDeleteBlock;
+
+  /// No description provided for @outlinePlaceholderRoot.
+  ///
+  /// In en, this message translates to:
+  /// **'Type / for commands or write Markdown...'**
+  String get outlinePlaceholderRoot;
+
+  /// No description provided for @outlineHeadingPlaceholder.
+  ///
+  /// In en, this message translates to:
+  /// **'Heading {level}'**
+  String outlineHeadingPlaceholder(int level);
+
+  /// No description provided for @outlineNoticeContentHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Notice content...'**
+  String get outlineNoticeContentHint;
+
+  /// No description provided for @outlineToggleTitleHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Toggle heading...'**
+  String get outlineToggleTitleHint;
+
+  /// No description provided for @outlineToggleBodyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Details...'**
+  String get outlineToggleBodyHint;
+
+  /// No description provided for @outlineMathTapToEdit.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap to edit LaTeX formula'**
+  String get outlineMathTapToEdit;
+
+  /// No description provided for @outlineImageCaptionHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Add caption...'**
+  String get outlineImageCaptionHint;
+
+  /// No description provided for @outlineImageWidthCompact.
+  ///
+  /// In en, this message translates to:
+  /// **'Compact (45%)'**
+  String get outlineImageWidthCompact;
+
+  /// No description provided for @outlineImageWidthMedium.
+  ///
+  /// In en, this message translates to:
+  /// **'Medium (75%)'**
+  String get outlineImageWidthMedium;
+
+  /// No description provided for @outlineImageWidthFull.
+  ///
+  /// In en, this message translates to:
+  /// **'Full (100%)'**
+  String get outlineImageWidthFull;
+
+  /// No description provided for @outlineAttachmentDefault.
+  ///
+  /// In en, this message translates to:
+  /// **'Attachment'**
+  String get outlineAttachmentDefault;
+
+  /// No description provided for @outlineCodeCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Code copied'**
+  String get outlineCodeCopied;
+
+  /// No description provided for @outlineCodePlainText.
+  ///
+  /// In en, this message translates to:
+  /// **'plain text'**
+  String get outlineCodePlainText;
+
+  /// No description provided for @outlineCodeWrapLines.
+  ///
+  /// In en, this message translates to:
+  /// **'Wrap lines'**
+  String get outlineCodeWrapLines;
+
+  /// No description provided for @outlineCodeNoWrap.
+  ///
+  /// In en, this message translates to:
+  /// **'No wrap'**
+  String get outlineCodeNoWrap;
+
+  /// No description provided for @outlineCodeCopy.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy'**
+  String get outlineCodeCopy;
+
+  /// No description provided for @outlineCodeHint.
+  ///
+  /// In en, this message translates to:
+  /// **'// Code...'**
+  String get outlineCodeHint;
+
+  /// No description provided for @outlineTableAddRow.
+  ///
+  /// In en, this message translates to:
+  /// **'Row'**
+  String get outlineTableAddRow;
+
+  /// No description provided for @outlineTableAddColumn.
+  ///
+  /// In en, this message translates to:
+  /// **'Column'**
+  String get outlineTableAddColumn;
+
+  /// No description provided for @outlineTableColDefault.
+  ///
+  /// In en, this message translates to:
+  /// **'Column {index}'**
+  String outlineTableColDefault(int index);
+
+  /// No description provided for @outlineInlineTocTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Table of Contents'**
+  String get outlineInlineTocTitle;
+
+  /// No description provided for @outlineInlineTocEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No headings yet.'**
+  String get outlineInlineTocEmpty;
+
+  /// No description provided for @outlineQuoteHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Quote...'**
+  String get outlineQuoteHint;
+
+  /// No description provided for @outlineListHint.
+  ///
+  /// In en, this message translates to:
+  /// **'List item...'**
+  String get outlineListHint;
 }
 
 class _AppLocalizationsDelegate

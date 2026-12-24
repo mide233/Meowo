@@ -6,7 +6,11 @@ import 'package:flutter/services.dart';
 
 import '../../app/workspace_controller.dart';
 import '../../core/models.dart';
+import '../../data/export_models.dart';
+import '../../l10n/error_text.dart';
+import '../../l10n/l10n.dart';
 import '../../platform/export_target.dart';
+import '../../ui/anchored_menu.dart';
 import '../../ui/confirm_dialog.dart';
 import '../../ui/error_feedback.dart';
 import '../../ui/home_chrome.dart';
@@ -15,6 +19,7 @@ import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
 import '../editor/document_nav_sheet.dart';
+import '../editor/editor_bars.dart';
 import '../editor/editor_controller.dart';
 import '../editor/wiki_link_helper.dart';
 import 'outline_block_model.dart';
@@ -31,6 +36,7 @@ class OutlineScreen extends StatefulWidget {
     required this.controller,
     required this.workspace,
     this.leadingTabsSlot,
+    this.viewportWrapper,
     this.initialPageId,
   });
 
@@ -38,6 +44,7 @@ class OutlineScreen extends StatefulWidget {
   final OutlineController controller;
   final WorkspaceController workspace;
   final Widget? leadingTabsSlot;
+  final Widget Function(Widget child)? viewportWrapper;
   final String? initialPageId;
 
   @override
@@ -50,10 +57,14 @@ class OutlineScreenState extends State<OutlineScreen> {
   final ScrollController _scrollCtrl = ScrollController();
   final TextEditingController _findCtrl = TextEditingController();
   final TextEditingController _replaceCtrl = TextEditingController();
+  final FocusNode _findFocus = FocusNode();
+  final FocusNode _replaceFocus = FocusNode();
   OutlineTextEditingController? _activeTextCtrl;
   bool _navPanelOpen = false;
   bool _navPanelUserToggled = false;
+  bool _showReplace = false;
   double _lastLayoutWidth = 0;
+  String? _lastScrolledPageId;
   late DocumentNavTab _navPanelTab = _loadRememberedNavTab();
 
   OutlineController get ctrl => widget.controller;
@@ -95,6 +106,7 @@ class OutlineScreenState extends State<OutlineScreen> {
   void initState() {
     super.initState();
     ctrl.addListener(_onChanged);
+    _lastScrolledPageId = ctrl.activePage?.id;
     if (widget.initialPageId != null && widget.initialPageId!.isNotEmpty) {
       unawaited(ctrl.initialize(initialPageId: widget.initialPageId!));
     }
@@ -106,6 +118,7 @@ class OutlineScreenState extends State<OutlineScreen> {
     if (!identical(oldWidget.controller, widget.controller)) {
       oldWidget.controller.removeListener(_onChanged);
       widget.controller.addListener(_onChanged);
+      _lastScrolledPageId = widget.controller.activePage?.id;
     }
     if (widget.initialPageId != null &&
         widget.initialPageId != oldWidget.initialPageId &&
@@ -120,11 +133,26 @@ class OutlineScreenState extends State<OutlineScreen> {
     _scrollCtrl.dispose();
     _findCtrl.dispose();
     _replaceCtrl.dispose();
+    _findFocus.dispose();
+    _replaceFocus.dispose();
     super.dispose();
   }
 
   void _onChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    final nextPageId = ctrl.activePage?.id;
+    if (nextPageId != _lastScrolledPageId) {
+      _lastScrolledPageId = nextPageId;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scrollCtrl.hasClients) {
+          _scrollCtrl.jumpTo(0);
+        }
+      });
+    }
+    if (!ctrl.findOpen && _findCtrl.text.isNotEmpty) {
+      _findCtrl.clear();
+    }
+    setState(() {});
   }
 
   bool handleBack() {
@@ -144,6 +172,16 @@ class OutlineScreenState extends State<OutlineScreen> {
       return true;
     }
     return false;
+  }
+
+  Future<void> _back() async {
+    try {
+      await widget.workspace.showLibrary();
+    } catch (e) {
+      if (mounted) {
+        showErrorSnackBar(context, describeError(context.l10n, e));
+      }
+    }
   }
 
   Future<void> _toggleNavPanel() async {
@@ -181,7 +219,11 @@ class OutlineScreenState extends State<OutlineScreen> {
 
   bool get _zh => Localizations.localeOf(context).languageCode == 'zh';
 
+  bool get _isFindInputFocused =>
+      _findFocus.hasFocus || _replaceFocus.hasFocus;
+
   void _applyFormatMarker(String marker) {
+    if (ctrl.readOnly || ctrl.readMode) return;
     final tc = _activeTextCtrl;
     if (tc == null || ctrl.focusedBlockId == null) return;
     final idx = ctrl.blocks.indexWhere((b) => b.id == ctrl.focusedBlockId);
@@ -197,15 +239,17 @@ class OutlineScreenState extends State<OutlineScreen> {
   }
 
   Future<void> _insertLinkDialog() async {
+    if (ctrl.readOnly || ctrl.readMode) return;
+    final l10n = context.l10n;
     final tc = _activeTextCtrl;
     final idx = ctrl.focusedBlockId == null
         ? -1
         : ctrl.blocks.indexWhere((b) => b.id == ctrl.focusedBlockId);
     final url = await showTextInputDialog(
       context,
-      title: _zh ? '插入链接' : 'Insert link',
+      title: l10n.outlineInsertLink,
       hintText: 'https://...',
-      confirmLabel: _zh ? '插入' : 'Insert',
+      confirmLabel: l10n.outlineInsert,
     );
     if (url == null || url.trim().isEmpty || !mounted) return;
     if (tc != null && idx >= 0) {
@@ -220,7 +264,27 @@ class OutlineScreenState extends State<OutlineScreen> {
     }
   }
 
+  Future<void> _renameNotebook() async {
+    if (ctrl.readOnly) return;
+    final l10n = context.l10n;
+    final next = await showTextInputDialog(
+      context,
+      title: l10n.renameDocument,
+      initialValue: ctrl.meta.title,
+      confirmLabel: l10n.rename,
+    );
+    if (next == null || next.trim().isEmpty || !mounted) return;
+    try {
+      await widget.workspace.renameDocument(ctrl.documentId, next.trim());
+    } catch (e) {
+      if (mounted) {
+        showErrorSnackBar(context, describeError(l10n, e));
+      }
+    }
+  }
+
   Future<void> _handleSlashSelect(OutlineSlashItem item) async {
+    final l10n = context.l10n;
     final trig = ctrl.slashTrigger;
     final afterIdx = trig?.blockIndex ?? ctrl.blocks.length - 1;
     if (item.isSpecialAction) {
@@ -233,9 +297,9 @@ class OutlineScreenState extends State<OutlineScreen> {
         case 'subpage':
           final title = await showTextInputDialog(
             context,
-            title: _zh ? '新建并嵌入子页面' : 'New embedded sub-page',
-            hintText: _zh ? '页面标题' : 'Page title',
-            confirmLabel: _zh ? '创建' : 'Create',
+            title: l10n.outlineNewSubPageTitle,
+            hintText: l10n.outlinePageTitleHint,
+            confirmLabel: l10n.create,
           );
           if (title != null && title.trim().isNotEmpty) {
             await ctrl.insertSubPageEmbed(afterIdx, title.trim());
@@ -293,7 +357,11 @@ class OutlineScreenState extends State<OutlineScreen> {
     );
     if (file == null) return;
     final ext = file.name.split('.').last.toLowerCase();
-    final mime = (ext == 'jpg' || ext == 'jpeg') ? 'image/jpeg' : 'image/png';
+    final mime = switch (ext) {
+      'jpg' || 'jpeg' => 'image/jpeg',
+      'webp' => 'image/webp',
+      _ => 'image/png',
+    };
     await ctrl.setCoverFromFile(file.path, mime);
   }
 
@@ -306,7 +374,6 @@ class OutlineScreenState extends State<OutlineScreen> {
   }
 
   Future<void> _handleWikiLinkTap(String target) async {
-    // 1. Check current Outline notebook pages first.
     final norm = target.trim().toLowerCase();
     for (final p in ctrl.activePages) {
       if (p.title.trim().toLowerCase() == norm) {
@@ -314,7 +381,6 @@ class OutlineScreenState extends State<OutlineScreen> {
         return;
       }
     }
-    // 2. Fallback to workspace-wide wiki-link navigation.
     if (!mounted) return;
     await openOrCreateWikiLink(context, widget.workspace, target);
   }
@@ -325,9 +391,46 @@ class OutlineScreenState extends State<OutlineScreen> {
     }
   }
 
-  Future<void> _exportMarkdown() async {
+  Future<void> _exportMeowo() async {
+    final l10n = context.l10n;
+    final safeName = sanitizeFileTitle(ctrl.meta.title, fallback: l10n.untitled);
     final dest = await chooseExportDestination(
-      suggestedName: '${ctrl.meta.title}.md',
+      suggestedName: '$safeName.meowo',
+      mime: 'application/octet-stream',
+    );
+    if (dest == null || !mounted) return;
+    try {
+      final flushed = await ctrl.flush();
+      if (!flushed) {
+        await discardExportDestination(dest);
+        if (mounted) {
+          showErrorSnackBar(
+            context,
+            ctrl.saveError ?? l10n.outlineSaveFailedExportCancelled,
+          );
+        }
+        return;
+      }
+      ctrl.repository.exportDocument(
+        ctrl.documentId,
+        dest.filePath,
+        overwrite: true,
+      );
+      await commitExportDestination(dest);
+      if (mounted) {
+        showPlainSnackBar(context, l10n.exportMeowoSuccess(dest.displayName));
+      }
+    } catch (e) {
+      await discardExportDestination(dest);
+      if (mounted) showErrorSnackBar(context, describeError(l10n, e));
+    }
+  }
+
+  Future<void> _exportMarkdown() async {
+    final l10n = context.l10n;
+    final safeName = sanitizeFileTitle(ctrl.meta.title, fallback: l10n.untitled);
+    final dest = await chooseExportDestination(
+      suggestedName: '$safeName.md',
       mime: 'text/markdown',
     );
     if (dest == null || !mounted) return;
@@ -336,9 +439,9 @@ class OutlineScreenState extends State<OutlineScreen> {
       if (!flushed) {
         await discardExportDestination(dest);
         if (mounted) {
-          showPlainSnackBar(
+          showErrorSnackBar(
             context,
-            ctrl.saveError ?? (_zh ? '保存失败，已取消导出' : 'Save failed; export cancelled'),
+            ctrl.saveError ?? l10n.outlineSaveFailedExportCancelled,
           );
         }
         return;
@@ -350,24 +453,25 @@ class OutlineScreenState extends State<OutlineScreen> {
       );
       await commitExportDestination(dest);
       if (mounted) {
-        showPlainSnackBar(context, _zh ? '已导出 Markdown' : 'Markdown exported');
+        showPlainSnackBar(context, l10n.outlineExportedMarkdown);
       }
     } catch (e) {
       await discardExportDestination(dest);
-      if (mounted) showPlainSnackBar(context, e.toString());
+      if (mounted) showErrorSnackBar(context, describeError(l10n, e));
     }
   }
 
   Future<void> _exportTree() async {
+    final l10n = context.l10n;
     final dir = await getDirectoryPath();
     if (dir == null || !mounted) return;
     try {
       final flushed = await ctrl.flush();
       if (!flushed) {
         if (mounted) {
-          showPlainSnackBar(
+          showErrorSnackBar(
             context,
-            ctrl.saveError ?? (_zh ? '保存失败，已取消导出' : 'Save failed; export cancelled'),
+            ctrl.saveError ?? l10n.outlineSaveFailedExportCancelled,
           );
         }
         return;
@@ -380,26 +484,25 @@ class OutlineScreenState extends State<OutlineScreen> {
       if (mounted) {
         showPlainSnackBar(
           context,
-          _zh
-              ? '已导出 ${res.exportedPages} 篇页面与 ${res.exportedBlobs} 个附件'
-              : 'Exported ${res.exportedPages} pages & ${res.exportedBlobs} assets',
+          l10n.outlineExportedTreeSummary(res.exportedPages, res.exportedBlobs),
         );
       }
     } catch (e) {
-      if (mounted) showPlainSnackBar(context, e.toString());
+      if (mounted) showErrorSnackBar(context, describeError(l10n, e));
     }
   }
 
   Future<void> _importTree() async {
+    final l10n = context.l10n;
     final dir = await getDirectoryPath();
     if (dir == null || !mounted) return;
     try {
       final flushed = await ctrl.flush();
       if (!flushed) {
         if (mounted) {
-          showPlainSnackBar(
+          showErrorSnackBar(
             context,
-            ctrl.saveError ?? (_zh ? '保存失败，已取消导入' : 'Save failed; import cancelled'),
+            ctrl.saveError ?? l10n.outlineSaveFailedImportCancelled,
           );
         }
         return;
@@ -412,53 +515,107 @@ class OutlineScreenState extends State<OutlineScreen> {
       if (mounted) {
         showPlainSnackBar(
           context,
-          _zh
-              ? '已导入 ${res.importedPages} 篇页面'
-              : 'Imported ${res.importedPages} pages',
+          l10n.outlineImportedTreeSummary(res.importedPages),
         );
       }
     } catch (e) {
-      if (mounted) showPlainSnackBar(context, e.toString());
+      if (mounted) showErrorSnackBar(context, describeError(l10n, e));
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final zh = _zh;
+    final l10n = context.l10n;
+    final canMutate = !ctrl.readOnly && !ctrl.readMode;
 
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyF, control: true): () =>
-            ctrl.setFindOpen(true),
-        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): () =>
-            ctrl.setFindOpen(true),
-        const SingleActivator(LogicalKeyboardKey.keyB, control: true): () =>
-            _applyFormatMarker('**'),
-        const SingleActivator(LogicalKeyboardKey.keyB, meta: true): () =>
-            _applyFormatMarker('**'),
-        const SingleActivator(LogicalKeyboardKey.keyI, control: true): () =>
-            _applyFormatMarker('*'),
-        const SingleActivator(LogicalKeyboardKey.keyI, meta: true): () =>
-            _applyFormatMarker('*'),
-        const SingleActivator(LogicalKeyboardKey.keyE, control: true): () =>
-            _applyFormatMarker('`'),
-        const SingleActivator(LogicalKeyboardKey.keyE, meta: true): () =>
-            _applyFormatMarker('`'),
-        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
-            unawaited(_insertLinkDialog()),
-        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () =>
-            unawaited(_insertLinkDialog()),
+        const SingleActivator(LogicalKeyboardKey.keyS, control: true): () =>
+            unawaited(ctrl.flush()),
+        const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () =>
+            unawaited(ctrl.flush()),
+        const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false):
+            () {
+              handleBack();
+            },
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true): () {
+          ctrl.setFindOpen(true);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _findFocus.requestFocus();
+          });
+        },
+        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): () {
+          ctrl.setFindOpen(true);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _findFocus.requestFocus();
+          });
+        },
+        const SingleActivator(LogicalKeyboardKey.keyB, control: true): () {
+          if (canMutate) _applyFormatMarker('**');
+        },
+        const SingleActivator(LogicalKeyboardKey.keyB, meta: true): () {
+          if (canMutate) _applyFormatMarker('**');
+        },
+        const SingleActivator(LogicalKeyboardKey.keyI, control: true): () {
+          if (canMutate) _applyFormatMarker('*');
+        },
+        const SingleActivator(LogicalKeyboardKey.keyI, meta: true): () {
+          if (canMutate) _applyFormatMarker('*');
+        },
+        const SingleActivator(LogicalKeyboardKey.keyE, control: true): () {
+          if (canMutate) _applyFormatMarker('`');
+        },
+        const SingleActivator(LogicalKeyboardKey.keyE, meta: true): () {
+          if (canMutate) _applyFormatMarker('`');
+        },
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () {
+          if (canMutate) unawaited(_insertLinkDialog());
+        },
+        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () {
+          if (canMutate) unawaited(_insertLinkDialog());
+        },
         const SingleActivator(LogicalKeyboardKey.keyS, control: true, shift: true):
-            () => _applyFormatMarker('~~'),
+            () {
+              if (canMutate) _applyFormatMarker('~~');
+            },
+        const SingleActivator(LogicalKeyboardKey.keyS, meta: true, shift: true):
+            () {
+              if (canMutate) _applyFormatMarker('~~');
+            },
         const SingleActivator(LogicalKeyboardKey.keyH, control: true, shift: true):
-            () => _applyFormatMarker('=='),
-        const SingleActivator(LogicalKeyboardKey.keyZ, control: true): ctrl.undo,
-        const SingleActivator(LogicalKeyboardKey.keyZ, meta: true): ctrl.undo,
-        const SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true):
-            ctrl.redo,
-        const SingleActivator(LogicalKeyboardKey.keyZ, meta: true, shift: true):
-            ctrl.redo,
+            () {
+              if (canMutate) _applyFormatMarker('==');
+            },
+        const SingleActivator(LogicalKeyboardKey.keyH, meta: true, shift: true):
+            () {
+              if (canMutate) _applyFormatMarker('==');
+            },
+        if (!_isFindInputFocused) ...{
+          const SingleActivator(LogicalKeyboardKey.keyZ, control: true): () {
+            if (canMutate) ctrl.undo();
+          },
+          const SingleActivator(LogicalKeyboardKey.keyZ, meta: true): () {
+            if (canMutate) ctrl.undo();
+          },
+          const SingleActivator(
+            LogicalKeyboardKey.keyZ,
+            control: true,
+            shift: true,
+          ): () {
+            if (canMutate) ctrl.redo();
+          },
+          const SingleActivator(
+            LogicalKeyboardKey.keyZ,
+            meta: true,
+            shift: true,
+          ): () {
+            if (canMutate) ctrl.redo();
+          },
+          const SingleActivator(LogicalKeyboardKey.keyY, control: true): () {
+            if (canMutate) ctrl.redo();
+          },
+        },
       },
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -524,48 +681,108 @@ class OutlineScreenState extends State<OutlineScreen> {
                 )
               : const SizedBox.shrink();
 
+          final readOnlyBanner = Material(
+            color: scheme.tertiaryContainer,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    Icons.lock_outline,
+                    size: 15,
+                    color: scheme.onTertiaryContainer,
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      l10n.readOnlyBanner,
+                      textAlign: TextAlign.center,
+                      style: MeowoType.captionStyle(scheme.onTertiaryContainer),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+
+          final showInlineBreadcrumbStrip =
+              widget.leadingTabsSlot != null && ctrl.breadcrumbs.length > 1;
+          final editorColumn = Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (showInlineBreadcrumbStrip)
+                _buildBreadcrumbStrip(context, scheme, l10n),
+              Expanded(child: _buildEditorBody(context, l10n)),
+            ],
+          );
+
+          final mainWorkspace = Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              dockedNavPanel,
+              Expanded(child: editorColumn),
+            ],
+          );
+
           return Material(
             color: MeowoSurface.pageColor(scheme),
             child: SafeArea(
+              top: false,
               bottom: false,
               child: Column(
                 children: [
-                  if (widget.leadingTabsSlot != null) widget.leadingTabsSlot!,
                   _buildTopBar(
                     context,
+                    availableWidth: availableWidth,
                     wide: wide,
                     navOpen: navOpen,
-                    zh: zh,
                   ),
-                  if (ctrl.findOpen) _buildFindBar(context, zh),
+                  MeowoReveal(
+                    visible: ctrl.readOnly,
+                    slideOffset: const Offset(0, -0.15),
+                    alignment: Alignment.topCenter,
+                    child: readOnlyBanner,
+                  ),
+                  MeowoReveal(
+                    visible: ctrl.findOpen,
+                    slideOffset: const Offset(0, -0.15),
+                    alignment: Alignment.topCenter,
+                    enterDuration: MeowoMotion.enterFast,
+                    exitDuration: MeowoMotion.exitFast,
+                    child: _buildFindBar(context, l10n),
+                  ),
                   Expanded(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        dockedNavPanel,
-                        Expanded(child: _buildEditorBody(context, zh)),
-                      ],
-                    ),
+                    child: widget.viewportWrapper != null
+                        ? widget.viewportWrapper!(mainWorkspace)
+                        : mainWorkspace,
                   ),
-                  if (!ctrl.readOnly &&
-                      !ctrl.readMode &&
-                      (keyboardOpen || !wide))
-                    OutlineFormatToolbar(
-                      zh: zh,
+                  MeowoReveal(
+                    visible: canMutate && (keyboardOpen || !wide),
+                    slideOffset: const Offset(0, 0.14),
+                    alignment: Alignment.bottomCenter,
+                    enterDuration: MeowoMotion.enterFast,
+                    exitDuration: MeowoMotion.exitFast,
+                    child: OutlineFormatToolbar(
                       canUndo: ctrl.canUndo,
                       canRedo: ctrl.canRedo,
                       onUndo: ctrl.undo,
                       onRedo: ctrl.redo,
                       onInsertSlash: () {
+                        if (ctrl.blocks.isEmpty) return;
                         final idx = ctrl.focusedBlockId == null
                             ? ctrl.blocks.length - 1
                             : ctrl.blocks.indexWhere(
                                 (b) => b.id == ctrl.focusedBlockId,
                               );
                         final safe = idx < 0 ? ctrl.blocks.length - 1 : idx;
+                        final cur = ctrl.blocks[safe].text;
+                        final prefix =
+                            (cur.isEmpty || cur.endsWith(' ')) ? '/' : ' /';
                         ctrl.updateBlockText(
                           safe,
-                          '${ctrl.blocks[safe].text}/',
+                          '$cur$prefix',
+                          cursorOffset: cur.length + prefix.length,
                           applyInputRules: false,
                         );
                       },
@@ -584,25 +801,49 @@ class OutlineScreenState extends State<OutlineScreen> {
                         if (idx >= 0) ctrl.outdentBlock(idx);
                       },
                       onPickBlockType: () async {
-                        final picked = await showMeowoAdaptiveSheet<OutlineSlashItem>(
-                          context: context,
-                          builder: (ctx, _) => SafeArea(
-                            child: ListView(
-                              shrinkWrap: true,
-                              padding: const EdgeInsets.all(12),
-                              children: [
-                                for (final item in kOutlineSlashItems)
-                                  if (!item.isSpecialAction)
-                                    ListTile(
-                                      dense: true,
-                                      leading: Icon(item.icon, size: 19),
-                                      title: Text(item.label(zh)),
-                                      onTap: () => Navigator.of(ctx).pop(item),
+                        final picked =
+                            await showMeowoAdaptiveSheet<OutlineSlashItem>(
+                              context: context,
+                              builder: (ctx, sc) => Column(
+                                children: [
+                                  MeowoSheetHeader(
+                                    title: ctx.l10n.outlineBlockType,
+                                    onClose: () => Navigator.of(ctx).pop(),
+                                  ),
+                                  Divider(
+                                    height: 1,
+                                    color: MeowoSurface.dividerColor(
+                                      Theme.of(ctx).colorScheme,
                                     ),
-                              ],
-                            ),
-                          ),
-                        );
+                                  ),
+                                  Expanded(
+                                    child: ListView(
+                                      controller: sc,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 6,
+                                      ),
+                                      children: [
+                                        for (final item in kOutlineSlashItems)
+                                          if (!item.isSpecialAction)
+                                            ListTile(
+                                              dense: true,
+                                              leading: Icon(
+                                                item.icon,
+                                                size: MeowoIconSize.sm,
+                                              ),
+                                              title: Text(
+                                                item.labelFor(ctx.l10n),
+                                              ),
+                                              onTap: () =>
+                                                  Navigator.of(ctx).pop(item),
+                                            ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
                         if (picked != null) {
                           final idx = ctrl.blocks.indexWhere(
                             (b) => b.id == ctrl.focusedBlockId,
@@ -610,12 +851,16 @@ class OutlineScreenState extends State<OutlineScreen> {
                           if (idx >= 0) {
                             ctrl.convertBlockKind(idx, picked.kind);
                             if (picked.calloutVariant != null) {
-                              ctrl.setCalloutVariant(idx, picked.calloutVariant!);
+                              ctrl.setCalloutVariant(
+                                idx,
+                                picked.calloutVariant!,
+                              );
                             }
                           }
                         }
                       },
                     ),
+                  ),
                 ],
               ),
             ),
@@ -625,341 +870,567 @@ class OutlineScreenState extends State<OutlineScreen> {
     );
   }
 
+  Widget _buildBreadcrumbStrip(
+    BuildContext context,
+    ColorScheme scheme,
+    AppLocalizations l10n,
+  ) {
+    final crumbs = ctrl.breadcrumbs;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      decoration: BoxDecoration(
+        color: MeowoSurface.pageColor(scheme),
+        border: Border(
+          bottom: BorderSide(color: MeowoSurface.dividerColor(scheme)),
+        ),
+      ),
+      child: _buildCollapsedBreadcrumbs(crumbs, scheme, l10n),
+    );
+  }
+
+  Widget _buildCollapsedBreadcrumbs(
+    List<OutlinePageSummary> crumbs,
+    ColorScheme scheme,
+    AppLocalizations l10n,
+  ) {
+    if (crumbs.isEmpty) return const SizedBox.shrink();
+    String labelOf(OutlinePageSummary p) =>
+        '${p.icon.isEmpty ? '' : '${p.icon} '}${p.title.isEmpty ? l10n.untitled : p.title}';
+    final display = crumbs.length <= 3
+        ? crumbs
+        : [crumbs.first, crumbs.last];
+    final collapsed = crumbs.length > 3;
+
+    return Row(
+      children: [
+        for (var i = 0; i < display.length; i++) ...[
+          if (i > 0) ...[
+            Icon(
+              Icons.chevron_right_rounded,
+              size: MeowoIconSize.xs,
+              color: scheme.onSurfaceVariant,
+            ),
+            if (collapsed) ...[
+              Text(
+                '...',
+                style: MeowoType.captionStyle(scheme.onSurfaceVariant),
+              ),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: MeowoIconSize.xs,
+                color: scheme.onSurfaceVariant,
+              ),
+            ],
+          ],
+          Flexible(
+            flex: i == display.length - 1 ? 2 : 1,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(MeowoRadius.xs),
+              onTap: () => unawaited(ctrl.selectPage(display[i].id)),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
+                child: Text(
+                  labelOf(display[i]),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: MeowoType.labelStyle(
+                    i == display.length - 1
+                        ? scheme.onSurface
+                        : scheme.onSurfaceVariant,
+                    weight: i == display.length - 1
+                        ? FontWeight.w600
+                        : FontWeight.w400,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
   Widget _buildTopBar(
     BuildContext context, {
+    required double availableWidth,
     required bool wide,
     required bool navOpen,
-    required bool zh,
   }) {
     final scheme = Theme.of(context).colorScheme;
-    final crumbs = ctrl.breadcrumbs;
-    final saveIcon = switch (ctrl.saveStatus) {
-      SaveStatus.saved => Icon(
-        Icons.cloud_done_outlined,
-        size: 16,
-        color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
-      ),
-      SaveStatus.saving => SizedBox(
-        width: 14,
-        height: 14,
-        child: CircularProgressIndicator(
-          strokeWidth: 2,
-          color: scheme.primary,
-        ),
-      ),
-      SaveStatus.failed => IconButton(
-        iconSize: 18,
-        tooltip: ctrl.saveError ?? (zh ? '保存失败，点击重试' : 'Save failed, retry'),
-        icon: Icon(Icons.error_outline_rounded, color: scheme.error),
-        onPressed: () => unawaited(ctrl.flush()),
-      ),
-    };
+    final l10n = context.l10n;
+    final compact = availableWidth < 620;
+    final hasTabs = widget.leadingTabsSlot != null;
 
-    return Container(
-      height: 48,
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      decoration: BoxDecoration(
-        color: scheme.surface,
-        border: Border(
-          bottom: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.45)),
-        ),
-      ),
-      child: Row(
-        children: [
-          IconButton(
-            iconSize: MeowoIconSize.md,
-            tooltip: zh ? '返回资料库' : 'Back to library',
-            visualDensity: VisualDensity.compact,
-            padding: EdgeInsets.zero,
-            constraints: MeowoControl.toolbarIconConstraints,
-            icon: const Icon(Icons.arrow_back, size: MeowoIconSize.md),
-            onPressed: () => unawaited(widget.workspace.showLibrary()),
-          ),
-          IconButton(
-            key: const ValueKey('editor-nav-toggle'),
-            iconSize: MeowoIconSize.md,
-            tooltip: zh ? '页面与目录' : 'Pages & outline',
-            visualDensity: VisualDensity.compact,
-            padding: EdgeInsets.zero,
-            constraints: MeowoControl.toolbarIconConstraints,
-            isSelected: navOpen,
-            icon: Icon(
-              navOpen ? Icons.view_sidebar : Icons.view_sidebar_outlined,
-              size: MeowoIconSize.md,
-              color: navOpen ? scheme.primary : null,
+    return Material(
+      color: scheme.surface,
+      child: SafeArea(
+        bottom: false,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(color: MeowoSurface.dividerColor(scheme)),
             ),
-            onPressed: () => unawaited(_toggleNavPanel()),
           ),
-          Expanded(
-            flex: 3,
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minHeight: kMeowoWorkspaceTopBarHeight,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
               child: Row(
                 children: [
-                  for (var i = 0; i < crumbs.length; i++) ...[
-                    if (i > 0)
-                      Icon(
-                        Icons.chevron_right_rounded,
-                        size: 16,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    InkWell(
-                      borderRadius: BorderRadius.circular(6),
-                      onTap: () => unawaited(ctrl.selectPage(crumbs[i].id)),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 5,
-                          vertical: 4,
-                        ),
-                        child: Text(
-                          '${crumbs[i].icon.isEmpty ? '' : '${crumbs[i].icon} '}${crumbs[i].title.isEmpty ? (zh ? '无标题' : 'Untitled') : crumbs[i].title}',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: i == crumbs.length - 1
-                                ? FontWeight.w600
-                                : FontWeight.w400,
-                            color: i == crumbs.length - 1
-                                ? scheme.onSurface
-                                : scheme.onSurfaceVariant,
+                  IconButton(
+                    iconSize: MeowoIconSize.md,
+                    tooltip: l10n.backToLibrary,
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: MeowoControl.toolbarIconConstraints,
+                    icon: const Icon(Icons.arrow_back, size: MeowoIconSize.md),
+                    onPressed: () => unawaited(_back()),
+                  ),
+                  IconButton(
+                    key: const ValueKey('editor-nav-toggle'),
+                    iconSize: MeowoIconSize.md,
+                    tooltip: l10n.pageOverview,
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: MeowoControl.toolbarIconConstraints,
+                    isSelected: navOpen,
+                    icon: Icon(
+                      navOpen ? Icons.view_sidebar : Icons.view_sidebar_outlined,
+                      size: MeowoIconSize.md,
+                      color: navOpen ? scheme.primary : null,
+                    ),
+                    onPressed: () => unawaited(_toggleNavPanel()),
+                  ),
+                  if (hasTabs)
+                    Expanded(child: widget.leadingTabsSlot!)
+                  else
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: _buildCollapsedBreadcrumbs(
+                              ctrl.breadcrumbs,
+                              scheme,
+                              l10n,
+                            ),
                           ),
-                        ),
+                          if (ctrl.readOnly)
+                            Padding(
+                              padding: const EdgeInsets.only(left: 4),
+                              child: Icon(
+                                Icons.lock_outline,
+                                size: MeowoIconSize.xs,
+                                color: scheme.outline,
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                  ],
+                  if (!hasTabs)
+                    EditorSaveIndicator(
+                      controller: widget.editorController,
+                      compact: compact,
+                    ),
+                  IconButton(
+                    iconSize: MeowoIconSize.md,
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: MeowoControl.toolbarIconConstraints,
+                    tooltip: ctrl.readMode
+                        ? l10n.outlineEditMode
+                        : l10n.outlineReadMode,
+                    onPressed: () => ctrl.setReadMode(!ctrl.readMode),
+                    icon: MeowoIconSwap(
+                      child: Icon(
+                        ctrl.readMode
+                            ? Icons.edit_outlined
+                            : Icons.menu_book_outlined,
+                        key: ValueKey('outline-mode-${ctrl.readMode}'),
+                        size: MeowoIconSize.md,
+                        color: ctrl.readMode ? scheme.primary : null,
+                      ),
+                    ),
+                  ),
+                  if (wide)
+                    IconButton(
+                      iconSize: MeowoIconSize.md,
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: MeowoControl.toolbarIconConstraints,
+                      tooltip: ctrl.fullWidth
+                          ? l10n.outlineReadableWidth
+                          : l10n.outlineFullWidth,
+                      icon: Icon(
+                        ctrl.fullWidth
+                            ? Icons.unfold_less_rounded
+                            : Icons.unfold_more_rounded,
+                        size: MeowoIconSize.md,
+                      ),
+                      onPressed: () => ctrl.setFullWidth(!ctrl.fullWidth),
+                    ),
+                  IconButton(
+                    iconSize: MeowoIconSize.md,
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: MeowoControl.toolbarIconConstraints,
+                    tooltip: l10n.outlineFindInPage,
+                    icon: const Icon(
+                      Icons.search_rounded,
+                      size: MeowoIconSize.md,
+                    ),
+                    onPressed: () {
+                      final next = !ctrl.findOpen;
+                      ctrl.setFindOpen(next);
+                      if (next) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (mounted) _findFocus.requestFocus();
+                        });
+                      }
+                    },
+                  ),
+                  MeowoAnchoredMenuButton<String>(
+                    iconSize: MeowoIconSize.md,
+                    padding: EdgeInsets.zero,
+                    visualDensity: VisualDensity.compact,
+                    iconConstraints: MeowoControl.toolbarIconConstraints,
+                    icon: const Icon(Icons.more_vert, size: MeowoIconSize.md),
+                    onSelected: (v) async {
+                      final page = ctrl.activePage;
+                      switch (v) {
+                        case 'rename':
+                          await _renameNotebook();
+                        case 'pin':
+                          if (page != null) await ctrl.togglePinPage(page.id);
+                        case 'tpl':
+                          final ok = await ctrl.saveActivePageAsTemplate();
+                          if (!context.mounted) return;
+                          if (ok) {
+                            showPlainSnackBar(
+                              context,
+                              l10n.outlineSavedAsTemplate,
+                            );
+                          } else {
+                            showErrorSnackBar(
+                              context,
+                              ctrl.saveError ?? l10n.outlineSaveFailedRetry,
+                            );
+                          }
+                        case 'exp_meowo':
+                          await _exportMeowo();
+                        case 'exp_md':
+                          await _exportMarkdown();
+                        case 'exp_tree':
+                          await _exportTree();
+                        case 'imp_tree':
+                          await _importTree();
+                        case 'trash':
+                          if (page != null && mounted) {
+                            final ok = await showConfirmDialog(
+                              context,
+                              title: l10n.outlineMoveToTrashTitle,
+                              content: Text(l10n.outlineMoveToTrashBody),
+                              confirmLabel: l10n.moveToTrash,
+                              destructive: true,
+                            );
+                            if (ok) await ctrl.trashPage(page.id);
+                          }
+                      }
+                    },
+                    itemBuilder: (_) => [
+                      if (!ctrl.readOnly)
+                        PopupMenuItem(
+                          value: 'rename',
+                          child: MeowoMenuRow(
+                            icon: Icons.drive_file_rename_outline_rounded,
+                            label: l10n.renameDocument,
+                          ),
+                        ),
+                      if (!ctrl.readOnly && ctrl.activePage != null) ...[
+                        PopupMenuItem(
+                          value: 'pin',
+                          child: MeowoMenuRow(
+                            icon: ctrl.activePage!.pinned
+                                ? Icons.push_pin_rounded
+                                : Icons.push_pin_outlined,
+                            label: ctrl.activePage!.pinned
+                                ? l10n.outlineUnpinPage
+                                : l10n.outlinePinPage,
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'tpl',
+                          child: MeowoMenuRow(
+                            icon: Icons.dashboard_customize_outlined,
+                            label: l10n.outlineSaveAsTemplate,
+                          ),
+                        ),
+                        const PopupMenuDivider(),
+                      ],
+                      PopupMenuItem(
+                        value: 'exp_meowo',
+                        child: MeowoMenuRow(
+                          icon: Icons.archive_outlined,
+                          label: l10n.exportMeowo,
+                        ),
+                      ),
+                      PopupMenuItem(
+                        value: 'exp_md',
+                        child: MeowoMenuRow(
+                          icon: Icons.description_outlined,
+                          label: l10n.exportMarkdown,
+                        ),
+                      ),
+                      PopupMenuItem(
+                        value: 'exp_tree',
+                        child: MeowoMenuRow(
+                          icon: Icons.folder_copy_outlined,
+                          label: l10n.outlineExportMarkdownFolder,
+                        ),
+                      ),
+                      if (!ctrl.readOnly) ...[
+                        PopupMenuItem(
+                          value: 'imp_tree',
+                          child: MeowoMenuRow(
+                            icon: Icons.create_new_folder_outlined,
+                            label: l10n.outlineImportMarkdownFolder,
+                          ),
+                        ),
+                        const PopupMenuDivider(),
+                        PopupMenuItem(
+                          value: 'trash',
+                          child: MeowoMenuRow(
+                            icon: Icons.delete_outline_rounded,
+                            label: l10n.moveToTrash,
+                            destructive: true,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
                 ],
               ),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: saveIcon,
-          ),
-          IconButton(
-            iconSize: 19,
-            tooltip: ctrl.readMode
-                ? (zh ? '切换到编辑' : 'Edit mode')
-                : (zh ? '切换到阅读' : 'Read mode'),
-            icon: Icon(
-              ctrl.readMode ? Icons.edit_outlined : Icons.menu_book_outlined,
-              color: ctrl.readMode ? scheme.primary : null,
-            ),
-            onPressed: () => ctrl.setReadMode(!ctrl.readMode),
-          ),
-          if (wide)
-            IconButton(
-              iconSize: 19,
-              tooltip: ctrl.fullWidth
-                  ? (zh ? '标准页宽' : 'Readable width')
-                  : (zh ? '全宽' : 'Full width'),
-              icon: Icon(
-                ctrl.fullWidth
-                    ? Icons.unfold_less_rounded
-                    : Icons.unfold_more_rounded,
-              ),
-              onPressed: () => ctrl.setFullWidth(!ctrl.fullWidth),
-            ),
-          IconButton(
-            iconSize: 19,
-            tooltip: zh ? '页内查找' : 'Find',
-            icon: const Icon(Icons.search_rounded),
-            onPressed: () => ctrl.setFindOpen(!ctrl.findOpen),
-          ),
-          PopupMenuButton<String>(
-            iconSize: 20,
-            onSelected: (v) async {
-              final page = ctrl.activePage;
-              switch (v) {
-                case 'pin':
-                  if (page != null) await ctrl.togglePinPage(page.id);
-                case 'tpl':
-                  final messenger = ScaffoldMessenger.of(context);
-                  final ok = await ctrl.saveActivePageAsTemplate();
-                  if (mounted) {
-                    messenger.showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          ok
-                              ? (zh ? '已保存为模板' : 'Saved as template')
-                              : (ctrl.saveError ??
-                                    (zh ? '保存失败，请重试' : 'Save failed, please retry')),
-                        ),
-                      ),
-                    );
-                  }
-                case 'exp_md':
-                  await _exportMarkdown();
-                case 'exp_tree':
-                  await _exportTree();
-                case 'imp_tree':
-                  await _importTree();
-                case 'trash':
-                  if (page != null && mounted) {
-                    final ok = await showConfirmDialog(
-                      context,
-                      title: zh ? '移到回收站？' : 'Move to trash?',
-                      content: Text(
-                        zh
-                            ? '该页面及其子页面将移入回收站。'
-                            : 'This page and its sub-pages will be moved to trash.',
-                      ),
-                      confirmLabel: zh ? '移到回收站' : 'Move to trash',
-                      destructive: true,
-                    );
-                    if (ok) await ctrl.trashPage(page.id);
-                  }
-              }
-            },
-            itemBuilder: (_) => [
-              if (!ctrl.readOnly && ctrl.activePage != null) ...[
-                PopupMenuItem(
-                  value: 'pin',
-                  child: Text(
-                    ctrl.activePage!.pinned
-                        ? (zh ? '取消置顶' : 'Unpin page')
-                        : (zh ? '置顶页面' : 'Pin page'),
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 'tpl',
-                  child: Text(zh ? '另存为模板' : 'Save as template'),
-                ),
-                const PopupMenuDivider(),
-              ],
-              PopupMenuItem(
-                value: 'exp_md',
-                child: Text(zh ? '导出 Markdown' : 'Export Markdown'),
-              ),
-              PopupMenuItem(
-                value: 'exp_tree',
-                child: Text(zh ? '导出 Markdown 目录' : 'Export Markdown Folder'),
-              ),
-              if (!ctrl.readOnly) ...[
-                PopupMenuItem(
-                  value: 'imp_tree',
-                  child: Text(zh ? '导入 Markdown 目录' : 'Import Markdown Folder'),
-                ),
-                const PopupMenuDivider(),
-                PopupMenuItem(
-                  value: 'trash',
-                  child: Text(
-                    zh ? '移到回收站' : 'Move page to trash',
-                    style: TextStyle(color: scheme.error),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ],
+        ),
       ),
     );
   }
 
-  Widget _buildFindBar(BuildContext context, bool zh) {
+  Widget _buildFindBar(BuildContext context, AppLocalizations l10n) {
     final scheme = Theme.of(context).colorScheme;
     final count = ctrl.findMatches.length;
     final idxLabel = count == 0 ? '0/0' : '${ctrl.findActiveIndex + 1}/$count';
+    final canReplace = !ctrl.readOnly && !ctrl.readMode;
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
+        color: MeowoSurface.chromeColor(scheme),
         border: Border(
-          bottom: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.4)),
+          bottom: BorderSide(color: MeowoSurface.dividerColor(scheme)),
         ),
       ),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 6,
-        crossAxisAlignment: WrapCrossAlignment.center,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          SizedBox(
-            width: 180,
-            child: TextField(
-              controller: _findCtrl,
-              autofocus: true,
-              style: const TextStyle(fontSize: 13),
-              decoration: InputDecoration(
-                isDense: true,
-                hintText: zh ? '查找...' : 'Find...',
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 7,
+          Row(
+            children: [
+              if (canReplace)
+                IconButton(
+                  iconSize: MeowoIconSize.sm,
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: MeowoControl.toolbarIconConstraints,
+                  tooltip: l10n.outlineToggleReplace,
+                  icon: AnimatedRotation(
+                    turns: _showReplace ? 0.25 : 0.0,
+                    duration: MeowoMotion.enterFast,
+                    child: const Icon(Icons.chevron_right_rounded),
+                  ),
+                  onPressed: () => setState(() => _showReplace = !_showReplace),
                 ),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
+              Expanded(
+                child: TextField(
+                  controller: _findCtrl,
+                  focusNode: _findFocus,
+                  style: MeowoType.labelStyle(scheme.onSurface),
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: l10n.outlineFindHint,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    filled: true,
+                    fillColor: MeowoSurface.blockColor(scheme),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(MeowoRadius.xs),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
+                  onChanged: ctrl.setFindQuery,
+                  onSubmitted: (_) => ctrl.nextFindMatch(),
                 ),
               ),
-              onChanged: ctrl.setFindQuery,
-            ),
-          ),
-          Text(
-            idxLabel,
-            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-          ),
-          IconButton(
-            iconSize: 18,
-            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-            icon: const Icon(Icons.keyboard_arrow_up_rounded),
-            onPressed: ctrl.prevFindMatch,
-          ),
-          IconButton(
-            iconSize: 18,
-            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-            icon: const Icon(Icons.keyboard_arrow_down_rounded),
-            onPressed: ctrl.nextFindMatch,
-          ),
-          if (!ctrl.readOnly && !ctrl.readMode) ...[
-            SizedBox(
-              width: 140,
-              child: TextField(
-                controller: _replaceCtrl,
-                style: const TextStyle(fontSize: 13),
-                decoration: InputDecoration(
-                  isDense: true,
-                  hintText: zh ? '替换为...' : 'Replace...',
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 7,
-                  ),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
+              const SizedBox(width: 6),
+              Text(
+                idxLabel,
+                style: MeowoType.captionStyle(
+                  scheme.onSurfaceVariant,
+                  tabularFigures: true,
                 ),
               ),
+              IconButton(
+                iconSize: MeowoIconSize.sm,
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: MeowoControl.toolbarIconConstraints,
+                icon: const Icon(Icons.keyboard_arrow_up_rounded),
+                onPressed: ctrl.prevFindMatch,
+              ),
+              IconButton(
+                iconSize: MeowoIconSize.sm,
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: MeowoControl.toolbarIconConstraints,
+                icon: const Icon(Icons.keyboard_arrow_down_rounded),
+                onPressed: ctrl.nextFindMatch,
+              ),
+              IconButton(
+                iconSize: MeowoIconSize.sm,
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: MeowoControl.toolbarIconConstraints,
+                tooltip: l10n.close,
+                icon: const Icon(Icons.close_rounded),
+                onPressed: () => ctrl.setFindOpen(false),
+              ),
+            ],
+          ),
+          MeowoReveal(
+            visible: canReplace && _showReplace,
+            slideOffset: const Offset(0, -0.1),
+            alignment: Alignment.topCenter,
+            enterDuration: MeowoMotion.enterFast,
+            exitDuration: MeowoMotion.exitFast,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Row(
+                children: [
+                  const SizedBox(width: 36),
+                  Expanded(
+                    child: TextField(
+                      controller: _replaceCtrl,
+                      focusNode: _replaceFocus,
+                      style: MeowoType.labelStyle(scheme.onSurface),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        hintText: l10n.outlineReplaceHint,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        filled: true,
+                        fillColor: MeowoSurface.blockColor(scheme),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(MeowoRadius.xs),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: () => ctrl.replaceActiveMatch(_replaceCtrl.text),
+                    child: Text(l10n.outlineReplace),
+                  ),
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: () => ctrl.replaceAllMatches(_replaceCtrl.text),
+                    child: Text(l10n.outlineReplaceAll),
+                  ),
+                ],
+              ),
             ),
-            TextButton(
-              onPressed: () => ctrl.replaceActiveMatch(_replaceCtrl.text),
-              child: Text(zh ? '替换' : 'Replace'),
-            ),
-            TextButton(
-              onPressed: () => ctrl.replaceAllMatches(_replaceCtrl.text),
-              child: Text(zh ? '全部' : 'All'),
-            ),
-          ],
-          IconButton(
-            iconSize: 18,
-            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-            icon: const Icon(Icons.close_rounded),
-            onPressed: () => ctrl.setFindOpen(false),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildEditorBody(BuildContext context, bool zh) {
+  Widget _buildEditorBody(BuildContext context, AppLocalizations l10n) {
+    final scheme = Theme.of(context).colorScheme;
     if (ctrl.loading) {
       return const Center(child: CircularProgressIndicator(strokeWidth: 2.5));
     }
     if (ctrl.loadError != null) {
-      return Center(child: Text(ctrl.loadError!));
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.error_outline_rounded,
+                size: 44,
+                color: scheme.error,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                l10n.errorGeneric,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                ctrl.loadError!,
+                textAlign: TextAlign.center,
+                style: MeowoType.captionStyle(scheme.onSurfaceVariant),
+              ),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: () => unawaited(ctrl.initialize()),
+                child: Text(l10n.retry),
+              ),
+            ],
+          ),
+        ),
+      );
     }
     final page = ctrl.activePage;
     if (page == null) {
       return Center(
-        child: FilledButton.icon(
-          icon: const Icon(Icons.add_rounded),
-          label: Text(zh ? '新建第一篇页面' : 'Create first page'),
-          onPressed: ctrl.readOnly ? null : () => unawaited(ctrl.createPage()),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.account_tree_outlined,
+                size: 44,
+                color: scheme.onSurfaceVariant.withValues(alpha: 0.6),
+              ),
+              const SizedBox(height: 12),
+              if (ctrl.readOnly)
+                Text(
+                  l10n.outlineEmptyReadOnly,
+                  style: MeowoType.bodyStyle(scheme.onSurfaceVariant),
+                )
+              else
+                FilledButton.icon(
+                  icon: const Icon(Icons.add_rounded),
+                  label: Text(l10n.outlineCreateFirstPage),
+                  onPressed: () => unawaited(ctrl.createPage()),
+                ),
+            ],
+          ),
         ),
       );
     }
@@ -971,6 +1442,8 @@ class OutlineScreenState extends State<OutlineScreen> {
             ? ctrl.findMatches[ctrl.findActiveIndex].blockIndex
             : -1;
     final maxW = ctrl.fullWidth ? double.infinity : 780.0;
+    final isEmptyPage = blocks.isEmpty ||
+        (blocks.length == 1 && blocks.first.text.isEmpty);
 
     return Stack(
       children: [
@@ -993,27 +1466,29 @@ class OutlineScreenState extends State<OutlineScreen> {
                 ),
                 header: OutlinePageHeader(
                   controller: ctrl,
-                  zh: zh,
                   onPickIcon: () async {
-                    final icon = await showOutlineEmojiPicker(context, zh: zh);
+                    final icon = await showOutlineEmojiPicker(context);
                     if (icon != null) await ctrl.setPageIcon(page.id, icon);
                   },
                   onPickCover: () async {
                     final cov = await showOutlineCoverPicker(
                       context,
-                      zh: zh,
                       onPickImage: () => unawaited(_pickCoverImage()),
                     );
                     if (cov != null) await ctrl.setPageCover(page.id, cov);
                   },
                   onOpenTemplatePicker: () async {
-                    final tpl = await showOutlineTemplatePicker(context, zh: zh);
+                    final tpl = await showOutlineTemplatePicker(context);
                     if (tpl != null) {
-                      await ctrl.createPageFromTemplate(
-                        tpl,
-                        zh: zh,
-                        parentId: page.parentId,
-                      );
+                      if (isEmptyPage) {
+                        await ctrl.applyTemplateToActivePage(tpl, zh: _zh);
+                      } else {
+                        await ctrl.createPageFromTemplate(
+                          tpl,
+                          zh: _zh,
+                          parentId: page.parentId,
+                        );
+                      }
                     }
                   },
                 ),
@@ -1023,8 +1498,7 @@ class OutlineScreenState extends State<OutlineScreen> {
                   children: [
                     OutlineSubPagesStrip(
                       childrenPages: ctrl.childPagesOf(page.id),
-                      zh: zh,
-                      readOnly: ctrl.readOnly,
+                      readOnly: ctrl.readOnly || ctrl.readMode,
                       onOpenPage: (id) => unawaited(ctrl.selectPage(id)),
                       onAddSubPage: () =>
                           unawaited(ctrl.createPage(parentId: page.id)),
@@ -1033,7 +1507,9 @@ class OutlineScreenState extends State<OutlineScreen> {
                       behavior: HitTestBehavior.opaque,
                       onTap: () {
                         ctrl.dismissOverlays();
-                        if (!ctrl.readOnly && !ctrl.readMode && blocks.isNotEmpty) {
+                        if (!ctrl.readOnly &&
+                            !ctrl.readMode &&
+                            blocks.isNotEmpty) {
                           ctrl.focusBlock(blocks.last.id);
                         }
                       },
@@ -1051,7 +1527,6 @@ class OutlineScreenState extends State<OutlineScreen> {
                       block: b,
                       orderedNumber: orderedNumbers[i],
                       controller: ctrl,
-                      zh: zh,
                       isFocused: ctrl.focusedBlockId == b.id,
                       isActiveFind: activeFindBlockIdx == i,
                       onWikiLinkTap: (t) => unawaited(_handleWikiLinkTap(t)),
@@ -1059,10 +1534,8 @@ class OutlineScreenState extends State<OutlineScreen> {
                       onOpenPage: (id) => unawaited(ctrl.selectPage(id)),
                       onOpenAttachment: (u, n, m) =>
                           unawaited(_openAttachment(u, n, m)),
-                      onCopyFeedback: () => showPlainSnackBar(
-                        context,
-                        zh ? '已复制代码' : 'Code copied',
-                      ),
+                      onCopyFeedback: () =>
+                          showPlainSnackBar(context, l10n.outlineCodeCopied),
                       onActiveControllerChanged: (tc) => _activeTextCtrl = tc,
                     ),
                   );
@@ -1071,25 +1544,34 @@ class OutlineScreenState extends State<OutlineScreen> {
             ),
           ),
         ),
-        if (ctrl.slashTrigger != null)
-          Positioned(
-            left: 24,
-            bottom: 16,
+        PositionedDirectional(
+          start: 24,
+          bottom: 16,
+          child: MeowoReveal(
+            visible: ctrl.slashTrigger != null,
+            enterDuration: MeowoMotion.enterFast,
+            exitDuration: MeowoMotion.exitFast,
+            slideOffset: const Offset(0, 0.08),
+            alignment: AlignmentDirectional.bottomStart,
             child: OutlineSlashPalette(
-              query: ctrl.slashTrigger!.query,
-              zh: zh,
+              query: ctrl.slashTrigger?.query ?? '',
               onSelect: (item) => unawaited(_handleSlashSelect(item)),
               onDismiss: ctrl.dismissOverlays,
             ),
           ),
-        if (ctrl.wikiTrigger != null)
-          Positioned(
-            left: 24,
-            bottom: 16,
+        ),
+        PositionedDirectional(
+          start: 24,
+          bottom: 16,
+          child: MeowoReveal(
+            visible: ctrl.wikiTrigger != null,
+            enterDuration: MeowoMotion.enterFast,
+            exitDuration: MeowoMotion.exitFast,
+            slideOffset: const Offset(0, 0.08),
+            alignment: AlignmentDirectional.bottomStart,
             child: OutlineWikiPopup(
-              query: ctrl.wikiTrigger!.query,
+              query: ctrl.wikiTrigger?.query ?? '',
               pages: ctrl.activePages,
-              zh: zh,
               onSelect: ctrl.applyWikiSuggestion,
               onCreate: (title) async {
                 final created = await ctrl.createPage(
@@ -1103,6 +1585,7 @@ class OutlineScreenState extends State<OutlineScreen> {
               },
             ),
           ),
+        ),
       ],
     );
   }

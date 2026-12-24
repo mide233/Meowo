@@ -1074,5 +1074,215 @@
         "type": "String"
       }
     }
-  }
+  },
+  "outlineReadMode": "Read mode",
+  "outlineEditMode": "Edit mode",
+  "outlineFullWidth": "Full width",
+  "outlineReadableWidth": "Readable width",
+  "outlineFindInPage": "Find",
+  "outlinePinPage": "Pin page",
+  "outlineUnpinPage": "Unpin page",
+  "outlineSaveAsTemplate": "Save as template",
+  "outlineSavedAsTemplate": "Saved as template",
+  "outlineExportMarkdownFolder": "Export Markdown Folder",
+  "outlineImportMarkdownFolder": "Import Markdown Folder",
+  "outlineExportedMarkdown": "Markdown exported",
+  "outlineExportedTreeSummary": "Exported {pages} pages & {blobs} assets",
+  "@outlineExportedTreeSummary": {
+    "placeholders": {
+      "pages": {
+        "type": "int"
+      },
+      "blobs": {
+        "type": "int"
+      }
+    }
+  },
+  "outlineImportedTreeSummary": "Imported {pages} pages",
+  "@outlineImportedTreeSummary": {
+    "placeholders": {
+      "pages": {
+        "type": "int"
+      }
+    }
+  },
+  "outlineMoveToTrashTitle": "Move to trash?",
+  "outlineMoveToTrashBody": "This page and its sub-pages will be moved to trash.",
+  "outlineDeletePermanentlyTitle": "Delete permanently?",
+  "outlineDeletePermanentlyBody": "This cannot be undone. This page and its sub-pages will be permanently deleted.",
+  "outlineDeletePermanently": "Delete permanently",
+  "outlineSaveFailedExportCancelled": "Save failed; export cancelled",
+  "outlineSaveFailedImportCancelled": "Save failed; import cancelled",
+  "outlineSaveFailedRetry": "Save failed, please retry",
+  "outlineCreateFirstPage": "Create first page",
+  "outlineEmptyReadOnly": "No pages in this notebook.",
+  "outlineFindHint": "Find...",
+  "outlineReplaceHint": "Replace...",
+  "outlineReplace": "Replace",
+  "outlineReplaceAll": "All",
+  "outlineToggleReplace": "Toggle replace",
+  "outlineAddIcon": "Add icon",
+  "outlineAddCover": "Add cover",
+  "outlineApplyTemplate": "Template",
+  "outlineUntitledPage": "Untitled",
+  "outlinePinnedBadge": "Pinned",
+  "outlineWordReadStats": "{words} words · {minutes} min read",
+  "@outlineWordReadStats": {
+    "placeholders": {
+      "words": {
+        "type": "int"
+      },
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "outlineTemplateBadge": "Template",
+  "outlineChangeCover": "Change cover",
+  "outlineSubPages": "Sub-pages",
+  "outlineNewSubPage": "New sub-page",
+  "outlineSearchPagesHint": "Search pages...",
+  "outlineNewPage": "New page",
+  "outlineNoMatches": "No matching pages",
+  "outlineSectionPinned": "Pinned",
+  "outlineSectionPages": "Documents",
+  "outlineSectionTemplates": "Templates ({count})",
+  "@outlineSectionTemplates": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "outlineSectionArchived": "Archived ({count})",
+  "@outlineSectionArchived": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "outlineSectionTrash": "Trash ({count})",
+  "@outlineSectionTrash": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "outlineUntitledTemplate": "Untitled template",
+  "outlineUseTemplate": "Use template",
+  "outlineChangeIcon": "Change icon",
+  "outlineMoveTo": "Move to...",
+  "outlineDuplicatePage": "Duplicate",
+  "outlineArchive": "Archive",
+  "outlineUnarchive": "Unarchive",
+  "outlineTocEmptyHint": "Add headings to build an outline.",
+  "outlineBacklinksEmptyHint": "No backlinks to this page yet.",
+  "outlineSlashText": "Text",
+  "outlineSlashH1": "Heading 1",
+  "outlineSlashH2": "Heading 2",
+  "outlineSlashH3": "Heading 3",
+  "outlineSlashH4": "Heading 4",
+  "outlineSlashBulletList": "Bullet List",
+  "outlineSlashNumberedList": "Numbered List",
+  "outlineSlashChecklist": "Checklist",
+  "outlineSlashToggle": "Toggle",
+  "outlineSlashQuote": "Quote",
+  "outlineSlashNoticeInfo": "Notice (Info)",
+  "outlineSlashNoticeTip": "Notice (Tip)",
+  "outlineSlashNoticeWarning": "Notice (Warning)",
+  "outlineSlashNoticeDanger": "Notice (Danger)",
+  "outlineSlashCodeBlock": "Code Block",
+  "outlineSlashTable": "Table",
+  "outlineSlashMath": "Math Formula",
+  "outlineSlashDivider": "Divider",
+  "outlineSlashToc": "Table of Contents",
+  "outlineSlashImage": "Image",
+  "outlineSlashAttachment": "File Attachment",
+  "outlineSlashSubPage": "New Sub-Page",
+  "outlineNoMatchingCommands": "No matching commands",
+  "outlineCreatePageQuoted": "Create \"{title}\"",
+  "@outlineCreatePageQuoted": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "outlineNewSubPageTitle": "New embedded sub-page",
+  "outlinePageTitleHint": "Page title",
+  "outlineInsertBlock": "Insert block (/)",
+  "outlineBlockType": "Block type",
+  "outlineBold": "Bold",
+  "outlineItalic": "Italic",
+  "outlineStrikethrough": "Strikethrough",
+  "outlineHighlight": "Highlight",
+  "outlineInlineCode": "Inline code",
+  "outlineInlineMath": "Inline math",
+  "outlineInsertLink": "Insert link",
+  "outlineInsert": "Insert",
+  "outlineOutdent": "Outdent",
+  "outlineIndent": "Indent",
+  "outlineChooseIcon": "Choose page icon",
+  "outlineRemove": "Remove",
+  "outlinePageCover": "Page cover",
+  "outlineRemoveCover": "Remove cover",
+  "outlineGradients": "Gradients",
+  "outlineColors": "Colors",
+  "outlineChooseLocalImage": "Choose local image",
+  "outlineNewFromTemplate": "New page from template",
+  "outlineTopLevelRoot": "Top level (root)",
+  "outlineBlockActions": "Block actions",
+  "outlineInsertBelow": "Insert below",
+  "outlineDuplicateBlock": "Duplicate",
+  "outlineTurnInto": "Turn into {kind}",
+  "@outlineTurnInto": {
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "outlineMoveUp": "Move up",
+  "outlineMoveDown": "Move down",
+  "outlineDeleteBlock": "Delete block",
+  "outlinePlaceholderRoot": "Type / for commands or write Markdown...",
+  "outlineHeadingPlaceholder": "Heading {level}",
+  "@outlineHeadingPlaceholder": {
+    "placeholders": {
+      "level": {
+        "type": "int"
+      }
+    }
+  },
+  "outlineNoticeContentHint": "Notice content...",
+  "outlineToggleTitleHint": "Toggle heading...",
+  "outlineToggleBodyHint": "Details...",
+  "outlineMathTapToEdit": "Tap to edit LaTeX formula",
+  "outlineImageCaptionHint": "Add caption...",
+  "outlineImageWidthCompact": "Compact (45%)",
+  "outlineImageWidthMedium": "Medium (75%)",
+  "outlineImageWidthFull": "Full (100%)",
+  "outlineAttachmentDefault": "Attachment",
+  "outlineCodeCopied": "Code copied",
+  "outlineCodePlainText": "plain text",
+  "outlineCodeWrapLines": "Wrap lines",
+  "outlineCodeNoWrap": "No wrap",
+  "outlineCodeCopy": "Copy",
+  "outlineCodeHint": "// Code...",
+  "outlineTableAddRow": "Row",
+  "outlineTableAddColumn": "Column",
+  "outlineTableColDefault": "Column {index}",
+  "@outlineTableColDefault": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "outlineInlineTocTitle": "Table of Contents",
+  "outlineInlineTocEmpty": "No headings yet.",
+  "outlineQuoteHint": "Quote...",
+  "outlineListHint": "List item..."
 }

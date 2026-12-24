@@ -489,6 +489,29 @@ class OutlineController extends ChangeNotifier {
     openAfter: true,
   );
 
+  /// Applies [tpl] directly into the active (empty) page instead of creating
+  /// an orphan sibling page.
+  Future<void> applyTemplateToActivePage(
+    OutlineStarterTemplate tpl, {
+    required bool zh,
+  }) async {
+    if (readOnly || _activePage == null) return;
+    _pushUndo(null);
+    _title = tpl.titleFor(zh);
+    _blocks = parseOutlineMarkdown(tpl.markdownFor(zh));
+    _activePage = _activePage!.copyWith(
+      summary: _activePage!.summary.copyWith(
+        title: _title,
+        icon: tpl.icon,
+      ),
+    );
+    _bufferVersion++;
+    _markDirty();
+    _notify();
+    await setPageIcon(_activePage!.id, tpl.icon);
+    await flush();
+  }
+
   Future<OutlinePage?> instantiatePageTemplate(
     String templatePageId, {
     String? parentId,

@@ -111,7 +111,12 @@ class EditorController extends ChangeNotifier {
   OutlineController? outlineController;
 
   void _onOutlineChanged() {
-    if (!_disposed) notifyListeners();
+    if (_disposed) return;
+    final nextStatus = outlineController?.saveStatus;
+    if (nextStatus != null && saveStatusNotifier.value != nextStatus) {
+      saveStatusNotifier.value = nextStatus;
+    }
+    notifyListeners();
   }
 
   final MeowoRepository repository;
@@ -376,8 +381,8 @@ class EditorController extends ChangeNotifier {
   String? get saveError => outlineController?.saveError ?? _saveError;
   bool get hasUnsavedChanges =>
       outlineController?.hasUnsavedChanges ?? _pending.isNotEmpty;
-  bool get canUndo => _undoStack.isNotEmpty;
-  bool get canRedo => _redoStack.isNotEmpty;
+  bool get canUndo => outlineController?.canUndo ?? _undoStack.isNotEmpty;
+  bool get canRedo => outlineController?.canRedo ?? _redoStack.isNotEmpty;
   bool get hasSelection => _selectedIds.isNotEmpty;
   bool get isDisposed => _disposed;
   final Set<String> _revealedTapeIds = {};
@@ -1492,6 +1497,11 @@ class EditorController extends ChangeNotifier {
 
   void retrySave() {
     if (_disposed) return;
+    final outline = outlineController;
+    if (outline != null) {
+      unawaited(outline.flush());
+      return;
+    }
     _commitLiveGestures();
     _saveNow();
   }
@@ -1500,9 +1510,23 @@ class EditorController extends ChangeNotifier {
   // History
   // ---------------------------------------------------------------------------
 
-  void undo() => _undoImpl();
+  void undo() {
+    final outline = outlineController;
+    if (outline != null) {
+      outline.undo();
+      return;
+    }
+    _undoImpl();
+  }
 
-  void redo() => _redoImpl();
+  void redo() {
+    final outline = outlineController;
+    if (outline != null) {
+      outline.redo();
+      return;
+    }
+    _redoImpl();
+  }
 
   // ---------------------------------------------------------------------------
   // Tools and brush state

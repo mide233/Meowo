@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
+import '../../l10n/l10n.dart';
 import '../../ui/home_chrome.dart';
+import '../../ui/surfaces.dart';
+import '../../ui/tokens.dart';
 import 'outline_block_model.dart';
 import 'outline_templates.dart';
 
@@ -26,7 +29,42 @@ class OutlineSlashItem {
   final bool isSpecialAction;
   final String specialId;
 
-  String label(bool zh) => zh ? labelZh : labelEn;
+  String labelFor(AppLocalizations l10n) {
+    if (isSpecialAction) {
+      return switch (specialId) {
+        'image' => l10n.outlineSlashImage,
+        'attachment' => l10n.outlineSlashAttachment,
+        'subpage' => l10n.outlineSlashSubPage,
+        _ => l10n.outlineSlashText,
+      };
+    }
+    return switch (kind) {
+      OutlineBlockKind.paragraph => l10n.outlineSlashText,
+      OutlineBlockKind.heading1 => l10n.outlineSlashH1,
+      OutlineBlockKind.heading2 => l10n.outlineSlashH2,
+      OutlineBlockKind.heading3 => l10n.outlineSlashH3,
+      OutlineBlockKind.heading4 => l10n.outlineSlashH4,
+      OutlineBlockKind.bulletList => l10n.outlineSlashBulletList,
+      OutlineBlockKind.orderedList => l10n.outlineSlashNumberedList,
+      OutlineBlockKind.todoList => l10n.outlineSlashChecklist,
+      OutlineBlockKind.toggle => l10n.outlineSlashToggle,
+      OutlineBlockKind.blockquote => l10n.outlineSlashQuote,
+      OutlineBlockKind.callout => switch (calloutVariant) {
+        CalloutVariant.tip => l10n.outlineSlashNoticeTip,
+        CalloutVariant.warning => l10n.outlineSlashNoticeWarning,
+        CalloutVariant.danger => l10n.outlineSlashNoticeDanger,
+        _ => l10n.outlineSlashNoticeInfo,
+      },
+      OutlineBlockKind.code => l10n.outlineSlashCodeBlock,
+      OutlineBlockKind.table => l10n.outlineSlashTable,
+      OutlineBlockKind.math => l10n.outlineSlashMath,
+      OutlineBlockKind.divider => l10n.outlineSlashDivider,
+      OutlineBlockKind.toc => l10n.outlineSlashToc,
+      OutlineBlockKind.image => l10n.outlineSlashImage,
+      OutlineBlockKind.attachment => l10n.outlineSlashAttachment,
+      OutlineBlockKind.embed => l10n.outlineSlashSubPage,
+    };
+  }
 }
 
 const List<OutlineSlashItem> kOutlineSlashItems = [
@@ -212,13 +250,11 @@ class OutlineSlashPalette extends StatelessWidget {
   const OutlineSlashPalette({
     super.key,
     required this.query,
-    required this.zh,
     required this.onSelect,
     required this.onDismiss,
   });
 
   final String query;
-  final bool zh;
   final ValueChanged<OutlineSlashItem> onSelect;
   final VoidCallback onDismiss;
 
@@ -226,26 +262,32 @@ class OutlineSlashPalette extends StatelessWidget {
   Widget build(BuildContext context) {
     final items = filterSlashItems(query);
     final scheme = Theme.of(context).colorScheme;
-    return Material(
-      elevation: 8,
-      color: scheme.surfaceContainerLow,
-      borderRadius: BorderRadius.circular(14),
+    final l10n = context.l10n;
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 320, maxHeight: 300),
+      decoration: BoxDecoration(
+        color: MeowoSurface.floatingColor(scheme),
+        borderRadius: BorderRadius.circular(MeowoRadius.md),
+        border: MeowoSurface.hairlineBorder(context, strong: true),
+        boxShadow: MeowoSurface.elevatedShadows(context, floating: true),
+      ),
       clipBehavior: Clip.antiAlias,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 320, maxHeight: 300),
+      child: Material(
+        type: MaterialType.transparency,
         child: items.isEmpty
             ? Padding(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(14),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      zh ? '无匹配命令' : 'No matching commands',
-                      style: TextStyle(color: scheme.onSurfaceVariant),
+                      l10n.outlineNoMatchingCommands,
+                      style: MeowoType.bodyStyle(scheme.onSurfaceVariant),
                     ),
-                    const Spacer(),
+                    const SizedBox(width: 12),
                     IconButton(
-                      iconSize: 18,
+                      iconSize: MeowoIconSize.sm,
+                      constraints: MeowoControl.toolbarIconConstraints,
                       icon: const Icon(Icons.close_rounded),
                       onPressed: onDismiss,
                     ),
@@ -269,17 +311,14 @@ class OutlineSlashPalette extends StatelessWidget {
                         children: [
                           Icon(
                             item.icon,
-                            size: 18,
+                            size: MeowoIconSize.sm,
                             color: scheme.onSurfaceVariant,
                           ),
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
-                              item.label(zh),
-                              style: TextStyle(
-                                fontSize: 13.5,
-                                color: scheme.onSurface,
-                              ),
+                              item.labelFor(l10n),
+                              style: MeowoType.bodyStyle(scheme.onSurface),
                             ),
                           ),
                         ],
@@ -298,14 +337,12 @@ class OutlineWikiPopup extends StatelessWidget {
     super.key,
     required this.query,
     required this.pages,
-    required this.zh,
     required this.onSelect,
     required this.onCreate,
   });
 
   final String query;
   final List<OutlinePageSummary> pages;
-  final bool zh;
   final ValueChanged<String> onSelect;
   final ValueChanged<String> onCreate;
 
@@ -317,22 +354,29 @@ class OutlineWikiPopup extends StatelessWidget {
         if (q.isEmpty || p.title.toLowerCase().contains(q)) p,
     ].take(8).toList();
     final scheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
     final cleanQ = query.trim();
 
-    return Material(
-      elevation: 8,
-      color: scheme.surfaceContainerLow,
-      borderRadius: BorderRadius.circular(14),
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 320, maxHeight: 260),
+      decoration: BoxDecoration(
+        color: MeowoSurface.floatingColor(scheme),
+        borderRadius: BorderRadius.circular(MeowoRadius.md),
+        border: MeowoSurface.hairlineBorder(context, strong: true),
+        boxShadow: MeowoSurface.elevatedShadows(context, floating: true),
+      ),
       clipBehavior: Clip.antiAlias,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 320, maxHeight: 260),
+      child: Material(
+        type: MaterialType.transparency,
         child: ListView(
           shrinkWrap: true,
           padding: const EdgeInsets.symmetric(vertical: 6),
           children: [
             for (final p in matches)
               InkWell(
-                onTap: () => onSelect(p.title.isEmpty ? 'Untitled' : p.title),
+                onTap: () => onSelect(
+                  p.title.isEmpty ? l10n.outlineUntitledPage : p.title,
+                ),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,
@@ -347,13 +391,10 @@ class OutlineWikiPopup extends StatelessWidget {
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          p.title.isEmpty ? (zh ? '无标题' : 'Untitled') : p.title,
+                          p.title.isEmpty ? l10n.untitled : p.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            color: scheme.onSurface,
-                          ),
+                          style: MeowoType.bodyStyle(scheme.onSurface),
                         ),
                       ),
                     ],
@@ -370,15 +411,18 @@ class OutlineWikiPopup extends StatelessWidget {
                   ),
                   child: Row(
                     children: [
-                      Icon(Icons.add_rounded, size: 18, color: scheme.primary),
+                      Icon(
+                        Icons.add_rounded,
+                        size: MeowoIconSize.sm,
+                        color: scheme.primary,
+                      ),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          zh ? '新建页面 "$cleanQ"' : 'Create "$cleanQ"',
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            color: scheme.primary,
-                            fontWeight: FontWeight.w500,
+                          l10n.outlineCreatePageQuoted(cleanQ),
+                          style: MeowoType.bodyStyle(
+                            scheme.primary,
+                            weight: FontWeight.w500,
                           ),
                         ),
                       ),
@@ -397,7 +441,6 @@ class OutlineWikiPopup extends StatelessWidget {
 class OutlineFormatToolbar extends StatelessWidget {
   const OutlineFormatToolbar({
     super.key,
-    required this.zh,
     required this.canUndo,
     required this.canRedo,
     required this.onUndo,
@@ -410,7 +453,6 @@ class OutlineFormatToolbar extends StatelessWidget {
     required this.onPickBlockType,
   });
 
-  final bool zh;
   final bool canUndo;
   final bool canRedo;
   final VoidCallback onUndo;
@@ -425,90 +467,95 @@ class OutlineFormatToolbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Container(
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
-        border: Border(
-          top: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.45)),
+    final l10n = context.l10n;
+    return Focus(
+      canRequestFocus: false,
+      descendantsAreFocusable: false,
+      child: Container(
+        decoration: BoxDecoration(
+          color: MeowoSurface.chromeColor(scheme),
+          border: Border(
+            top: BorderSide(color: MeowoSurface.dividerColor(scheme)),
+          ),
         ),
-      ),
-      child: SafeArea(
-        top: false,
-        left: false,
-        right: false,
-        bottom: true,
-        child: SizedBox(
-          height: 41,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            children: [
-              _ToolBtn(
-                icon: Icons.add_circle_outline_rounded,
-                tooltip: zh ? '插入块 (/)' : 'Insert block (/)',
-                onPressed: onInsertSlash,
-              ),
-              _ToolBtn(
-                icon: Icons.title_rounded,
-                tooltip: zh ? '块类型' : 'Block type',
-                onPressed: onPickBlockType,
-              ),
-              _ToolBtn(
-                icon: Icons.format_bold_rounded,
-                tooltip: zh ? '加粗' : 'Bold',
-                onPressed: () => onFormatMarker('**'),
-              ),
-              _ToolBtn(
-                icon: Icons.format_italic_rounded,
-                tooltip: zh ? '斜体' : 'Italic',
-                onPressed: () => onFormatMarker('*'),
-              ),
-              _ToolBtn(
-                icon: Icons.format_strikethrough_rounded,
-                tooltip: zh ? '删除线' : 'Strikethrough',
-                onPressed: () => onFormatMarker('~~'),
-              ),
-              _ToolBtn(
-                icon: Icons.highlight_rounded,
-                tooltip: zh ? '高亮' : 'Highlight',
-                onPressed: () => onFormatMarker('=='),
-              ),
-              _ToolBtn(
-                icon: Icons.code_rounded,
-                tooltip: zh ? '行内代码' : 'Inline code',
-                onPressed: () => onFormatMarker('`'),
-              ),
-              _ToolBtn(
-                icon: Icons.functions_rounded,
-                tooltip: zh ? '行内公式' : 'Inline math',
-                onPressed: () => onFormatMarker(r'$'),
-              ),
-              _ToolBtn(
-                icon: Icons.link_rounded,
-                tooltip: zh ? '插入链接' : 'Insert link',
-                onPressed: onInsertLink,
-              ),
-              _ToolBtn(
-                icon: Icons.format_indent_decrease_rounded,
-                tooltip: zh ? '减少缩进' : 'Outdent',
-                onPressed: onOutdent,
-              ),
-              _ToolBtn(
-                icon: Icons.format_indent_increase_rounded,
-                tooltip: zh ? '增加缩进' : 'Indent',
-                onPressed: onIndent,
-              ),
-              _ToolBtn(
-                icon: Icons.undo_rounded,
-                tooltip: zh ? '撤销' : 'Undo',
-                onPressed: canUndo ? onUndo : null,
-              ),
-              _ToolBtn(
-                icon: Icons.redo_rounded,
-                tooltip: zh ? '重做' : 'Redo',
-                onPressed: canRedo ? onRedo : null,
-              ),
-            ],
+        child: SafeArea(
+          top: false,
+          left: false,
+          right: false,
+          bottom: true,
+          child: SizedBox(
+            height: 41,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              children: [
+                _ToolBtn(
+                  icon: Icons.add_circle_outline_rounded,
+                  tooltip: l10n.outlineInsertBlock,
+                  onPressed: onInsertSlash,
+                ),
+                _ToolBtn(
+                  icon: Icons.title_rounded,
+                  tooltip: l10n.outlineBlockType,
+                  onPressed: onPickBlockType,
+                ),
+                _ToolBtn(
+                  icon: Icons.undo_rounded,
+                  tooltip: l10n.undo,
+                  onPressed: canUndo ? onUndo : null,
+                ),
+                _ToolBtn(
+                  icon: Icons.redo_rounded,
+                  tooltip: l10n.redo,
+                  onPressed: canRedo ? onRedo : null,
+                ),
+                _ToolBtn(
+                  icon: Icons.format_bold_rounded,
+                  tooltip: l10n.outlineBold,
+                  onPressed: () => onFormatMarker('**'),
+                ),
+                _ToolBtn(
+                  icon: Icons.format_italic_rounded,
+                  tooltip: l10n.outlineItalic,
+                  onPressed: () => onFormatMarker('*'),
+                ),
+                _ToolBtn(
+                  icon: Icons.format_strikethrough_rounded,
+                  tooltip: l10n.outlineStrikethrough,
+                  onPressed: () => onFormatMarker('~~'),
+                ),
+                _ToolBtn(
+                  icon: Icons.highlight_rounded,
+                  tooltip: l10n.outlineHighlight,
+                  onPressed: () => onFormatMarker('=='),
+                ),
+                _ToolBtn(
+                  icon: Icons.code_rounded,
+                  tooltip: l10n.outlineInlineCode,
+                  onPressed: () => onFormatMarker('`'),
+                ),
+                _ToolBtn(
+                  icon: Icons.functions_rounded,
+                  tooltip: l10n.outlineInlineMath,
+                  onPressed: () => onFormatMarker(r'$'),
+                ),
+                _ToolBtn(
+                  icon: Icons.link_rounded,
+                  tooltip: l10n.outlineInsertLink,
+                  onPressed: onInsertLink,
+                ),
+                _ToolBtn(
+                  icon: Icons.format_indent_decrease_rounded,
+                  tooltip: l10n.outlineOutdent,
+                  onPressed: onOutdent,
+                ),
+                _ToolBtn(
+                  icon: Icons.format_indent_increase_rounded,
+                  tooltip: l10n.outlineIndent,
+                  onPressed: onIndent,
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -530,10 +577,11 @@ class _ToolBtn extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return IconButton(
-      iconSize: 19,
+      iconSize: MeowoIconSize.md,
       tooltip: tooltip,
       onPressed: onPressed,
-      constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+      constraints: MeowoControl.toolbarIconConstraints,
+      padding: EdgeInsets.zero,
       icon: Icon(icon),
     );
   }
@@ -546,189 +594,210 @@ const List<String> kOutlineEmojis = [
   '🌍', '🎨', '🎵', '📌', '⚡', '🛠️', '🌱', '💎',
 ];
 
-Future<String?> showOutlineEmojiPicker(BuildContext context, {required bool zh}) {
+Future<String?> showOutlineEmojiPicker(BuildContext context) {
   return showMeowoAdaptiveSheet<String>(
     context: context,
-    builder: (ctx, _) => SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Text(
-                  zh ? '选择页面图标' : 'Choose page icon',
-                  style: Theme.of(ctx).textTheme.titleMedium,
-                ),
-                const Spacer(),
-                TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(''),
-                  child: Text(zh ? '移除' : 'Remove'),
-                ),
-              ],
+    builder: (ctx, sc) {
+      final l10n = ctx.l10n;
+      final scheme = Theme.of(ctx).colorScheme;
+      return Column(
+        children: [
+          MeowoSheetHeader(
+            title: l10n.outlineChooseIcon,
+            onClose: () => Navigator.of(ctx).pop(),
+            action: TextButton(
+              onPressed: () => Navigator.of(ctx).pop(''),
+              child: Text(l10n.outlineRemove),
             ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final e in kOutlineEmojis)
-                  InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: () => Navigator.of(ctx).pop(e),
-                    child: Container(
-                      width: 44,
-                      height: 44,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(10),
+          ),
+          Divider(height: 1, color: MeowoSurface.dividerColor(scheme)),
+          Expanded(
+            child: SingleChildScrollView(
+              controller: sc,
+              padding: const EdgeInsets.all(16),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final e in kOutlineEmojis)
+                    InkWell(
+                      borderRadius: BorderRadius.circular(MeowoRadius.sm),
+                      onTap: () => Navigator.of(ctx).pop(e),
+                      child: Container(
+                        width: 48,
+                        height: 48,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: MeowoSurface.blockColor(scheme),
+                          borderRadius: BorderRadius.circular(MeowoRadius.sm),
+                        ),
+                        child: Text(e, style: const TextStyle(fontSize: 22)),
                       ),
-                      child: Text(e, style: const TextStyle(fontSize: 22)),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
-          ],
-        ),
-      ),
-    ),
+          ),
+        ],
+      );
+    },
   );
 }
 
 Future<OutlineCover?> showOutlineCoverPicker(
   BuildContext context, {
-  required bool zh,
   required VoidCallback onPickImage,
 }) {
   return showMeowoAdaptiveSheet<OutlineCover>(
     context: context,
-    builder: (ctx, _) => SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Text(
-                  zh ? '设置封面' : 'Page cover',
-                  style: Theme.of(ctx).textTheme.titleMedium,
-                ),
-                const Spacer(),
-                TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(OutlineCover.none),
-                  child: Text(zh ? '移除封面' : 'Remove'),
-                ),
-              ],
+    builder: (ctx, sc) {
+      final l10n = ctx.l10n;
+      final scheme = Theme.of(ctx).colorScheme;
+      return Column(
+        children: [
+          MeowoSheetHeader(
+            title: l10n.outlinePageCover,
+            onClose: () => Navigator.of(ctx).pop(),
+            action: TextButton(
+              onPressed: () => Navigator.of(ctx).pop(OutlineCover.none),
+              child: Text(l10n.outlineRemoveCover),
             ),
-            const SizedBox(height: 10),
-            Text(
-              zh ? '渐变' : 'Gradients',
-              style: Theme.of(ctx).textTheme.labelMedium,
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final g in OutlineCover.gradientPresets)
-                  InkWell(
-                    borderRadius: BorderRadius.circular(8),
-                    onTap: () => Navigator.of(ctx).pop(
-                      OutlineCover(
-                        type: OutlineCoverType.gradient,
-                        value: g.id,
-                      ),
-                    ),
-                    child: Container(
-                      width: 72,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(8),
-                        gradient: LinearGradient(colors: g.colors),
-                      ),
+          ),
+          Divider(height: 1, color: MeowoSurface.dividerColor(scheme)),
+          Expanded(
+            child: SingleChildScrollView(
+              controller: sc,
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    l10n.outlineGradients,
+                    style: MeowoType.labelStyle(
+                      scheme.onSurfaceVariant,
+                      weight: FontWeight.w600,
                     ),
                   ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Text(
-              zh ? '纯色' : 'Colors',
-              style: Theme.of(ctx).textTheme.labelMedium,
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final hex in OutlineCover.colorPresets)
-                  InkWell(
-                    borderRadius: BorderRadius.circular(8),
-                    onTap: () => Navigator.of(ctx).pop(
-                      OutlineCover(type: OutlineCoverType.color, value: hex),
-                    ),
-                    child: Container(
-                      width: 40,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        color: colorFromHex(hex),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final g in OutlineCover.gradientPresets)
+                        InkWell(
+                          borderRadius: BorderRadius.circular(MeowoRadius.xs),
+                          onTap: () => Navigator.of(ctx).pop(
+                            OutlineCover(
+                              type: OutlineCoverType.gradient,
+                              value: g.id,
+                            ),
+                          ),
+                          child: Container(
+                            width: 72,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              borderRadius:
+                                  BorderRadius.circular(MeowoRadius.xs),
+                              gradient: LinearGradient(colors: g.colors),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    l10n.outlineColors,
+                    style: MeowoType.labelStyle(
+                      scheme.onSurfaceVariant,
+                      weight: FontWeight.w600,
                     ),
                   ),
-              ],
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final hex in OutlineCover.colorPresets)
+                        InkWell(
+                          borderRadius: BorderRadius.circular(MeowoRadius.xs),
+                          onTap: () => Navigator.of(ctx).pop(
+                            OutlineCover(
+                              type: OutlineCoverType.color,
+                              value: hex,
+                            ),
+                          ),
+                          child: Container(
+                            width: 44,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: colorFromHex(hex),
+                              borderRadius:
+                                  BorderRadius.circular(MeowoRadius.xs),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  OutlinedButton.icon(
+                    icon: const Icon(
+                      Icons.photo_outlined,
+                      size: MeowoIconSize.sm,
+                    ),
+                    label: Text(l10n.outlineChooseLocalImage),
+                    onPressed: () {
+                      Navigator.of(ctx).pop();
+                      onPickImage();
+                    },
+                  ),
+                ],
+              ),
             ),
-            const SizedBox(height: 14),
-            OutlinedButton.icon(
-              icon: const Icon(Icons.photo_outlined, size: 18),
-              label: Text(zh ? '从本地选择图片' : 'Choose local image'),
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                onPickImage();
-              },
-            ),
-          ],
-        ),
-      ),
-    ),
+          ),
+        ],
+      );
+    },
   );
 }
 
 Future<OutlineStarterTemplate?> showOutlineTemplatePicker(
-  BuildContext context, {
-  required bool zh,
-}) {
+  BuildContext context,
+) {
   return showMeowoAdaptiveSheet<OutlineStarterTemplate>(
     context: context,
-    builder: (ctx, _) => SafeArea(
-      child: ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.all(16),
+    builder: (ctx, sc) {
+      final l10n = ctx.l10n;
+      final zh = Localizations.localeOf(ctx).languageCode == 'zh';
+      final scheme = Theme.of(ctx).colorScheme;
+      return Column(
         children: [
-          Text(
-            zh ? '从模板新建页面' : 'New page from template',
-            style: Theme.of(ctx).textTheme.titleMedium,
+          MeowoSheetHeader(
+            title: l10n.outlineNewFromTemplate,
+            onClose: () => Navigator.of(ctx).pop(),
           ),
-          const SizedBox(height: 8),
-          for (final tpl in kOutlineStarterTemplates)
-            ListTile(
-              leading: Text(tpl.icon, style: const TextStyle(fontSize: 20)),
-              title: Text(tpl.titleFor(zh)),
-              onTap: () => Navigator.of(ctx).pop(tpl),
+          Divider(height: 1, color: MeowoSurface.dividerColor(scheme)),
+          Expanded(
+            child: ListView(
+              controller: sc,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              children: [
+                for (final tpl in kOutlineStarterTemplates)
+                  ListTile(
+                    leading: Text(tpl.icon, style: const TextStyle(fontSize: 20)),
+                    title: Text(tpl.titleFor(zh)),
+                    onTap: () => Navigator.of(ctx).pop(tpl),
+                  ),
+              ],
             ),
+          ),
         ],
-      ),
-    ),
+      );
+    },
   );
 }
 
 Future<({String? parentId})?> showOutlineMoveParentPicker(
   BuildContext context, {
-  required bool zh,
   required List<OutlinePageSummary> pages,
   required String movingPageId,
 }) {
@@ -748,32 +817,40 @@ Future<({String? parentId})?> showOutlineMoveParentPicker(
 
   return showMeowoAdaptiveSheet<({String? parentId})>(
     context: context,
-    builder: (ctx, _) => SafeArea(
-      child: ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.all(16),
+    builder: (ctx, sc) {
+      final l10n = ctx.l10n;
+      final scheme = Theme.of(ctx).colorScheme;
+      return Column(
         children: [
-          Text(
-            zh ? '移动到...' : 'Move to...',
-            style: Theme.of(ctx).textTheme.titleMedium,
+          MeowoSheetHeader(
+            title: l10n.outlineMoveTo,
+            onClose: () => Navigator.of(ctx).pop(),
           ),
-          const SizedBox(height: 8),
-          ListTile(
-            leading: const Icon(Icons.home_outlined),
-            title: Text(zh ? '顶层（根目录）' : 'Top level (root)'),
-            onTap: () => Navigator.of(ctx).pop((parentId: null)),
-          ),
-          for (final p in candidates)
-            ListTile(
-              leading: Text(
-                p.icon.isEmpty ? '📄' : p.icon,
-                style: const TextStyle(fontSize: 18),
-              ),
-              title: Text(p.title.isEmpty ? (zh ? '无标题' : 'Untitled') : p.title),
-              onTap: () => Navigator.of(ctx).pop((parentId: p.id)),
+          Divider(height: 1, color: MeowoSurface.dividerColor(scheme)),
+          Expanded(
+            child: ListView(
+              controller: sc,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.home_outlined),
+                  title: Text(l10n.outlineTopLevelRoot),
+                  onTap: () => Navigator.of(ctx).pop((parentId: null)),
+                ),
+                for (final p in candidates)
+                  ListTile(
+                    leading: Text(
+                      p.icon.isEmpty ? '📄' : p.icon,
+                      style: const TextStyle(fontSize: 18),
+                    ),
+                    title: Text(p.title.isEmpty ? l10n.untitled : p.title),
+                    onTap: () => Navigator.of(ctx).pop((parentId: p.id)),
+                  ),
+              ],
             ),
+          ),
         ],
-      ),
-    ),
+      );
+    },
   );
 }

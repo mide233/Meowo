@@ -181,14 +181,16 @@ class OutlineTextEditingController extends TextEditingController {
         );
         children.add(TextSpan(text: '~~', style: markerStyle));
       } else if (m.group(6) != null) {
-        // Highlight
+        // Highlight (WCAG AA contrast in both light & dark modes)
+        final dark = scheme.brightness == Brightness.dark;
         children.add(TextSpan(text: '==', style: markerStyle));
         children.add(
           TextSpan(
             text: token.substring(2, token.length - 2),
             style: base.copyWith(
-              backgroundColor: const Color(0xFFFDE68A).withValues(alpha: 0.58),
-              color: const Color(0xFF1F2937),
+              backgroundColor:
+                  dark ? const Color(0xFF854D0E) : const Color(0xFFFDE68A),
+              color: dark ? const Color(0xFFFEF9C3) : const Color(0xFF1F2937),
             ),
           ),
         );
@@ -253,16 +255,17 @@ void _appendWithFindHighlight(
     if (hit > idx) {
       out.add(TextSpan(text: text.substring(idx, hit), style: style));
     }
+    final dark = scheme.brightness == Brightness.dark;
     out.add(
       TextSpan(
         text: text.substring(hit, hit + needle.length),
         style: style.copyWith(
           backgroundColor: isActive
-              ? const Color(0xFFF59E0B).withValues(alpha: 0.65)
-              : const Color(0xFFFDE68A).withValues(alpha: 0.45),
-          color: scheme.brightness == Brightness.dark
+              ? const Color(0xFFF59E0B)
+              : (dark ? const Color(0xFF713F12) : const Color(0xFFFDE68A)),
+          color: isActive
               ? const Color(0xFF111827)
-              : null,
+              : (dark ? const Color(0xFFFEF08A) : const Color(0xFF1F2937)),
         ),
       ),
     );
@@ -388,11 +391,13 @@ class _OutlineInlineDisplayState extends State<OutlineInlineDisplay> {
           ),
         );
       } else if (m.group(6) != null) {
+        final dark = scheme.brightness == Brightness.dark;
         pushStyled(
           token.substring(2, token.length - 2),
           base.copyWith(
-            backgroundColor: const Color(0xFFFDE68A).withValues(alpha: 0.65),
-            color: const Color(0xFF1F2937),
+            backgroundColor:
+                dark ? const Color(0xFF854D0E) : const Color(0xFFFDE68A),
+            color: dark ? const Color(0xFFFEF9C3) : const Color(0xFF1F2937),
           ),
         );
       } else if (m.group(7) != null) {

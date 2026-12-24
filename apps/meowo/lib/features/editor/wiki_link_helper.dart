@@ -631,9 +631,12 @@ class WikiLinkSuggestionBar extends StatelessWidget {
                       key: ValueKey('wikilink-opt-${doc.id}'),
                       visualDensity: VisualDensity.standard,
                       avatar: Icon(
-                        doc.kind == DocumentKind.book
-                            ? Icons.menu_book_outlined
-                            : Icons.description_outlined,
+                        switch (doc.kind) {
+                          DocumentKind.book => Icons.menu_book_outlined,
+                          DocumentKind.infinite => Icons.open_with,
+                          DocumentKind.outline => Icons.account_tree_outlined,
+                          DocumentKind.paged => Icons.description_outlined,
+                        },
                         size: 14,
                         color: scheme.primary,
                       ),

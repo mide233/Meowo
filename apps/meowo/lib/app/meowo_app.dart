@@ -1000,12 +1000,16 @@ class _MeowoShellState extends State<MeowoShell>
                                           doc.id == displayCompanion.documentId;
                                       return ListTile(
                                         leading: Icon(
-                                          doc.kind == DocumentKind.book
-                                              ? Icons.menu_book_outlined
-                                              : (doc.kind ==
-                                                      DocumentKind.infinite
-                                                  ? Icons.open_with
-                                                  : Icons.description_outlined),
+                                          switch (doc.kind) {
+                                            DocumentKind.book =>
+                                              Icons.menu_book_outlined,
+                                            DocumentKind.infinite =>
+                                              Icons.open_with,
+                                            DocumentKind.outline =>
+                                              Icons.account_tree_outlined,
+                                            DocumentKind.paged =>
+                                              Icons.description_outlined,
+                                          },
                                         ),
                                         title: Text(
                                           doc.title.trim().isEmpty

@@ -321,15 +321,12 @@ class DocumentNavPanel extends StatelessWidget {
                 ? ListenableBuilder(
                     listenable: outlineCtrl,
                     builder: (context, _) {
-                      final zh =
-                          Localizations.localeOf(context).languageCode == 'zh';
                       return _AnimatedNavTabBody(
                         index: outlineTabIndex,
                         children: [
                           OutlineSidebar(
                             key: const ValueKey('nav-body-outline-pages'),
                             controller: outlineCtrl,
-                            zh: zh,
                             onSelectPage: (id) {
                               onSelectOutlinePage?.call(id);
                               if (!docked) onClose();
@@ -342,7 +339,6 @@ class DocumentNavPanel extends StatelessWidget {
                           _OutlineTocTab(
                             key: const ValueKey('nav-body-outline-toc'),
                             controller: outlineCtrl,
-                            zh: zh,
                             onJumpToBlock: (idx) {
                               onJumpOutlineBlock?.call(idx);
                               if (!docked) onClose();
@@ -351,7 +347,6 @@ class DocumentNavPanel extends StatelessWidget {
                           _OutlineLinksTab(
                             key: const ValueKey('nav-body-outline-links'),
                             controller: outlineCtrl,
-                            zh: zh,
                             onOpenBacklink: (docId, opId) {
                               onOpenOutlineBacklink?.call(docId, opId);
                               if (!docked) onClose();
@@ -705,26 +700,25 @@ class _OutlineTocTab extends StatelessWidget {
   const _OutlineTocTab({
     super.key,
     required this.controller,
-    required this.zh,
     required this.onJumpToBlock,
   });
 
   final OutlineController controller;
-  final bool zh;
   final ValueChanged<int> onJumpToBlock;
 
   @override
   Widget build(BuildContext context) {
     final headings = controller.headings;
     final scheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
     if (headings.isEmpty) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(20),
           child: Text(
-            zh ? '添加标题（# / ## / ###）后自动生成目录' : 'Add headings to build an outline.',
+            l10n.outlineTocEmptyHint,
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+            style: MeowoType.captionStyle(scheme.onSurfaceVariant),
           ),
         ),
       );
@@ -765,13 +759,11 @@ class _OutlineLinksTab extends StatelessWidget {
   const _OutlineLinksTab({
     super.key,
     required this.controller,
-    required this.zh,
     required this.onOpenBacklink,
     required this.onOpenMemo,
   });
 
   final OutlineController controller;
-  final bool zh;
   final void Function(String docId, String? outlinePageId) onOpenBacklink;
   final ValueChanged<String> onOpenMemo;
 
@@ -779,14 +771,15 @@ class _OutlineLinksTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final bl = controller.backlinks;
     final scheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
     if (bl.isEmpty) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(20),
           child: Text(
-            zh ? '暂无引用本页的双向链接' : 'No backlinks to this page yet.',
+            l10n.outlineBacklinksEmptyHint,
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+            style: MeowoType.captionStyle(scheme.onSurfaceVariant),
           ),
         ),
       );
@@ -833,11 +826,11 @@ class _OutlineLinksTab extends StatelessWidget {
             leading: const Icon(Icons.sticky_note_2_outlined, size: 16),
             title: Text(
               memo.basicMarkdown.trim().isEmpty
-                  ? (zh ? '便签' : 'Memo')
+                  ? l10n.navMemo
                   : memo.basicMarkdown.trim(),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12.5),
+              style: MeowoType.captionStyle(scheme.onSurface),
             ),
             onTap: () => onOpenMemo(memo.id),
           ),

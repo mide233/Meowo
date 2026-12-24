@@ -1056,7 +1056,7 @@
   "noFavorites": "暂无收藏文档",
   "noFavoritesBody": "点击文档卡片上的星标，即可收藏到这里。",
   "searchInNote": "文内搜索",
-  "newOutline": "大纲笔记",
+  "newOutline": "新建大纲笔记",
   "newOutlineTitle": "新建大纲笔记",
   "kindOutline": "大纲",
   "documentTitleDefaultOutline": "无标题知识库",
@@ -1074,5 +1074,215 @@
         "type": "String"
       }
     }
-  }
+  },
+  "outlineReadMode": "切换到阅读",
+  "outlineEditMode": "切换到编辑",
+  "outlineFullWidth": "全宽",
+  "outlineReadableWidth": "标准页宽",
+  "outlineFindInPage": "页内查找",
+  "outlinePinPage": "置顶页面",
+  "outlineUnpinPage": "取消置顶",
+  "outlineSaveAsTemplate": "另存为模板",
+  "outlineSavedAsTemplate": "已保存为模板",
+  "outlineExportMarkdownFolder": "导出 Markdown 目录",
+  "outlineImportMarkdownFolder": "导入 Markdown 目录",
+  "outlineExportedMarkdown": "已导出 Markdown",
+  "outlineExportedTreeSummary": "已导出 {pages} 篇页面与 {blobs} 个附件",
+  "@outlineExportedTreeSummary": {
+    "placeholders": {
+      "pages": {
+        "type": "int"
+      },
+      "blobs": {
+        "type": "int"
+      }
+    }
+  },
+  "outlineImportedTreeSummary": "已导入 {pages} 篇页面",
+  "@outlineImportedTreeSummary": {
+    "placeholders": {
+      "pages": {
+        "type": "int"
+      }
+    }
+  },
+  "outlineMoveToTrashTitle": "移到回收站？",
+  "outlineMoveToTrashBody": "该页面及其子页面将移入回收站。",
+  "outlineDeletePermanentlyTitle": "永久删除？",
+  "outlineDeletePermanentlyBody": "此操作不可撤销，该页面及其子页面将被永久删除。",
+  "outlineDeletePermanently": "永久删除",
+  "outlineSaveFailedExportCancelled": "保存失败，已取消导出",
+  "outlineSaveFailedImportCancelled": "保存失败，已取消导入",
+  "outlineSaveFailedRetry": "保存失败，请重试",
+  "outlineCreateFirstPage": "新建第一篇页面",
+  "outlineEmptyReadOnly": "此知识库暂无页面。",
+  "outlineFindHint": "查找...",
+  "outlineReplaceHint": "替换为...",
+  "outlineReplace": "替换",
+  "outlineReplaceAll": "全部",
+  "outlineToggleReplace": "显示/隐藏替换",
+  "outlineAddIcon": "添加图标",
+  "outlineAddCover": "添加封面",
+  "outlineApplyTemplate": "套用模板",
+  "outlineUntitledPage": "无标题页面",
+  "outlinePinnedBadge": "已置顶",
+  "outlineWordReadStats": "{words} 字 · 约 {minutes} 分钟",
+  "@outlineWordReadStats": {
+    "placeholders": {
+      "words": {
+        "type": "int"
+      },
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "outlineTemplateBadge": "模板",
+  "outlineChangeCover": "更换封面",
+  "outlineSubPages": "子页面",
+  "outlineNewSubPage": "新建子页面",
+  "outlineSearchPagesHint": "搜索页面...",
+  "outlineNewPage": "新建页面",
+  "outlineNoMatches": "无匹配页面",
+  "outlineSectionPinned": "已置顶",
+  "outlineSectionPages": "文档树",
+  "outlineSectionTemplates": "模板 ({count})",
+  "@outlineSectionTemplates": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "outlineSectionArchived": "已归档 ({count})",
+  "@outlineSectionArchived": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "outlineSectionTrash": "回收站 ({count})",
+  "@outlineSectionTrash": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "outlineUntitledTemplate": "无标题模板",
+  "outlineUseTemplate": "使用模板",
+  "outlineChangeIcon": "更换图标",
+  "outlineMoveTo": "移动到...",
+  "outlineDuplicatePage": "复制页面",
+  "outlineArchive": "归档",
+  "outlineUnarchive": "取消归档",
+  "outlineTocEmptyHint": "添加标题（# / ## / ###）后自动生成目录",
+  "outlineBacklinksEmptyHint": "暂无引用本页的双向链接",
+  "outlineSlashText": "正文",
+  "outlineSlashH1": "一级标题",
+  "outlineSlashH2": "二级标题",
+  "outlineSlashH3": "三级标题",
+  "outlineSlashH4": "四级标题",
+  "outlineSlashBulletList": "无序列表",
+  "outlineSlashNumberedList": "有序列表",
+  "outlineSlashChecklist": "待办清单",
+  "outlineSlashToggle": "折叠块",
+  "outlineSlashQuote": "引用",
+  "outlineSlashNoticeInfo": "提示块 (信息)",
+  "outlineSlashNoticeTip": "提示块 (技巧)",
+  "outlineSlashNoticeWarning": "提示块 (警告)",
+  "outlineSlashNoticeDanger": "提示块 (危险)",
+  "outlineSlashCodeBlock": "代码块",
+  "outlineSlashTable": "表格",
+  "outlineSlashMath": "数学公式",
+  "outlineSlashDivider": "分割线",
+  "outlineSlashToc": "页内目录",
+  "outlineSlashImage": "图片",
+  "outlineSlashAttachment": "文件附件",
+  "outlineSlashSubPage": "嵌入子页面",
+  "outlineNoMatchingCommands": "无匹配命令",
+  "outlineCreatePageQuoted": "新建页面 \"{title}\"",
+  "@outlineCreatePageQuoted": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "outlineNewSubPageTitle": "新建并嵌入子页面",
+  "outlinePageTitleHint": "页面标题",
+  "outlineInsertBlock": "插入块 (/)",
+  "outlineBlockType": "块类型",
+  "outlineBold": "加粗",
+  "outlineItalic": "斜体",
+  "outlineStrikethrough": "删除线",
+  "outlineHighlight": "高亮",
+  "outlineInlineCode": "行内代码",
+  "outlineInlineMath": "行内公式",
+  "outlineInsertLink": "插入链接",
+  "outlineInsert": "插入",
+  "outlineOutdent": "减少缩进",
+  "outlineIndent": "增加缩进",
+  "outlineChooseIcon": "选择页面图标",
+  "outlineRemove": "移除",
+  "outlinePageCover": "设置封面",
+  "outlineRemoveCover": "移除封面",
+  "outlineGradients": "渐变",
+  "outlineColors": "纯色",
+  "outlineChooseLocalImage": "从本地选择图片",
+  "outlineNewFromTemplate": "从模板新建页面",
+  "outlineTopLevelRoot": "顶层（根目录）",
+  "outlineBlockActions": "块操作",
+  "outlineInsertBelow": "在下方插入块",
+  "outlineDuplicateBlock": "复制块",
+  "outlineTurnInto": "转为{kind}",
+  "@outlineTurnInto": {
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "outlineMoveUp": "上移",
+  "outlineMoveDown": "下移",
+  "outlineDeleteBlock": "删除块",
+  "outlinePlaceholderRoot": "输入 / 插入块，或直接写 Markdown...",
+  "outlineHeadingPlaceholder": "标题 {level}",
+  "@outlineHeadingPlaceholder": {
+    "placeholders": {
+      "level": {
+        "type": "int"
+      }
+    }
+  },
+  "outlineNoticeContentHint": "输入提示内容...",
+  "outlineToggleTitleHint": "折叠标题...",
+  "outlineToggleBodyHint": "展开内容...",
+  "outlineMathTapToEdit": "点击输入 LaTeX 公式",
+  "outlineImageCaptionHint": "添加图片说明...",
+  "outlineImageWidthCompact": "小 (45%)",
+  "outlineImageWidthMedium": "中 (75%)",
+  "outlineImageWidthFull": "全宽 (100%)",
+  "outlineAttachmentDefault": "附件",
+  "outlineCodeCopied": "已复制代码",
+  "outlineCodePlainText": "纯文本",
+  "outlineCodeWrapLines": "自动换行",
+  "outlineCodeNoWrap": "不换行",
+  "outlineCodeCopy": "复制",
+  "outlineCodeHint": "// 代码...",
+  "outlineTableAddRow": "添加行",
+  "outlineTableAddColumn": "添加列",
+  "outlineTableColDefault": "列 {index}",
+  "@outlineTableColDefault": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "outlineInlineTocTitle": "目录",
+  "outlineInlineTocEmpty": "暂无标题",
+  "outlineQuoteHint": "引用内容...",
+  "outlineListHint": "列表项..."
 }

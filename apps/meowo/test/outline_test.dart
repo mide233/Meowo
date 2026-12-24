@@ -616,5 +616,65 @@ final greeting = 'hello';
         contains('- [x] Active dirty task'),
       );
     });
+
+    testWidgets('inline leadingTabsSlot shares 48dp top bar and readOnly banner renders', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final opened = repo.createDocument(
+        title: 'RO Inline Wiki',
+        kind: DocumentKind.outline,
+      );
+      final editorCtrl = EditorController(
+        repository: repo,
+        opened: opened,
+        readOnly: true,
+      );
+      final ctrl = editorCtrl.outlineController!;
+      await tester.runAsync(() => ctrl.initialize());
+
+      final tabSlot = Container(
+        key: const ValueKey('test-inline-tab-slot'),
+        height: 34,
+        alignment: Alignment.centerLeft,
+        child: const Text('Tab A'),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: MeowoTheme.light(),
+          locale: const Locale('zh'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: Scaffold(
+            body: OutlineScreen(
+              editorController: editorCtrl,
+              controller: ctrl,
+              workspace: workspace,
+              leadingTabsSlot: tabSlot,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Inline tab slot and nav toggle sit on the same horizontal row.
+      final navCenterY = tester
+          .getCenter(find.byKey(const ValueKey('editor-nav-toggle')))
+          .dy;
+      final tabCenterY = tester
+          .getCenter(find.byKey(const ValueKey('test-inline-tab-slot')))
+          .dy;
+      expect((navCenterY - tabCenterY).abs(), lessThan(4.0));
+
+      // Read-only banner is visible.
+      expect(find.byIcon(Icons.lock_outline), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      editorCtrl.dispose();
+    });
   });
 }

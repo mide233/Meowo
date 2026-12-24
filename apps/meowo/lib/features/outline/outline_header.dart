@@ -3,21 +3,21 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
+import '../../l10n/l10n.dart';
 import '../../ui/surfaces.dart';
+import '../../ui/tokens.dart';
 import 'outline_controller.dart';
 
 class OutlinePageHeader extends StatefulWidget {
   const OutlinePageHeader({
     super.key,
     required this.controller,
-    required this.zh,
     required this.onPickIcon,
     required this.onPickCover,
     required this.onOpenTemplatePicker,
   });
 
   final OutlineController controller;
-  final bool zh;
   final VoidCallback onPickIcon;
   final VoidCallback onPickCover;
   final VoidCallback onOpenTemplatePicker;
@@ -27,10 +27,23 @@ class OutlinePageHeader extends StatefulWidget {
 }
 
 class _OutlinePageHeaderState extends State<OutlinePageHeader> {
-  late final TextEditingController _titleCtrl =
-      TextEditingController(text: widget.controller.title);
+  late final TextEditingController _titleCtrl;
   int _lastVersion = -1;
   String? _lastPageId;
+
+  @override
+  void initState() {
+    super.initState();
+    _titleCtrl = TextEditingController(text: widget.controller.title);
+    _lastPageId = widget.controller.activePage?.id;
+    _lastVersion = widget.controller.bufferVersion;
+  }
+
+  @override
+  void didUpdateWidget(covariant OutlinePageHeader oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncTitle();
+  }
 
   @override
   void dispose() {
@@ -57,15 +70,17 @@ class _OutlinePageHeaderState extends State<OutlinePageHeader> {
 
   @override
   Widget build(BuildContext context) {
-    _syncTitle();
     final ctrl = widget.controller;
     final page = ctrl.activePage;
     if (page == null) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
     final cover = page.cover;
     final readOnly = ctrl.readOnly || ctrl.readMode;
     final words = ctrl.wordCount;
     final mins = (words / 260).ceil().clamp(1, 999);
+    final isEmptyPage = ctrl.blocks.isEmpty ||
+        (ctrl.blocks.length == 1 && ctrl.blocks.first.text.isEmpty);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -77,7 +92,7 @@ class _OutlinePageHeaderState extends State<OutlinePageHeader> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (!readOnly &&
-                  (page.icon.isEmpty || cover.isEmpty))
+                  (page.icon.isEmpty || cover.isEmpty || isEmptyPage))
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Wrap(
@@ -87,20 +102,19 @@ class _OutlinePageHeaderState extends State<OutlinePageHeader> {
                       if (page.icon.isEmpty)
                         _QuickMetaBtn(
                           icon: Icons.sentiment_satisfied_alt_outlined,
-                          label: widget.zh ? '添加图标' : 'Add icon',
+                          label: l10n.outlineAddIcon,
                           onTap: widget.onPickIcon,
                         ),
                       if (cover.isEmpty)
                         _QuickMetaBtn(
                           icon: Icons.image_outlined,
-                          label: widget.zh ? '添加封面' : 'Add cover',
+                          label: l10n.outlineAddCover,
                           onTap: widget.onPickCover,
                         ),
-                      if (ctrl.blocks.length <= 1 &&
-                          ctrl.blocks.first.text.isEmpty)
+                      if (isEmptyPage)
                         _QuickMetaBtn(
                           icon: Icons.dashboard_customize_outlined,
-                          label: widget.zh ? '套用模板' : 'Template',
+                          label: l10n.outlineApplyTemplate,
                           onTap: widget.onOpenTemplatePicker,
                         ),
                     ],
@@ -116,9 +130,7 @@ class _OutlinePageHeaderState extends State<OutlinePageHeader> {
                 ),
               if (readOnly)
                 Text(
-                  ctrl.title.isEmpty
-                      ? (widget.zh ? '无标题' : 'Untitled')
-                      : ctrl.title,
+                  ctrl.title.isEmpty ? l10n.untitled : ctrl.title,
                   style: TextStyle(
                     fontSize: 30,
                     fontWeight: FontWeight.w700,
@@ -138,7 +150,7 @@ class _OutlinePageHeaderState extends State<OutlinePageHeader> {
                     color: scheme.onSurface,
                   ),
                   decoration: MeowoSurface.borderlessInputDecoration(
-                    hintText: widget.zh ? '无标题页面' : 'Untitled',
+                    hintText: l10n.outlineUntitledPage,
                     hintStyle: TextStyle(
                       color: scheme.onSurfaceVariant.withValues(alpha: 0.42),
                     ),
@@ -159,21 +171,21 @@ class _OutlinePageHeaderState extends State<OutlinePageHeader> {
                       children: [
                         Icon(
                           Icons.push_pin_rounded,
-                          size: 13,
+                          size: MeowoIconSize.xs - 2,
                           color: scheme.primary,
                         ),
                         const SizedBox(width: 4),
                         Text(
-                          widget.zh ? '已置顶' : 'Pinned',
-                          style: TextStyle(fontSize: 12, color: scheme.primary),
+                          l10n.outlinePinnedBadge,
+                          style: MeowoType.captionStyle(scheme.primary),
                         ),
                       ],
                     ),
                   Text(
-                    widget.zh ? '$words 字 · 约 $mins 分钟' : '$words words · $mins min read',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: scheme.onSurfaceVariant,
+                    l10n.outlineWordReadStats(words, mins),
+                    style: MeowoType.captionStyle(
+                      scheme.onSurfaceVariant,
+                      tabularFigures: true,
                     ),
                   ),
                   if (page.isTemplate)
@@ -184,20 +196,17 @@ class _OutlinePageHeaderState extends State<OutlinePageHeader> {
                       ),
                       decoration: BoxDecoration(
                         color: scheme.tertiaryContainer,
-                        borderRadius: BorderRadius.circular(6),
+                        borderRadius: BorderRadius.circular(MeowoRadius.xs),
                       ),
                       child: Text(
-                        widget.zh ? '模板' : 'Template',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: scheme.onTertiaryContainer,
-                        ),
+                        l10n.outlineTemplateBadge,
+                        style: MeowoType.badgeStyle(scheme.onTertiaryContainer),
                       ),
                     ),
                 ],
               ),
               const SizedBox(height: 10),
-              Divider(color: scheme.outlineVariant.withValues(alpha: 0.4)),
+              Divider(height: 1, color: MeowoSurface.dividerColor(scheme)),
             ],
           ),
         ),
@@ -208,6 +217,7 @@ class _OutlinePageHeaderState extends State<OutlinePageHeader> {
   Widget _buildCoverBanner(BuildContext context, OutlineCover cover) {
     final scheme = Theme.of(context).colorScheme;
     final ctrl = widget.controller;
+    final l10n = context.l10n;
     Widget bg;
     if (cover.type == OutlineCoverType.gradient) {
       final colors = OutlineCover.gradientColorsFor(cover.value) ??
@@ -223,16 +233,17 @@ class _OutlinePageHeaderState extends State<OutlinePageHeader> {
         bg = Image(
           image: FileImage(File(local)),
           fit: BoxFit.cover,
-          errorBuilder: (_, _, _) => ColoredBox(color: scheme.surfaceContainerHighest),
+          errorBuilder: (_, _, _) =>
+              ColoredBox(color: MeowoSurface.insetColor(scheme)),
         );
       } else {
         ctrl.resolveBlobFilePath(cover.value);
-        bg = ColoredBox(color: scheme.surfaceContainerHighest);
+        bg = ColoredBox(color: MeowoSurface.insetColor(scheme));
       }
     }
 
     return ClipRRect(
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(MeowoRadius.sm),
       child: SizedBox(
         height: 148,
         child: Stack(
@@ -240,8 +251,8 @@ class _OutlinePageHeaderState extends State<OutlinePageHeader> {
           children: [
             bg,
             if (!ctrl.readOnly && !ctrl.readMode)
-              Positioned(
-                right: 10,
+              PositionedDirectional(
+                end: 10,
                 bottom: 10,
                 child: FilledButton.tonalIcon(
                   style: FilledButton.styleFrom(
@@ -249,10 +260,10 @@ class _OutlinePageHeaderState extends State<OutlinePageHeader> {
                     backgroundColor: Colors.black.withValues(alpha: 0.52),
                     foregroundColor: Colors.white,
                   ),
-                  icon: const Icon(Icons.edit_outlined, size: 15),
+                  icon: const Icon(Icons.edit_outlined, size: MeowoIconSize.xs),
                   label: Text(
-                    widget.zh ? '更换封面' : 'Change cover',
-                    style: const TextStyle(fontSize: 12),
+                    l10n.outlineChangeCover,
+                    style: const TextStyle(fontSize: MeowoType.caption),
                   ),
                   onPressed: widget.onPickCover,
                 ),
@@ -279,18 +290,18 @@ class _QuickMetaBtn extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return InkWell(
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(MeowoRadius.xs),
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 14, color: scheme.onSurfaceVariant),
+            Icon(icon, size: MeowoIconSize.xs, color: scheme.onSurfaceVariant),
             const SizedBox(width: 4),
             Text(
               label,
-              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+              style: MeowoType.captionStyle(scheme.onSurfaceVariant),
             ),
           ],
         ),
@@ -303,14 +314,12 @@ class OutlineSubPagesStrip extends StatelessWidget {
   const OutlineSubPagesStrip({
     super.key,
     required this.childrenPages,
-    required this.zh,
     required this.readOnly,
     required this.onOpenPage,
     required this.onAddSubPage,
   });
 
   final List<OutlinePageSummary> childrenPages;
-  final bool zh;
   final bool readOnly;
   final ValueChanged<String> onOpenPage;
   final VoidCallback onAddSubPage;
@@ -319,21 +328,21 @@ class OutlineSubPagesStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     if (childrenPages.isEmpty && readOnly) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
     return Padding(
-      padding: const EdgeInsets.only(top: 28, bottom: 24),
+      padding: const EdgeInsets.only(top: 28, bottom: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Divider(color: scheme.outlineVariant.withValues(alpha: 0.4)),
+          Divider(height: 1, color: MeowoSurface.dividerColor(scheme)),
           const SizedBox(height: 12),
           Row(
             children: [
               Text(
-                zh ? '子页面' : 'Sub-pages',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: scheme.onSurfaceVariant,
+                l10n.outlineSubPages,
+                style: MeowoType.labelStyle(
+                  scheme.onSurfaceVariant,
+                  weight: FontWeight.w600,
                 ),
               ),
               const Spacer(),
@@ -342,74 +351,75 @@ class OutlineSubPagesStrip extends StatelessWidget {
                   style: TextButton.styleFrom(
                     visualDensity: VisualDensity.compact,
                   ),
-                  icon: const Icon(Icons.add_rounded, size: 16),
-                  label: Text(zh ? '新建子页面' : 'New sub-page'),
+                  icon: const Icon(Icons.add_rounded, size: MeowoIconSize.xs),
+                  label: Text(l10n.outlineNewSubPage),
                   onPressed: onAddSubPage,
                 ),
             ],
           ),
           if (childrenPages.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                for (final c in childrenPages)
-                  InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: () => onOpenPage(c.id),
-                    child: Container(
-                      width: 220,
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: scheme.surfaceContainerLow,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: scheme.outlineVariant.withValues(alpha: 0.55),
+            const SizedBox(height: 8),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final cardWidth = constraints.maxWidth >= 480
+                    ? ((constraints.maxWidth - 10) / 2).clamp(200.0, 320.0)
+                    : constraints.maxWidth;
+                return Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    for (final c in childrenPages)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(MeowoRadius.sm),
+                        onTap: () => onOpenPage(c.id),
+                        child: Container(
+                          width: cardWidth,
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: MeowoSurface.cardColor(scheme),
+                            borderRadius: BorderRadius.circular(MeowoRadius.sm),
+                            border: MeowoSurface.hairlineBorder(context),
+                          ),
+                          child: Row(
+                            children: [
+                              Text(
+                                c.icon.isEmpty ? '📄' : c.icon,
+                                style: const TextStyle(fontSize: 18),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      c.title.isEmpty ? l10n.untitled : c.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: MeowoType.bodyStyle(
+                                        scheme.onSurface,
+                                        weight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    if (c.excerpt.isNotEmpty)
+                                      Text(
+                                        c.excerpt,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: MeowoType.captionStyle(
+                                          scheme.onSurfaceVariant,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                      child: Row(
-                        children: [
-                          Text(
-                            c.icon.isEmpty ? '📄' : c.icon,
-                            style: const TextStyle(fontSize: 18),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  c.title.isEmpty
-                                      ? (zh ? '无标题' : 'Untitled')
-                                      : c.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: scheme.onSurface,
-                                  ),
-                                ),
-                                if (c.excerpt.isNotEmpty)
-                                  Text(
-                                    c.excerpt,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      color: scheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
+                  ],
+                );
+              },
             ),
           ],
         ],

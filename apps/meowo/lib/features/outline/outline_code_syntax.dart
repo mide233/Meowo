@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../l10n/l10n.dart';
 import '../../ui/surfaces.dart';
+import '../../ui/tokens.dart';
 
 /// Lightweight syntax highlighter for Outline code blocks (zero external deps,
 /// theme-aware light & dark palettes).
@@ -191,46 +193,47 @@ class _OutlineCodeBlockWidgetState extends State<OutlineCodeBlockWidget> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
     final dark = scheme.brightness == Brightness.dark;
-    final bg = dark ? const Color(0xFF16181D) : const Color(0xFFF6F5F1);
-    final headerBg = dark ? const Color(0xFF1F232B) : const Color(0xFFECEAE3);
+    final bg = MeowoSurface.blockColor(scheme);
+    final headerBg = MeowoSurface.insetColor(scheme);
+    final knownLangs = OutlineCodeSyntax.commonLanguages.contains(widget.language)
+        ? OutlineCodeSyntax.commonLanguages
+        : [...OutlineCodeSyntax.commonLanguages, widget.language];
 
     return Container(
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: scheme.outlineVariant.withValues(alpha: dark ? 0.35 : 0.6),
-        ),
+        borderRadius: BorderRadius.circular(MeowoRadius.sm),
+        border: Border.all(color: MeowoSurface.dividerColor(scheme)),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
-            height: 34,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
+            constraints: const BoxConstraints(minHeight: 36),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
             color: headerBg,
             child: Row(
               children: [
                 if (!widget.readOnly)
                   DropdownButtonHideUnderline(
                     child: DropdownButton<String>(
-                      value: OutlineCodeSyntax.commonLanguages
-                              .contains(widget.language)
-                          ? widget.language
-                          : '',
+                      value: widget.language,
                       isDense: true,
                       style: TextStyle(
-                        fontSize: 12,
+                        fontSize: MeowoType.caption,
                         fontFamily: 'monospace',
                         color: scheme.onSurfaceVariant,
                       ),
                       items: [
-                        for (final lang in OutlineCodeSyntax.commonLanguages)
+                        for (final lang in knownLangs)
                           DropdownMenuItem(
                             value: lang,
-                            child: Text(lang.isEmpty ? 'plain text' : lang),
+                            child: Text(
+                              lang.isEmpty ? l10n.outlineCodePlainText : lang,
+                            ),
                           ),
                       ],
                       onChanged: (v) => widget.onLanguageChanged(v ?? ''),
@@ -238,19 +241,23 @@ class _OutlineCodeBlockWidgetState extends State<OutlineCodeBlockWidget> {
                   )
                 else
                   Text(
-                    widget.language.isEmpty ? 'plain text' : widget.language,
+                    widget.language.isEmpty
+                        ? l10n.outlineCodePlainText
+                        : widget.language,
                     style: TextStyle(
-                      fontSize: 12,
+                      fontSize: MeowoType.caption,
                       fontFamily: 'monospace',
                       color: scheme.onSurfaceVariant,
                     ),
                   ),
                 const Spacer(),
                 IconButton(
-                  iconSize: 16,
+                  iconSize: MeowoIconSize.xs,
                   padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                  tooltip: _wrapLines ? 'No wrap' : 'Wrap lines',
+                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  tooltip: _wrapLines
+                      ? l10n.outlineCodeNoWrap
+                      : l10n.outlineCodeWrapLines,
                   icon: Icon(
                     _wrapLines ? Icons.wrap_text_rounded : Icons.notes_rounded,
                     color: scheme.onSurfaceVariant,
@@ -258,10 +265,10 @@ class _OutlineCodeBlockWidgetState extends State<OutlineCodeBlockWidget> {
                   onPressed: () => setState(() => _wrapLines = !_wrapLines),
                 ),
                 IconButton(
-                  iconSize: 16,
+                  iconSize: MeowoIconSize.xs,
                   padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                  tooltip: 'Copy',
+                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  tooltip: l10n.outlineCodeCopy,
                   icon: Icon(
                     _copied ? Icons.check_rounded : Icons.content_copy_rounded,
                     color: _copied ? scheme.primary : scheme.onSurfaceVariant,
@@ -274,10 +281,12 @@ class _OutlineCodeBlockWidgetState extends State<OutlineCodeBlockWidget> {
           Padding(
             padding: const EdgeInsets.all(12),
             child: _wrapLines
-                ? _buildEditor(dark, scheme)
+                ? _buildEditor(dark, scheme, l10n)
                 : SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
-                    child: IntrinsicWidth(child: _buildEditor(dark, scheme)),
+                    child: IntrinsicWidth(
+                      child: _buildEditor(dark, scheme, l10n),
+                    ),
                   ),
           ),
         ],
@@ -285,7 +294,7 @@ class _OutlineCodeBlockWidgetState extends State<OutlineCodeBlockWidget> {
     );
   }
 
-  Widget _buildEditor(bool dark, ColorScheme scheme) {
+  Widget _buildEditor(bool dark, ColorScheme scheme, AppLocalizations l10n) {
     final style = TextStyle(
       fontFamily: 'monospace',
       fontSize: 13.5,
@@ -308,7 +317,7 @@ class _OutlineCodeBlockWidgetState extends State<OutlineCodeBlockWidget> {
       style: style,
       keyboardType: TextInputType.multiline,
       decoration: MeowoSurface.borderlessInputDecoration(
-        hintText: '// Code...',
+        hintText: l10n.outlineCodeHint,
         contentPadding: EdgeInsets.zero,
       ),
       onChanged: widget.onCodeChanged,

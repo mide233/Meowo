@@ -59,9 +59,13 @@ extension _TodoScreenSections on TodoScreenState {
     final sourceIcon = switch (task.sourceKind) {
       EmbeddedTaskSourceKind.memoBasic ||
       EmbeddedTaskSourceKind.memoDetail => Icons.chat_bubble_outline_rounded,
+      EmbeddedTaskSourceKind.outlinePage => Icons.account_tree_outlined,
       EmbeddedTaskSourceKind.canvasCard
           when task.documentKind == DocumentKind.infinite =>
-        Icons.account_tree_outlined,
+        Icons.open_with,
+      EmbeddedTaskSourceKind.canvasCard
+          when task.documentKind == DocumentKind.book =>
+        Icons.menu_book_outlined,
       _ => Icons.description_outlined,
     };
     final resolvedTitle = task.sourceTitle.isNotEmpty

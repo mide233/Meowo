@@ -3,8 +3,12 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../l10n/l10n.dart';
+import '../../ui/anchored_menu.dart';
+import '../../ui/home_chrome.dart';
 import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
+import '../../ui/tokens.dart';
 import '../editor/math_box_painter.dart';
 import 'outline_block_model.dart';
 import 'outline_code_syntax.dart';
@@ -19,7 +23,6 @@ class OutlineBlockRow extends StatefulWidget {
     required this.block,
     required this.orderedNumber,
     required this.controller,
-    required this.zh,
     required this.isFocused,
     required this.isActiveFind,
     required this.onWikiLinkTap,
@@ -34,7 +37,6 @@ class OutlineBlockRow extends StatefulWidget {
   final OutlineBlock block;
   final int orderedNumber;
   final OutlineController controller;
-  final bool zh;
   final bool isFocused;
   final bool isActiveFind;
   final ValueChanged<String> onWikiLinkTap;
@@ -238,14 +240,17 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
 
   Widget _buildGutter(BuildContext context, ColorScheme scheme) {
     final ctrl = widget.controller;
+    final l10n = context.l10n;
     return SizedBox(
       width: 44,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          PopupMenuButton<String>(
+          MeowoAnchoredMenuButton<String>(
             padding: EdgeInsets.zero,
-            tooltip: widget.zh ? '块操作' : 'Block actions',
+            iconSize: MeowoIconSize.xs,
+            iconConstraints: const BoxConstraints(minWidth: 22, minHeight: 28),
+            tooltip: l10n.outlineBlockActions,
             onSelected: (v) {
               switch (v) {
                 case 'add':
@@ -285,36 +290,49 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
             itemBuilder: (_) => [
               PopupMenuItem(
                 value: 'add',
-                child: Text(widget.zh ? '在下方插入块' : 'Insert below'),
+                child: MeowoMenuRow(
+                  icon: Icons.add_rounded,
+                  label: l10n.outlineInsertBelow,
+                ),
               ),
               PopupMenuItem(
                 value: 'dup',
-                child: Text(widget.zh ? '复制块' : 'Duplicate'),
+                child: MeowoMenuRow(
+                  icon: Icons.content_copy_rounded,
+                  label: l10n.outlineDuplicateBlock,
+                ),
               ),
               PopupMenuItem(
                 value: 'up',
-                child: Text(widget.zh ? '上移' : 'Move up'),
+                child: MeowoMenuRow(
+                  icon: Icons.arrow_upward_rounded,
+                  label: l10n.outlineMoveUp,
+                ),
               ),
               PopupMenuItem(
                 value: 'down',
-                child: Text(widget.zh ? '下移' : 'Move down'),
+                child: MeowoMenuRow(
+                  icon: Icons.arrow_downward_rounded,
+                  label: l10n.outlineMoveDown,
+                ),
               ),
               const PopupMenuDivider(),
-              PopupMenuItem(value: 'p', child: Text(widget.zh ? '转为正文' : 'Turn into Text')),
-              PopupMenuItem(value: 'h1', child: Text(widget.zh ? '转为标题 1' : 'Turn into H1')),
-              PopupMenuItem(value: 'h2', child: Text(widget.zh ? '转为标题 2' : 'Turn into H2')),
-              PopupMenuItem(value: 'h3', child: Text(widget.zh ? '转为标题 3' : 'Turn into H3')),
-              PopupMenuItem(value: 'bullet', child: Text(widget.zh ? '转为无序列表' : 'Turn into Bullet')),
-              PopupMenuItem(value: 'todo', child: Text(widget.zh ? '转为待办' : 'Turn into Todo')),
-              PopupMenuItem(value: 'quote', child: Text(widget.zh ? '转为引用' : 'Turn into Quote')),
-              PopupMenuItem(value: 'callout', child: Text(widget.zh ? '转为提示块' : 'Turn into Notice')),
-              PopupMenuItem(value: 'toggle', child: Text(widget.zh ? '转为折叠块' : 'Turn into Toggle')),
+              PopupMenuItem(value: 'p', child: MeowoMenuRow(icon: Icons.notes_rounded, label: l10n.outlineTurnInto(l10n.outlineSlashText))),
+              PopupMenuItem(value: 'h1', child: MeowoMenuRow(icon: Icons.looks_one_outlined, label: l10n.outlineTurnInto(l10n.outlineSlashH1))),
+              PopupMenuItem(value: 'h2', child: MeowoMenuRow(icon: Icons.looks_two_outlined, label: l10n.outlineTurnInto(l10n.outlineSlashH2))),
+              PopupMenuItem(value: 'h3', child: MeowoMenuRow(icon: Icons.looks_3_outlined, label: l10n.outlineTurnInto(l10n.outlineSlashH3))),
+              PopupMenuItem(value: 'bullet', child: MeowoMenuRow(icon: Icons.format_list_bulleted_rounded, label: l10n.outlineTurnInto(l10n.outlineSlashBulletList))),
+              PopupMenuItem(value: 'todo', child: MeowoMenuRow(icon: Icons.check_box_outlined, label: l10n.outlineTurnInto(l10n.outlineSlashChecklist))),
+              PopupMenuItem(value: 'quote', child: MeowoMenuRow(icon: Icons.format_quote_rounded, label: l10n.outlineTurnInto(l10n.outlineSlashQuote))),
+              PopupMenuItem(value: 'callout', child: MeowoMenuRow(icon: Icons.info_outline_rounded, label: l10n.outlineTurnInto(l10n.outlineSlashNoticeInfo))),
+              PopupMenuItem(value: 'toggle', child: MeowoMenuRow(icon: Icons.arrow_right_rounded, label: l10n.outlineTurnInto(l10n.outlineSlashToggle))),
               const PopupMenuDivider(),
               PopupMenuItem(
                 value: 'del',
-                child: Text(
-                  widget.zh ? '删除块' : 'Delete',
-                  style: TextStyle(color: scheme.error),
+                child: MeowoMenuRow(
+                  icon: Icons.delete_outline_rounded,
+                  label: l10n.outlineDeleteBlock,
+                  destructive: true,
                 ),
               ),
             ],
@@ -322,7 +340,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
               padding: const EdgeInsets.only(top: 4),
               child: Icon(
                 Icons.add_rounded,
-                size: 16,
+                size: MeowoIconSize.xs,
                 color: scheme.onSurfaceVariant.withValues(alpha: 0.45),
               ),
             ),
@@ -333,7 +351,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
               padding: const EdgeInsets.only(top: 4, left: 2),
               child: Icon(
                 Icons.drag_indicator_rounded,
-                size: 16,
+                size: MeowoIconSize.xs,
                 color: scheme.onSurfaceVariant.withValues(alpha: 0.35),
               ),
             ),
@@ -449,7 +467,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
     final b = widget.block;
     final ctrl = widget.controller;
     final scheme = Theme.of(context).colorScheme;
-    final zh = widget.zh;
+    final l10n = context.l10n;
     final textStyle = _textStyleFor(b.kind, scheme);
 
     switch (b.kind) {
@@ -458,9 +476,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
           context,
           readOnly,
           textStyle,
-          placeholder: widget.index == 0
-              ? (zh ? '输入 / 插入块，或直接写 Markdown...' : 'Type / for commands or write Markdown...')
-              : '',
+          placeholder: widget.index == 0 ? l10n.outlinePlaceholderRoot : '',
         );
 
       case OutlineBlockKind.heading1:
@@ -471,7 +487,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
           context,
           readOnly,
           textStyle,
-          placeholder: zh ? '标题 ${b.kind.headingLevel}' : 'Heading ${b.kind.headingLevel}',
+          placeholder: l10n.outlineHeadingPlaceholder(b.kind.headingLevel),
         );
 
       case OutlineBlockKind.bulletList:
@@ -543,7 +559,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
                   readOnly,
                   textStyle,
                   strike: b.checked,
-                  placeholder: zh ? '待办事项' : 'To-do',
+                  placeholder: l10n.outlineListHint,
                 ),
               ),
             ],
@@ -562,7 +578,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
             context,
             readOnly,
             textStyle.copyWith(color: scheme.onSurfaceVariant),
-            placeholder: zh ? '引用内容...' : 'Quote...',
+            placeholder: l10n.outlineQuoteHint,
           ),
         );
 
@@ -605,7 +621,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
           padding: const EdgeInsets.symmetric(vertical: 14),
           child: Divider(
             height: 1,
-            color: scheme.outlineVariant.withValues(alpha: 0.75),
+            color: MeowoSurface.dividerColor(scheme),
           ),
         );
 
@@ -680,7 +696,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
               context,
               readOnly,
               style,
-              placeholder: widget.zh ? '输入提示内容...' : 'Notice content...',
+              placeholder: context.l10n.outlineNoticeContentHint,
             ),
           ),
         ],
@@ -690,13 +706,14 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
 
   Widget _buildToggle(BuildContext context, bool readOnly, TextStyle style) {
     final scheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
     final b = widget.block;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.4)),
+        color: MeowoSurface.blockColor(scheme),
+        borderRadius: BorderRadius.circular(MeowoRadius.sm),
+        border: MeowoSurface.hairlineBorder(context),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -704,16 +721,18 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
           Row(
             children: [
               InkWell(
-                borderRadius: BorderRadius.circular(6),
+                borderRadius: BorderRadius.circular(MeowoRadius.xs),
                 onTap: () => widget.controller.toggleCollapseBlock(widget.index),
                 child: Padding(
                   padding: const EdgeInsets.all(4),
-                  child: Icon(
-                    b.collapsed
-                        ? Icons.arrow_right_rounded
-                        : Icons.arrow_drop_down_rounded,
-                    size: 22,
-                    color: scheme.onSurfaceVariant,
+                  child: AnimatedRotation(
+                    turns: b.collapsed ? 0.0 : 0.25,
+                    duration: MeowoMotion.enterFast,
+                    child: Icon(
+                      Icons.arrow_right_rounded,
+                      size: MeowoIconSize.lg - 2,
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
               ),
@@ -722,14 +741,19 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
                   context,
                   readOnly,
                   style.copyWith(fontWeight: FontWeight.w600),
-                  placeholder: widget.zh ? '折叠标题...' : 'Toggle heading...',
+                  placeholder: l10n.outlineToggleTitleHint,
                 ),
               ),
             ],
           ),
-          if (!b.collapsed)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(30, 4, 6, 6),
+          MeowoReveal(
+            visible: !b.collapsed,
+            slideOffset: const Offset(0, -0.06),
+            alignment: Alignment.topCenter,
+            enterDuration: MeowoMotion.enterFast,
+            exitDuration: MeowoMotion.exitFast,
+            child: Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(30, 4, 6, 6),
               child: readOnly
                   ? OutlineInlineDisplay(
                       text: b.secondaryText,
@@ -742,7 +766,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
                       maxLines: null,
                       style: style,
                       decoration: MeowoSurface.borderlessInputDecoration(
-                        hintText: widget.zh ? '展开内容...' : 'Details...',
+                        hintText: l10n.outlineToggleBodyHint,
                         hintStyle: style.copyWith(
                           color: scheme.onSurfaceVariant.withValues(alpha: 0.42),
                         ),
@@ -752,6 +776,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
                           widget.controller.updateToggleBody(widget.index, v),
                     ),
             ),
+          ),
         ],
       ),
     );
@@ -766,9 +791,9 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.45)),
+        color: MeowoSurface.blockColor(scheme),
+        borderRadius: BorderRadius.circular(MeowoRadius.sm),
+        border: MeowoSurface.hairlineBorder(context),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -780,8 +805,8 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
             child: Center(
               child: expr.isEmpty
                   ? Text(
-                      widget.zh ? '点击输入 LaTeX 公式' : 'Tap to edit LaTeX formula',
-                      style: TextStyle(color: scheme.onSurfaceVariant),
+                      context.l10n.outlineMathTapToEdit,
+                      style: MeowoType.bodyStyle(scheme.onSurfaceVariant),
                     )
                   : MathBoxWidget(
                       latex: expr,
@@ -899,7 +924,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
                                 color: scheme.onSurfaceVariant,
                               ),
                               decoration: MeowoSurface.borderlessInputDecoration(
-                                hintText: widget.zh ? '添加图片说明...' : 'Add caption...',
+                                hintText: context.l10n.outlineImageCaptionHint,
                                 contentPadding: EdgeInsets.zero,
                               ),
                               onChanged: (v) => ctrl.setImageStyle(
@@ -909,12 +934,16 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
                             ),
                     ),
                     if (!readOnly)
-                      PopupMenuButton<String>(
-                        iconSize: 16,
+                      MeowoAnchoredMenuButton<String>(
+                        iconSize: MeowoIconSize.xs,
                         padding: EdgeInsets.zero,
+                        iconConstraints: const BoxConstraints(
+                          minWidth: 28,
+                          minHeight: 28,
+                        ),
                         icon: Icon(
                           Icons.aspect_ratio_rounded,
-                          size: 16,
+                          size: MeowoIconSize.xs,
                           color: scheme.onSurfaceVariant,
                         ),
                         onSelected: (v) {
@@ -926,9 +955,27 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
                           }
                         },
                         itemBuilder: (_) => [
-                          PopupMenuItem(value: 'compact', child: Text(widget.zh ? '小 (45%)' : 'Compact (45%)')),
-                          PopupMenuItem(value: 'medium', child: Text(widget.zh ? '中 (75%)' : 'Medium (75%)')),
-                          PopupMenuItem(value: 'full', child: Text(widget.zh ? '全宽 (100%)' : 'Full (100%)')),
+                          PopupMenuItem(
+                            value: 'compact',
+                            child: MeowoMenuRow(
+                              icon: Icons.photo_size_select_small_rounded,
+                              label: context.l10n.outlineImageWidthCompact,
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'medium',
+                            child: MeowoMenuRow(
+                              icon: Icons.photo_size_select_large_rounded,
+                              label: context.l10n.outlineImageWidthMedium,
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'full',
+                            child: MeowoMenuRow(
+                              icon: Icons.photo_size_select_actual_rounded,
+                              label: context.l10n.outlineImageWidthFull,
+                            ),
+                          ),
                         ],
                       ),
                   ],
@@ -969,16 +1016,17 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
 
   Widget _buildAttachmentBlock(BuildContext context, ColorScheme scheme) {
     final b = widget.block;
+    final l10n = context.l10n;
     final kb = (b.metaSize / 1024).toStringAsFixed(1);
     return InkWell(
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(MeowoRadius.sm),
       onTap: () => widget.onOpenAttachment(b.url, b.metaName, b.metaMime),
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: scheme.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.55)),
+          color: MeowoSurface.blockColor(scheme),
+          borderRadius: BorderRadius.circular(MeowoRadius.sm),
+          border: MeowoSurface.hairlineBorder(context),
         ),
         child: Row(
           children: [
@@ -989,22 +1037,29 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    b.metaName.isEmpty ? 'Attachment' : b.metaName,
+                    b.metaName.isEmpty ? l10n.outlineAttachmentDefault : b.metaName,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w500,
+                    style: MeowoType.bodyStyle(
+                      scheme.onSurface,
+                      weight: FontWeight.w500,
                     ),
                   ),
                   Text(
                     '$kb KB · ${b.metaMime}',
-                    style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+                    style: MeowoType.captionStyle(
+                      scheme.onSurfaceVariant,
+                      tabularFigures: true,
+                    ),
                   ),
                 ],
               ),
             ),
-            Icon(Icons.open_in_new_rounded, size: 17, color: scheme.onSurfaceVariant),
+            Icon(
+              Icons.open_in_new_rounded,
+              size: MeowoIconSize.sm,
+              color: scheme.onSurfaceVariant,
+            ),
           ],
         ),
       ),
@@ -1013,26 +1068,26 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
 
   Widget _buildInlineToc(BuildContext context, ColorScheme scheme) {
     final headings = widget.controller.headings;
+    final l10n = context.l10n;
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.45)),
+        color: MeowoSurface.blockColor(scheme),
+        borderRadius: BorderRadius.circular(MeowoRadius.sm),
+        border: MeowoSurface.hairlineBorder(context),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(Icons.toc_rounded, size: 16, color: scheme.primary),
+              Icon(Icons.toc_rounded, size: MeowoIconSize.xs, color: scheme.primary),
               const SizedBox(width: 6),
               Text(
-                widget.zh ? '目录' : 'Table of Contents',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: scheme.onSurfaceVariant,
+                l10n.outlineInlineTocTitle,
+                style: MeowoType.labelStyle(
+                  scheme.onSurfaceVariant,
+                  weight: FontWeight.w600,
                 ),
               ),
             ],
@@ -1040,23 +1095,23 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
           const SizedBox(height: 6),
           if (headings.isEmpty)
             Text(
-              widget.zh ? '暂无标题' : 'No headings yet.',
-              style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+              l10n.outlineInlineTocEmpty,
+              style: MeowoType.captionStyle(scheme.onSurfaceVariant),
             )
           else
             for (final h in headings)
               InkWell(
                 onTap: () => widget.controller.focusBlock(h.blockId),
                 child: Padding(
-                  padding: EdgeInsets.only(
-                    left: ((h.level - 1) * 14.0).clamp(0.0, 42.0),
+                  padding: EdgeInsetsDirectional.only(
+                    start: ((h.level - 1) * 14.0).clamp(0.0, 42.0),
                     top: 3,
                     bottom: 3,
                   ),
                   child: Text(
                     h.text,
                     style: TextStyle(
-                      fontSize: 13,
+                      fontSize: MeowoType.label,
                       color: scheme.primary,
                       decoration: TextDecoration.underline,
                       decorationColor: scheme.primary.withValues(alpha: 0.35),
@@ -1075,14 +1130,14 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
         ? b.metaName
         : (b.text.isNotEmpty ? b.text : b.url);
     return InkWell(
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(MeowoRadius.sm),
       onTap: () => widget.onOpenPage(b.url),
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: scheme.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.6)),
+          color: MeowoSurface.cardColor(scheme),
+          borderRadius: BorderRadius.circular(MeowoRadius.sm),
+          border: MeowoSurface.hairlineBorder(context),
         ),
         child: Row(
           children: [

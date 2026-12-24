@@ -2600,7 +2600,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get searchInNote => '文内搜索';
 
   @override
-  String get newOutline => '大纲笔记';
+  String get newOutline => '新建大纲笔记';
 
   @override
   String get newOutlineTitle => '新建大纲笔记';
@@ -2613,4 +2613,426 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get importMarkdownFolder => '导入 Markdown 文件夹';
+
+  @override
+  String get outlineReadMode => '切换到阅读';
+
+  @override
+  String get outlineEditMode => '切换到编辑';
+
+  @override
+  String get outlineFullWidth => '全宽';
+
+  @override
+  String get outlineReadableWidth => '标准页宽';
+
+  @override
+  String get outlineFindInPage => '页内查找';
+
+  @override
+  String get outlinePinPage => '置顶页面';
+
+  @override
+  String get outlineUnpinPage => '取消置顶';
+
+  @override
+  String get outlineSaveAsTemplate => '另存为模板';
+
+  @override
+  String get outlineSavedAsTemplate => '已保存为模板';
+
+  @override
+  String get outlineExportMarkdownFolder => '导出 Markdown 目录';
+
+  @override
+  String get outlineImportMarkdownFolder => '导入 Markdown 目录';
+
+  @override
+  String get outlineExportedMarkdown => '已导出 Markdown';
+
+  @override
+  String outlineExportedTreeSummary(int pages, int blobs) {
+    return '已导出 $pages 篇页面与 $blobs 个附件';
+  }
+
+  @override
+  String outlineImportedTreeSummary(int pages) {
+    return '已导入 $pages 篇页面';
+  }
+
+  @override
+  String get outlineMoveToTrashTitle => '移到回收站？';
+
+  @override
+  String get outlineMoveToTrashBody => '该页面及其子页面将移入回收站。';
+
+  @override
+  String get outlineDeletePermanentlyTitle => '永久删除？';
+
+  @override
+  String get outlineDeletePermanentlyBody => '此操作不可撤销，该页面及其子页面将被永久删除。';
+
+  @override
+  String get outlineDeletePermanently => '永久删除';
+
+  @override
+  String get outlineSaveFailedExportCancelled => '保存失败，已取消导出';
+
+  @override
+  String get outlineSaveFailedImportCancelled => '保存失败，已取消导入';
+
+  @override
+  String get outlineSaveFailedRetry => '保存失败，请重试';
+
+  @override
+  String get outlineCreateFirstPage => '新建第一篇页面';
+
+  @override
+  String get outlineEmptyReadOnly => '此知识库暂无页面。';
+
+  @override
+  String get outlineFindHint => '查找...';
+
+  @override
+  String get outlineReplaceHint => '替换为...';
+
+  @override
+  String get outlineReplace => '替换';
+
+  @override
+  String get outlineReplaceAll => '全部';
+
+  @override
+  String get outlineToggleReplace => '显示/隐藏替换';
+
+  @override
+  String get outlineAddIcon => '添加图标';
+
+  @override
+  String get outlineAddCover => '添加封面';
+
+  @override
+  String get outlineApplyTemplate => '套用模板';
+
+  @override
+  String get outlineUntitledPage => '无标题页面';
+
+  @override
+  String get outlinePinnedBadge => '已置顶';
+
+  @override
+  String outlineWordReadStats(int words, int minutes) {
+    return '$words 字 · 约 $minutes 分钟';
+  }
+
+  @override
+  String get outlineTemplateBadge => '模板';
+
+  @override
+  String get outlineChangeCover => '更换封面';
+
+  @override
+  String get outlineSubPages => '子页面';
+
+  @override
+  String get outlineNewSubPage => '新建子页面';
+
+  @override
+  String get outlineSearchPagesHint => '搜索页面...';
+
+  @override
+  String get outlineNewPage => '新建页面';
+
+  @override
+  String get outlineNoMatches => '无匹配页面';
+
+  @override
+  String get outlineSectionPinned => '已置顶';
+
+  @override
+  String get outlineSectionPages => '文档树';
+
+  @override
+  String outlineSectionTemplates(int count) {
+    return '模板 ($count)';
+  }
+
+  @override
+  String outlineSectionArchived(int count) {
+    return '已归档 ($count)';
+  }
+
+  @override
+  String outlineSectionTrash(int count) {
+    return '回收站 ($count)';
+  }
+
+  @override
+  String get outlineUntitledTemplate => '无标题模板';
+
+  @override
+  String get outlineUseTemplate => '使用模板';
+
+  @override
+  String get outlineChangeIcon => '更换图标';
+
+  @override
+  String get outlineMoveTo => '移动到...';
+
+  @override
+  String get outlineDuplicatePage => '复制页面';
+
+  @override
+  String get outlineArchive => '归档';
+
+  @override
+  String get outlineUnarchive => '取消归档';
+
+  @override
+  String get outlineTocEmptyHint => '添加标题（# / ## / ###）后自动生成目录';
+
+  @override
+  String get outlineBacklinksEmptyHint => '暂无引用本页的双向链接';
+
+  @override
+  String get outlineSlashText => '正文';
+
+  @override
+  String get outlineSlashH1 => '一级标题';
+
+  @override
+  String get outlineSlashH2 => '二级标题';
+
+  @override
+  String get outlineSlashH3 => '三级标题';
+
+  @override
+  String get outlineSlashH4 => '四级标题';
+
+  @override
+  String get outlineSlashBulletList => '无序列表';
+
+  @override
+  String get outlineSlashNumberedList => '有序列表';
+
+  @override
+  String get outlineSlashChecklist => '待办清单';
+
+  @override
+  String get outlineSlashToggle => '折叠块';
+
+  @override
+  String get outlineSlashQuote => '引用';
+
+  @override
+  String get outlineSlashNoticeInfo => '提示块 (信息)';
+
+  @override
+  String get outlineSlashNoticeTip => '提示块 (技巧)';
+
+  @override
+  String get outlineSlashNoticeWarning => '提示块 (警告)';
+
+  @override
+  String get outlineSlashNoticeDanger => '提示块 (危险)';
+
+  @override
+  String get outlineSlashCodeBlock => '代码块';
+
+  @override
+  String get outlineSlashTable => '表格';
+
+  @override
+  String get outlineSlashMath => '数学公式';
+
+  @override
+  String get outlineSlashDivider => '分割线';
+
+  @override
+  String get outlineSlashToc => '页内目录';
+
+  @override
+  String get outlineSlashImage => '图片';
+
+  @override
+  String get outlineSlashAttachment => '文件附件';
+
+  @override
+  String get outlineSlashSubPage => '嵌入子页面';
+
+  @override
+  String get outlineNoMatchingCommands => '无匹配命令';
+
+  @override
+  String outlineCreatePageQuoted(String title) {
+    return '新建页面 \"$title\"';
+  }
+
+  @override
+  String get outlineNewSubPageTitle => '新建并嵌入子页面';
+
+  @override
+  String get outlinePageTitleHint => '页面标题';
+
+  @override
+  String get outlineInsertBlock => '插入块 (/)';
+
+  @override
+  String get outlineBlockType => '块类型';
+
+  @override
+  String get outlineBold => '加粗';
+
+  @override
+  String get outlineItalic => '斜体';
+
+  @override
+  String get outlineStrikethrough => '删除线';
+
+  @override
+  String get outlineHighlight => '高亮';
+
+  @override
+  String get outlineInlineCode => '行内代码';
+
+  @override
+  String get outlineInlineMath => '行内公式';
+
+  @override
+  String get outlineInsertLink => '插入链接';
+
+  @override
+  String get outlineInsert => '插入';
+
+  @override
+  String get outlineOutdent => '减少缩进';
+
+  @override
+  String get outlineIndent => '增加缩进';
+
+  @override
+  String get outlineChooseIcon => '选择页面图标';
+
+  @override
+  String get outlineRemove => '移除';
+
+  @override
+  String get outlinePageCover => '设置封面';
+
+  @override
+  String get outlineRemoveCover => '移除封面';
+
+  @override
+  String get outlineGradients => '渐变';
+
+  @override
+  String get outlineColors => '纯色';
+
+  @override
+  String get outlineChooseLocalImage => '从本地选择图片';
+
+  @override
+  String get outlineNewFromTemplate => '从模板新建页面';
+
+  @override
+  String get outlineTopLevelRoot => '顶层（根目录）';
+
+  @override
+  String get outlineBlockActions => '块操作';
+
+  @override
+  String get outlineInsertBelow => '在下方插入块';
+
+  @override
+  String get outlineDuplicateBlock => '复制块';
+
+  @override
+  String outlineTurnInto(String kind) {
+    return '转为$kind';
+  }
+
+  @override
+  String get outlineMoveUp => '上移';
+
+  @override
+  String get outlineMoveDown => '下移';
+
+  @override
+  String get outlineDeleteBlock => '删除块';
+
+  @override
+  String get outlinePlaceholderRoot => '输入 / 插入块，或直接写 Markdown...';
+
+  @override
+  String outlineHeadingPlaceholder(int level) {
+    return '标题 $level';
+  }
+
+  @override
+  String get outlineNoticeContentHint => '输入提示内容...';
+
+  @override
+  String get outlineToggleTitleHint => '折叠标题...';
+
+  @override
+  String get outlineToggleBodyHint => '展开内容...';
+
+  @override
+  String get outlineMathTapToEdit => '点击输入 LaTeX 公式';
+
+  @override
+  String get outlineImageCaptionHint => '添加图片说明...';
+
+  @override
+  String get outlineImageWidthCompact => '小 (45%)';
+
+  @override
+  String get outlineImageWidthMedium => '中 (75%)';
+
+  @override
+  String get outlineImageWidthFull => '全宽 (100%)';
+
+  @override
+  String get outlineAttachmentDefault => '附件';
+
+  @override
+  String get outlineCodeCopied => '已复制代码';
+
+  @override
+  String get outlineCodePlainText => '纯文本';
+
+  @override
+  String get outlineCodeWrapLines => '自动换行';
+
+  @override
+  String get outlineCodeNoWrap => '不换行';
+
+  @override
+  String get outlineCodeCopy => '复制';
+
+  @override
+  String get outlineCodeHint => '// 代码...';
+
+  @override
+  String get outlineTableAddRow => '添加行';
+
+  @override
+  String get outlineTableAddColumn => '添加列';
+
+  @override
+  String outlineTableColDefault(int index) {
+    return '列 $index';
+  }
+
+  @override
+  String get outlineInlineTocTitle => '目录';
+
+  @override
+  String get outlineInlineTocEmpty => '暂无标题';
+
+  @override
+  String get outlineQuoteHint => '引用内容...';
+
+  @override
+  String get outlineListHint => '列表项...';
 }

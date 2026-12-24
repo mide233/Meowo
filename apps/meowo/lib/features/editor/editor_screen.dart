@@ -519,6 +519,7 @@ class EditorScreenState extends State<EditorScreen>
         controller: outline,
         workspace: widget.workspace,
         leadingTabsSlot: widget.leadingTabsSlot,
+        viewportWrapper: _wrapTabViewportTransition,
       );
     }
     final l10n = context.l10n;

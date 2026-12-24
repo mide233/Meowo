@@ -2680,4 +2680,431 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get importMarkdownFolder => 'Import Markdown folder';
+
+  @override
+  String get outlineReadMode => 'Read mode';
+
+  @override
+  String get outlineEditMode => 'Edit mode';
+
+  @override
+  String get outlineFullWidth => 'Full width';
+
+  @override
+  String get outlineReadableWidth => 'Readable width';
+
+  @override
+  String get outlineFindInPage => 'Find';
+
+  @override
+  String get outlinePinPage => 'Pin page';
+
+  @override
+  String get outlineUnpinPage => 'Unpin page';
+
+  @override
+  String get outlineSaveAsTemplate => 'Save as template';
+
+  @override
+  String get outlineSavedAsTemplate => 'Saved as template';
+
+  @override
+  String get outlineExportMarkdownFolder => 'Export Markdown Folder';
+
+  @override
+  String get outlineImportMarkdownFolder => 'Import Markdown Folder';
+
+  @override
+  String get outlineExportedMarkdown => 'Markdown exported';
+
+  @override
+  String outlineExportedTreeSummary(int pages, int blobs) {
+    return 'Exported $pages pages & $blobs assets';
+  }
+
+  @override
+  String outlineImportedTreeSummary(int pages) {
+    return 'Imported $pages pages';
+  }
+
+  @override
+  String get outlineMoveToTrashTitle => 'Move to trash?';
+
+  @override
+  String get outlineMoveToTrashBody =>
+      'This page and its sub-pages will be moved to trash.';
+
+  @override
+  String get outlineDeletePermanentlyTitle => 'Delete permanently?';
+
+  @override
+  String get outlineDeletePermanentlyBody =>
+      'This cannot be undone. This page and its sub-pages will be permanently deleted.';
+
+  @override
+  String get outlineDeletePermanently => 'Delete permanently';
+
+  @override
+  String get outlineSaveFailedExportCancelled =>
+      'Save failed; export cancelled';
+
+  @override
+  String get outlineSaveFailedImportCancelled =>
+      'Save failed; import cancelled';
+
+  @override
+  String get outlineSaveFailedRetry => 'Save failed, please retry';
+
+  @override
+  String get outlineCreateFirstPage => 'Create first page';
+
+  @override
+  String get outlineEmptyReadOnly => 'No pages in this notebook.';
+
+  @override
+  String get outlineFindHint => 'Find...';
+
+  @override
+  String get outlineReplaceHint => 'Replace...';
+
+  @override
+  String get outlineReplace => 'Replace';
+
+  @override
+  String get outlineReplaceAll => 'All';
+
+  @override
+  String get outlineToggleReplace => 'Toggle replace';
+
+  @override
+  String get outlineAddIcon => 'Add icon';
+
+  @override
+  String get outlineAddCover => 'Add cover';
+
+  @override
+  String get outlineApplyTemplate => 'Template';
+
+  @override
+  String get outlineUntitledPage => 'Untitled';
+
+  @override
+  String get outlinePinnedBadge => 'Pinned';
+
+  @override
+  String outlineWordReadStats(int words, int minutes) {
+    return '$words words · $minutes min read';
+  }
+
+  @override
+  String get outlineTemplateBadge => 'Template';
+
+  @override
+  String get outlineChangeCover => 'Change cover';
+
+  @override
+  String get outlineSubPages => 'Sub-pages';
+
+  @override
+  String get outlineNewSubPage => 'New sub-page';
+
+  @override
+  String get outlineSearchPagesHint => 'Search pages...';
+
+  @override
+  String get outlineNewPage => 'New page';
+
+  @override
+  String get outlineNoMatches => 'No matching pages';
+
+  @override
+  String get outlineSectionPinned => 'Pinned';
+
+  @override
+  String get outlineSectionPages => 'Documents';
+
+  @override
+  String outlineSectionTemplates(int count) {
+    return 'Templates ($count)';
+  }
+
+  @override
+  String outlineSectionArchived(int count) {
+    return 'Archived ($count)';
+  }
+
+  @override
+  String outlineSectionTrash(int count) {
+    return 'Trash ($count)';
+  }
+
+  @override
+  String get outlineUntitledTemplate => 'Untitled template';
+
+  @override
+  String get outlineUseTemplate => 'Use template';
+
+  @override
+  String get outlineChangeIcon => 'Change icon';
+
+  @override
+  String get outlineMoveTo => 'Move to...';
+
+  @override
+  String get outlineDuplicatePage => 'Duplicate';
+
+  @override
+  String get outlineArchive => 'Archive';
+
+  @override
+  String get outlineUnarchive => 'Unarchive';
+
+  @override
+  String get outlineTocEmptyHint => 'Add headings to build an outline.';
+
+  @override
+  String get outlineBacklinksEmptyHint => 'No backlinks to this page yet.';
+
+  @override
+  String get outlineSlashText => 'Text';
+
+  @override
+  String get outlineSlashH1 => 'Heading 1';
+
+  @override
+  String get outlineSlashH2 => 'Heading 2';
+
+  @override
+  String get outlineSlashH3 => 'Heading 3';
+
+  @override
+  String get outlineSlashH4 => 'Heading 4';
+
+  @override
+  String get outlineSlashBulletList => 'Bullet List';
+
+  @override
+  String get outlineSlashNumberedList => 'Numbered List';
+
+  @override
+  String get outlineSlashChecklist => 'Checklist';
+
+  @override
+  String get outlineSlashToggle => 'Toggle';
+
+  @override
+  String get outlineSlashQuote => 'Quote';
+
+  @override
+  String get outlineSlashNoticeInfo => 'Notice (Info)';
+
+  @override
+  String get outlineSlashNoticeTip => 'Notice (Tip)';
+
+  @override
+  String get outlineSlashNoticeWarning => 'Notice (Warning)';
+
+  @override
+  String get outlineSlashNoticeDanger => 'Notice (Danger)';
+
+  @override
+  String get outlineSlashCodeBlock => 'Code Block';
+
+  @override
+  String get outlineSlashTable => 'Table';
+
+  @override
+  String get outlineSlashMath => 'Math Formula';
+
+  @override
+  String get outlineSlashDivider => 'Divider';
+
+  @override
+  String get outlineSlashToc => 'Table of Contents';
+
+  @override
+  String get outlineSlashImage => 'Image';
+
+  @override
+  String get outlineSlashAttachment => 'File Attachment';
+
+  @override
+  String get outlineSlashSubPage => 'New Sub-Page';
+
+  @override
+  String get outlineNoMatchingCommands => 'No matching commands';
+
+  @override
+  String outlineCreatePageQuoted(String title) {
+    return 'Create \"$title\"';
+  }
+
+  @override
+  String get outlineNewSubPageTitle => 'New embedded sub-page';
+
+  @override
+  String get outlinePageTitleHint => 'Page title';
+
+  @override
+  String get outlineInsertBlock => 'Insert block (/)';
+
+  @override
+  String get outlineBlockType => 'Block type';
+
+  @override
+  String get outlineBold => 'Bold';
+
+  @override
+  String get outlineItalic => 'Italic';
+
+  @override
+  String get outlineStrikethrough => 'Strikethrough';
+
+  @override
+  String get outlineHighlight => 'Highlight';
+
+  @override
+  String get outlineInlineCode => 'Inline code';
+
+  @override
+  String get outlineInlineMath => 'Inline math';
+
+  @override
+  String get outlineInsertLink => 'Insert link';
+
+  @override
+  String get outlineInsert => 'Insert';
+
+  @override
+  String get outlineOutdent => 'Outdent';
+
+  @override
+  String get outlineIndent => 'Indent';
+
+  @override
+  String get outlineChooseIcon => 'Choose page icon';
+
+  @override
+  String get outlineRemove => 'Remove';
+
+  @override
+  String get outlinePageCover => 'Page cover';
+
+  @override
+  String get outlineRemoveCover => 'Remove cover';
+
+  @override
+  String get outlineGradients => 'Gradients';
+
+  @override
+  String get outlineColors => 'Colors';
+
+  @override
+  String get outlineChooseLocalImage => 'Choose local image';
+
+  @override
+  String get outlineNewFromTemplate => 'New page from template';
+
+  @override
+  String get outlineTopLevelRoot => 'Top level (root)';
+
+  @override
+  String get outlineBlockActions => 'Block actions';
+
+  @override
+  String get outlineInsertBelow => 'Insert below';
+
+  @override
+  String get outlineDuplicateBlock => 'Duplicate';
+
+  @override
+  String outlineTurnInto(String kind) {
+    return 'Turn into $kind';
+  }
+
+  @override
+  String get outlineMoveUp => 'Move up';
+
+  @override
+  String get outlineMoveDown => 'Move down';
+
+  @override
+  String get outlineDeleteBlock => 'Delete block';
+
+  @override
+  String get outlinePlaceholderRoot =>
+      'Type / for commands or write Markdown...';
+
+  @override
+  String outlineHeadingPlaceholder(int level) {
+    return 'Heading $level';
+  }
+
+  @override
+  String get outlineNoticeContentHint => 'Notice content...';
+
+  @override
+  String get outlineToggleTitleHint => 'Toggle heading...';
+
+  @override
+  String get outlineToggleBodyHint => 'Details...';
+
+  @override
+  String get outlineMathTapToEdit => 'Tap to edit LaTeX formula';
+
+  @override
+  String get outlineImageCaptionHint => 'Add caption...';
+
+  @override
+  String get outlineImageWidthCompact => 'Compact (45%)';
+
+  @override
+  String get outlineImageWidthMedium => 'Medium (75%)';
+
+  @override
+  String get outlineImageWidthFull => 'Full (100%)';
+
+  @override
+  String get outlineAttachmentDefault => 'Attachment';
+
+  @override
+  String get outlineCodeCopied => 'Code copied';
+
+  @override
+  String get outlineCodePlainText => 'plain text';
+
+  @override
+  String get outlineCodeWrapLines => 'Wrap lines';
+
+  @override
+  String get outlineCodeNoWrap => 'No wrap';
+
+  @override
+  String get outlineCodeCopy => 'Copy';
+
+  @override
+  String get outlineCodeHint => '// Code...';
+
+  @override
+  String get outlineTableAddRow => 'Row';
+
+  @override
+  String get outlineTableAddColumn => 'Column';
+
+  @override
+  String outlineTableColDefault(int index) {
+    return 'Column $index';
+  }
+
+  @override
+  String get outlineInlineTocTitle => 'Table of Contents';
+
+  @override
+  String get outlineInlineTocEmpty => 'No headings yet.';
+
+  @override
+  String get outlineQuoteHint => 'Quote...';
+
+  @override
+  String get outlineListHint => 'List item...';
 }
