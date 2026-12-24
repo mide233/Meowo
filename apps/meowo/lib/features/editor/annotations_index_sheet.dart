@@ -13,6 +13,7 @@ class _PageAnnotationDigest {
     required this.textSnippets,
     required this.fullTextNotes,
     this.harvestedHighlights = const [],
+    this.pendingTextHarvest = false,
   });
 
   final int pageIndex;
@@ -23,6 +24,7 @@ class _PageAnnotationDigest {
   final List<String> textSnippets;
   final List<String> fullTextNotes;
   final List<HarvestedHighlight> harvestedHighlights;
+  final bool pendingTextHarvest;
 
   bool get isEmpty =>
       highlightCount == 0 &&
@@ -53,6 +55,7 @@ final RegExp _annotationWhitespaceRe = RegExp(r'\s+');
 
 class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
   final Map<String, _PageAnnotationDigest> _digests = {};
+  final Map<String, int> _digestAnnotationCounts = {};
   int _scanGeneration = 0;
   bool _scanning = false;
   bool _copied = false;
@@ -76,6 +79,7 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
       oldWidget.controller.removeListener(_onControllerChanged);
       controller.addListener(_onControllerChanged);
       _digests.clear();
+      _digestAnnotationCounts.clear();
       _copied = false;
       _lastPagesSignature = 0;
       _scheduleScan();
@@ -181,6 +185,10 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
       textSnippets: textSnippets,
       fullTextNotes: fullTextNotes,
       harvestedHighlights: harvestedHighlights,
+      pendingTextHarvest: controller.meta.isBook &&
+          !page.isNotePage &&
+          _pageNeedsTextHarvest(page) &&
+          controller.readerTextLinesForDocumentPage(pageIndex).isEmpty,
     );
   }
 
@@ -217,12 +225,30 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
         : candidateIndexes;
     // Immediately digest the in-memory active page so the UI feels instant.
     final nextDigests = <String, _PageAnnotationDigest>{};
+    final nextCounts = <String, int>{};
     final needsTextLoad = <int, PageModel>{};
+    // Reuse cached digests for unchanged non-active pages whose annotations
+    // did not change and whose reader-text harvest is not still pending.
+    final activeId = currentPage?.id;
+    for (final boundedIdx in bounded) {
+      final summary = pages[boundedIdx];
+      if (summary.id == activeId) continue;
+      final cached = _digests[summary.id];
+      if (cached == null || cached.pendingTextHarvest) continue;
+      if (_digestAnnotationCounts[summary.id] != summary.annotationCount) {
+        continue;
+      }
+      nextDigests[summary.id] = cached;
+      nextCounts[summary.id] = summary.annotationCount;
+    }
     if (currentPage != null) {
       final idx = activeController.pageIndex;
       if (idx >= 0 && idx < pages.length && pages[idx].id == currentPage.id) {
         final d = _digestPage(activeController, idx, currentPage);
-        if (!d.isEmpty) nextDigests[currentPage.id] = d;
+        if (!d.isEmpty) {
+          nextDigests[currentPage.id] = d;
+          nextCounts[currentPage.id] = pages[idx].annotationCount;
+        }
         if (activeController.meta.isBook &&
             !currentPage.isNotePage &&
             _pageNeedsTextHarvest(currentPage) &&
@@ -237,7 +263,10 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
       final peeked = activeController.peekReaderPage(idx);
       if (peeked != null && peeked.id == summary.id) {
         final d = _digestPage(activeController, idx, peeked);
-        if (!d.isEmpty) nextDigests[summary.id] = d;
+        if (!d.isEmpty) {
+          nextDigests[summary.id] = d;
+          nextCounts[summary.id] = summary.annotationCount;
+        }
         if (activeController.meta.isBook &&
             !peeked.isNotePage &&
             _pageNeedsTextHarvest(peeked) &&
@@ -250,6 +279,9 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
       _digests
         ..clear()
         ..addAll(nextDigests);
+      _digestAnnotationCounts
+        ..clear()
+        ..addAll(nextCounts);
       _scanning =
           needsTextLoad.isNotEmpty ||
           bounded.any((idx) => !nextDigests.containsKey(pages[idx].id));
@@ -306,7 +338,10 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
           }
           final d = _digestPage(activeController, idx, model);
           if (!d.isEmpty) {
-            setState(() => _digests[summary.id] = d);
+            setState(() {
+              _digests[summary.id] = d;
+              _digestAnnotationCounts[summary.id] = summary.annotationCount;
+            });
           }
         }
       }
@@ -332,6 +367,7 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
             textSnippets: d.textSnippets,
             fullTextNotes: d.fullTextNotes,
             harvestedHighlights: d.harvestedHighlights,
+            pendingTextHarvest: d.pendingTextHarvest,
           ),
         );
       }
