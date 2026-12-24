@@ -54,6 +54,9 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
   bool _dirty = false;
   bool _saving = false;
   bool _saveInFlight = false;
+  bool _disposed = false;
+  String? _pendingDisposeBasic;
+  String? _pendingDisposeDetail;
   bool _saveFailed = false;
   int _editVersion = 0;
   Timer? _debounce;
@@ -195,11 +198,12 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _disposed = true;
     widget.workspace.unregisterBackgroundFlushHook(_onBackgroundFlush);
     _basicFocus.removeListener(_onBasicFocusChanged);
     _detailFocus.removeListener(_onDetailFocusChanged);
     memoController.removeListener(_onControllerUpdated);
-    if (_dirty && !_readOnly) {
+    if (!_readOnly && (_dirty || _saveInFlight)) {
       _flushOnDispose();
     }
     _basic.dispose();
@@ -211,19 +215,30 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
 
   void _flushOnDispose() {
     final current = _memo;
-    if (current == null || _readOnly || !_dirty) return;
-    _dirty = false;
-    try {
-      final updated = widget.workspace.repository.updateMemo(
-        id: current.id,
-        basicMarkdown: _basic.text,
-        detailMarkdown: _detail.text,
-      );
-      scheduleMicrotask(() {
-        memoController.patchMemoInMemory(updated);
-      });
-    } catch (_) {
-      // Best-effort flush during widget teardown.
+    if (current == null || _readOnly) return;
+    final basicSnapshot = _basic.text;
+    final detailSnapshot = _detail.text;
+    if (_dirty) {
+      _dirty = false;
+      _editVersion++;
+      try {
+        final updated = widget.workspace.repository.updateMemo(
+          id: current.id,
+          basicMarkdown: basicSnapshot,
+          detailMarkdown: detailSnapshot,
+        );
+        scheduleMicrotask(() {
+          memoController.patchMemoInMemory(updated);
+        });
+      } catch (_) {
+        // Best-effort flush during widget teardown.
+      }
+    }
+    if (_saveInFlight) {
+      // An earlier async save may complete after this synchronous flush and
+      // overwrite newer text. Re-persist the latest snapshot once it settles.
+      _pendingDisposeBasic = basicSnapshot;
+      _pendingDisposeDetail = detailSnapshot;
     }
   }
 
@@ -255,9 +270,9 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
         basicMarkdown: basicSnapshot,
         detailMarkdown: detailSnapshot,
       );
-      _memo = updated;
-      _saveFailed = false;
-      if (_editVersion == saveVersion) {
+      if (!_disposed && _editVersion == saveVersion) {
+        _memo = updated;
+        _saveFailed = false;
         _dirty = false;
       }
     } catch (error) {
@@ -268,7 +283,23 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
       }
     } finally {
       _saveInFlight = false;
-      if (mounted) {
+      final disposeBasic = _pendingDisposeBasic;
+      final disposeDetail = _pendingDisposeDetail;
+      _pendingDisposeBasic = null;
+      _pendingDisposeDetail = null;
+      if (disposeBasic != null && disposeDetail != null) {
+        unawaited(() async {
+          try {
+            await memoController.updateMemoAsync(
+              id: memoId,
+              basicMarkdown: disposeBasic,
+              detailMarkdown: disposeDetail,
+            );
+          } catch (_) {
+            // Best-effort final flush after disposal.
+          }
+        }());
+      } else if (mounted) {
         setState(() => _saving = false);
         if (_dirty && _editVersion != saveVersion && !_saveFailed) {
           _debounce?.cancel();
@@ -284,6 +315,7 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
     final current = _memo;
     if (current == null || _readOnly || !_dirty) return true;
     _debounce?.cancel();
+    final inFlight = _saveInFlight;
     if (mounted) setState(() => _saving = true);
     try {
       final updated = memoController.updateMemo(
@@ -292,7 +324,10 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
         detailMarkdown: _detail.text,
       );
       _memo = updated;
-      _dirty = false;
+      _editVersion++;
+      // Keep dirty when an older async save is still running so that the
+      // latest snapshot is written again after it completes.
+      _dirty = inFlight;
       _saveFailed = false;
       if (mounted) setState(() => _saving = false);
       return true;
