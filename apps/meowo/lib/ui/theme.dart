@@ -1,7 +1,25 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../platform/dynamic_color.dart';
+
+/// Wraps [child] in an [AnnotatedRegion] whose system bar icon brightness
+/// matches the resolved light or dark [ThemeData].
+Widget buildSystemUiRegion(BuildContext context, Widget? child) {
+  final brightness = Theme.of(context).brightness;
+  final base = brightness == Brightness.dark
+      ? SystemUiOverlayStyle.light
+      : SystemUiOverlayStyle.dark;
+  return AnnotatedRegion<SystemUiOverlayStyle>(
+    value: base.copyWith(
+      statusBarColor: Colors.transparent,
+      systemNavigationBarColor: Colors.transparent,
+      systemNavigationBarDividerColor: Colors.transparent,
+    ),
+    child: child ?? const SizedBox.shrink(),
+  );
+}
 
 /// Warm, restrained Material Design 3 editorial palette shared by painting
 /// and UI chrome.

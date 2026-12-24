@@ -29,24 +29,7 @@ class StartupErrorApp extends StatelessWidget {
       theme: MeowoTheme.light(),
       darkTheme: MeowoTheme.dark(),
       themeMode: ThemeMode.system,
-      builder: (context, child) {
-        final brightness = Theme.of(context).brightness;
-        final overlay = brightness == Brightness.dark
-            ? SystemUiOverlayStyle.light.copyWith(
-                statusBarColor: Colors.transparent,
-                systemNavigationBarColor: Colors.transparent,
-                systemNavigationBarDividerColor: Colors.transparent,
-              )
-            : SystemUiOverlayStyle.dark.copyWith(
-                statusBarColor: Colors.transparent,
-                systemNavigationBarColor: Colors.transparent,
-                systemNavigationBarDividerColor: Colors.transparent,
-              );
-        return AnnotatedRegion<SystemUiOverlayStyle>(
-          value: overlay,
-          child: child ?? const SizedBox.shrink(),
-        );
-      },
+      builder: buildSystemUiRegion,
       home: _StartupErrorScreen(
         error: error,
         stack: stack,
