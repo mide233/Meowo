@@ -5,12 +5,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app/workspace_controller.dart';
+import '../../core/models.dart';
 import '../../platform/export_target.dart';
 import '../../ui/confirm_dialog.dart';
 import '../../ui/error_feedback.dart';
 import '../../ui/home_chrome.dart';
 import '../../ui/input_dialog.dart';
+import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
+import '../../ui/tokens.dart';
+import '../editor/document_nav_sheet.dart';
 import '../editor/editor_controller.dart';
 import '../editor/wiki_link_helper.dart';
 import 'outline_block_model.dart';
@@ -18,19 +22,19 @@ import 'outline_block_widgets.dart';
 import 'outline_controller.dart';
 import 'outline_header.dart';
 import 'outline_inline_editor.dart';
-import 'outline_inspector.dart';
 import 'outline_menus.dart';
-import 'outline_sidebar.dart';
 
 class OutlineScreen extends StatefulWidget {
   const OutlineScreen({
     super.key,
+    required this.editorController,
     required this.controller,
     required this.workspace,
     this.leadingTabsSlot,
     this.initialPageId,
   });
 
+  final EditorController editorController;
   final OutlineController controller;
   final WorkspaceController workspace;
   final Widget? leadingTabsSlot;
@@ -41,15 +45,51 @@ class OutlineScreen extends StatefulWidget {
 }
 
 class OutlineScreenState extends State<OutlineScreen> {
+  static const String _navTabSettingKey = 'editor.navPanelTab';
+
   final ScrollController _scrollCtrl = ScrollController();
   final TextEditingController _findCtrl = TextEditingController();
   final TextEditingController _replaceCtrl = TextEditingController();
   OutlineTextEditingController? _activeTextCtrl;
-  bool _desktopInspectorOpen = true;
-  bool _mobileSidebarOpen = false;
-  bool _mobileInspectorOpen = false;
+  bool _navPanelOpen = false;
+  bool _navPanelUserToggled = false;
+  double _lastLayoutWidth = 0;
+  late DocumentNavTab _navPanelTab = _loadRememberedNavTab();
 
   OutlineController get ctrl => widget.controller;
+
+  DocumentNavTab _loadRememberedNavTab() {
+    try {
+      final raw = ctrl.repository.getSetting(_navTabSettingKey)?.trim();
+      if (raw != null && raw.isNotEmpty) {
+        for (final v in DocumentNavTab.values) {
+          if (v.name == raw) return v;
+        }
+      }
+    } catch (_) {}
+    return DocumentNavTab.pages;
+  }
+
+  void _rememberNavTab(DocumentNavTab tab) {
+    if (_navPanelTab != tab && mounted) {
+      setState(() => _navPanelTab = tab);
+    } else {
+      _navPanelTab = tab;
+    }
+    if (!ctrl.readOnly) {
+      try {
+        ctrl.repository.setSetting(_navTabSettingKey, tab.name);
+      } catch (_) {}
+    }
+  }
+
+  bool _canDockNavPanel(double width) => width >= 760;
+
+  bool _effectiveNavPanelOpen({double? availableWidth}) {
+    if (_navPanelUserToggled) return _navPanelOpen;
+    final width = availableWidth ?? _lastLayoutWidth;
+    return width >= 1040 && !ctrl.readMode;
+  }
 
   @override
   void initState() {
@@ -96,15 +136,47 @@ class OutlineScreenState extends State<OutlineScreen> {
       ctrl.setFindOpen(false);
       return true;
     }
-    if (_mobileInspectorOpen) {
-      setState(() => _mobileInspectorOpen = false);
-      return true;
-    }
-    if (_mobileSidebarOpen) {
-      setState(() => _mobileSidebarOpen = false);
+    if (_canDockNavPanel(_lastLayoutWidth) && _effectiveNavPanelOpen()) {
+      setState(() {
+        _navPanelUserToggled = true;
+        _navPanelOpen = false;
+      });
       return true;
     }
     return false;
+  }
+
+  Future<void> _toggleNavPanel() async {
+    if (_canDockNavPanel(_lastLayoutWidth)) {
+      final currentlyOpen = _effectiveNavPanelOpen();
+      setState(() {
+        _navPanelUserToggled = true;
+        _navPanelOpen = !currentlyOpen;
+      });
+      return;
+    }
+    await showDocumentNavigationSideSheet(
+      context,
+      controller: widget.editorController,
+      initialTab: _navPanelTab,
+      onTabChanged: _rememberNavTab,
+      onSelectOutlinePage: (id) => unawaited(ctrl.selectPage(id)),
+      onJumpOutlineBlock: (idx) {
+        if (idx >= 0 && idx < ctrl.blocks.length) {
+          ctrl.focusBlock(ctrl.blocks[idx].id, offset: 0);
+        }
+      },
+      onOpenOutlineBacklink: (docId, outlinePageId) {
+        if (docId == ctrl.documentId && outlinePageId != null) {
+          unawaited(ctrl.selectPage(outlinePageId));
+        } else {
+          unawaited(widget.workspace.openDocument(docId));
+        }
+      },
+      onOpenMemo: (memoId) {
+        unawaited(widget.workspace.openSourceRef(SourceRef(memoId: memoId)));
+      },
+    );
   }
 
   bool get _zh => Localizations.localeOf(context).languageCode == 'zh';
@@ -361,53 +433,67 @@ class OutlineScreenState extends State<OutlineScreen> {
       },
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final wide = constraints.maxWidth >= 880;
-          final medium = constraints.maxWidth >= 640 && !wide;
+          _lastLayoutWidth = constraints.maxWidth;
+          final availableWidth = constraints.maxWidth;
+          final wide = availableWidth >= 880;
+          final canDock = _canDockNavPanel(availableWidth);
+          final navOpen =
+              canDock && _effectiveNavPanelOpen(availableWidth: availableWidth);
+          final panelWidth = availableWidth >= 1040 ? 312.0 : 288.0;
+          final isRtl = Directionality.of(context) == TextDirection.rtl;
+          final startInset = isRtl
+              ? MediaQuery.paddingOf(context).right
+              : MediaQuery.paddingOf(context).left;
           final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
 
-          final sidebarWidget = OutlineSidebar(
-            controller: ctrl,
-            zh: zh,
-            onSelectPage: (id) async {
-              final ok = await ctrl.selectPage(id);
-              if (ok && !wide && !medium && mounted) {
-                setState(() => _mobileSidebarOpen = false);
-              }
-            },
-            onCreatePage: ({parentId}) {
-              unawaited(ctrl.createPage(parentId: parentId));
-              if (!wide && !medium) {
-                setState(() => _mobileSidebarOpen = false);
-              }
-            },
-            onCloseMobile: (!wide && !medium)
-                ? () => setState(() => _mobileSidebarOpen = false)
-                : null,
-          );
-
-          final inspectorWidget = OutlineInspector(
-            controller: ctrl,
-            zh: zh,
-            onJumpToBlock: (idx) {
-              if (idx >= 0 && idx < ctrl.blocks.length) {
-                ctrl.focusBlock(ctrl.blocks[idx].id, offset: 0);
-              }
-              if (!wide) setState(() => _mobileInspectorOpen = false);
-            },
-            onOpenBacklinkPage: (docId, outlinePageId) async {
-              if (docId == ctrl.documentId && outlinePageId != null) {
-                await ctrl.selectPage(outlinePageId);
-              } else {
-                await widget.workspace.openDocument(docId);
-              }
-            },
-            onExportMarkdown: () => unawaited(_exportMarkdown()),
-            onExportTree: () => unawaited(_exportTree()),
-            onImportTree: () => unawaited(_importTree()),
-            onCloseMobile: !wide
-                ? () => setState(() => _mobileInspectorOpen = false)
-                : null,
-          );
+          final dockedNavPanel = canDock
+              ? MeowoReveal(
+                  visible: navOpen,
+                  axis: Axis.horizontal,
+                  slideOffset: const Offset(-0.12, 0),
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        width: panelWidth + startInset,
+                        child: DocumentNavPanel(
+                          controller: widget.editorController,
+                          tab: _navPanelTab,
+                          docked: true,
+                          active: navOpen,
+                          onTabChanged: _rememberNavTab,
+                          onSelectOutlinePage: (id) =>
+                              unawaited(ctrl.selectPage(id)),
+                          onJumpOutlineBlock: (idx) {
+                            if (idx >= 0 && idx < ctrl.blocks.length) {
+                              ctrl.focusBlock(ctrl.blocks[idx].id, offset: 0);
+                            }
+                          },
+                          onOpenOutlineBacklink: (docId, outlinePageId) {
+                            if (docId == ctrl.documentId &&
+                                outlinePageId != null) {
+                              unawaited(ctrl.selectPage(outlinePageId));
+                            } else {
+                              unawaited(widget.workspace.openDocument(docId));
+                            }
+                          },
+                          onOpenMemo: (memoId) => unawaited(
+                            widget.workspace.openSourceRef(
+                              SourceRef(memoId: memoId),
+                            ),
+                          ),
+                          onClose: () => setState(() {
+                            _navPanelUserToggled = true;
+                            _navPanelOpen = false;
+                          }),
+                        ),
+                      ),
+                      const VerticalDivider(width: 1),
+                    ],
+                  ),
+                )
+              : const SizedBox.shrink();
 
           return Scaffold(
             backgroundColor: MeowoSurface.pageColor(scheme),
@@ -416,82 +502,24 @@ class OutlineScreenState extends State<OutlineScreen> {
               child: Column(
                 children: [
                   if (widget.leadingTabsSlot != null) widget.leadingTabsSlot!,
-                  _buildTopBar(context, wide: wide, medium: medium, zh: zh),
+                  _buildTopBar(
+                    context,
+                    wide: wide,
+                    navOpen: navOpen,
+                    zh: zh,
+                  ),
                   if (ctrl.findOpen) _buildFindBar(context, zh),
                   Expanded(
-                    child: Stack(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if ((wide || medium) && ctrl.sidebarOpen) ...[
-                              SizedBox(width: 260, child: sidebarWidget),
-                              VerticalDivider(
-                                width: 1,
-                                color: scheme.outlineVariant.withValues(alpha: 0.45),
-                              ),
-                            ],
-                            Expanded(child: _buildEditorBody(context, zh)),
-                            if (wide && _desktopInspectorOpen) ...[
-                              VerticalDivider(
-                                width: 1,
-                                color: scheme.outlineVariant.withValues(alpha: 0.45),
-                              ),
-                              SizedBox(width: 264, child: inspectorWidget),
-                            ],
-                          ],
-                        ),
-                        if (!wide && !medium && _mobileSidebarOpen)
-                          Positioned.fill(
-                            child: Row(
-                              children: [
-                                SizedBox(
-                                  width: (constraints.maxWidth * 0.84)
-                                      .clamp(240.0, 320.0),
-                                  child: sidebarWidget,
-                                ),
-                                Expanded(
-                                  child: GestureDetector(
-                                    onTap: () => setState(
-                                      () => _mobileSidebarOpen = false,
-                                    ),
-                                    child: ColoredBox(
-                                      color: Colors.black.withValues(alpha: 0.35),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        if (!wide && _mobileInspectorOpen)
-                          Positioned.fill(
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: GestureDetector(
-                                    onTap: () => setState(
-                                      () => _mobileInspectorOpen = false,
-                                    ),
-                                    child: ColoredBox(
-                                      color: Colors.black.withValues(alpha: 0.35),
-                                    ),
-                                  ),
-                                ),
-                                SizedBox(
-                                  width: (constraints.maxWidth * 0.84)
-                                      .clamp(240.0, 320.0),
-                                  child: inspectorWidget,
-                                ),
-                              ],
-                            ),
-                          ),
+                        dockedNavPanel,
+                        Expanded(child: _buildEditorBody(context, zh)),
                       ],
                     ),
                   ),
                   if (!ctrl.readOnly &&
                       !ctrl.readMode &&
-                      !_mobileSidebarOpen &&
-                      !_mobileInspectorOpen &&
                       (keyboardOpen || !wide))
                     OutlineFormatToolbar(
                       zh: zh,
@@ -571,7 +599,7 @@ class OutlineScreenState extends State<OutlineScreen> {
   Widget _buildTopBar(
     BuildContext context, {
     required bool wide,
-    required bool medium,
+    required bool navOpen,
     required bool zh,
   }) {
     final scheme = Theme.of(context).colorScheme;
@@ -610,22 +638,28 @@ class OutlineScreenState extends State<OutlineScreen> {
       child: Row(
         children: [
           IconButton(
-            iconSize: 20,
+            iconSize: MeowoIconSize.md,
             tooltip: zh ? '返回资料库' : 'Back to library',
-            icon: const Icon(Icons.arrow_back_rounded),
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: MeowoControl.toolbarIconConstraints,
+            icon: const Icon(Icons.arrow_back, size: MeowoIconSize.md),
             onPressed: () => unawaited(widget.workspace.showLibrary()),
           ),
           IconButton(
-            iconSize: 19,
-            tooltip: zh ? '文档树' : 'Pages',
-            icon: const Icon(Icons.menu_open_rounded),
-            onPressed: () {
-              if (wide || medium) {
-                ctrl.setSidebarOpen(!ctrl.sidebarOpen);
-              } else {
-                setState(() => _mobileSidebarOpen = !_mobileSidebarOpen);
-              }
-            },
+            key: const ValueKey('editor-nav-toggle'),
+            iconSize: MeowoIconSize.md,
+            tooltip: zh ? '页面与目录' : 'Pages & outline',
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: MeowoControl.toolbarIconConstraints,
+            isSelected: navOpen,
+            icon: Icon(
+              navOpen ? Icons.view_sidebar : Icons.view_sidebar_outlined,
+              size: MeowoIconSize.md,
+              color: navOpen ? scheme.primary : null,
+            ),
+            onPressed: () => unawaited(_toggleNavPanel()),
           ),
           Expanded(
             flex: 3,
@@ -700,18 +734,6 @@ class OutlineScreenState extends State<OutlineScreen> {
             tooltip: zh ? '页内查找' : 'Find',
             icon: const Icon(Icons.search_rounded),
             onPressed: () => ctrl.setFindOpen(!ctrl.findOpen),
-          ),
-          IconButton(
-            iconSize: 19,
-            tooltip: zh ? '目录与信息' : 'Inspector',
-            icon: const Icon(Icons.view_sidebar_outlined),
-            onPressed: () {
-              if (wide) {
-                setState(() => _desktopInspectorOpen = !_desktopInspectorOpen);
-              } else {
-                setState(() => _mobileInspectorOpen = !_mobileInspectorOpen);
-              }
-            },
           ),
           PopupMenuButton<String>(
             iconSize: 20,

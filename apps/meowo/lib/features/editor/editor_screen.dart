@@ -515,6 +515,7 @@ class EditorScreenState extends State<EditorScreen>
     if (controller.kind == DocumentKind.outline && outline != null) {
       return OutlineScreen(
         key: _outlineKey,
+        editorController: controller,
         controller: outline,
         workspace: widget.workspace,
         leadingTabsSlot: widget.leadingTabsSlot,

@@ -53,92 +53,66 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
     final zh = widget.zh;
     final searching = ctrl.sidebarSearchQuery.trim().isNotEmpty;
 
-    return Material(
-      color: scheme.surfaceContainerLow,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 8, 8),
-            child: Row(
-              children: [
-                Icon(
-                  Icons.account_tree_outlined,
-                  size: 18,
-                  color: scheme.primary,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    ctrl.meta.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w700,
-                      color: scheme.onSurface,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 8, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _searchCtrl,
+                  style: const TextStyle(fontSize: 13),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: zh ? '搜索页面...' : 'Search pages...',
+                    prefixIcon: const Icon(Icons.search_rounded, size: 17),
+                    suffixIcon: searching
+                        ? IconButton(
+                            iconSize: 16,
+                            icon: const Icon(Icons.clear_rounded),
+                            onPressed: () {
+                              _searchCtrl.clear();
+                              ctrl.setSidebarSearchQuery('');
+                            },
+                          )
+                        : null,
+                    filled: true,
+                    fillColor: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: BorderSide.none,
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: BorderSide.none,
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: BorderSide(color: scheme.primary.withValues(alpha: 0.45)),
                     ),
                   ),
-                ),
-                if (!ctrl.readOnly)
-                  IconButton(
-                    iconSize: 19,
-                    tooltip: zh ? '新建页面' : 'New page',
-                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                    icon: const Icon(Icons.add_rounded),
-                    onPressed: () => widget.onCreatePage(),
-                  ),
-                if (widget.onCloseMobile != null)
-                  IconButton(
-                    iconSize: 19,
-                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                    icon: const Icon(Icons.close_rounded),
-                    onPressed: widget.onCloseMobile,
-                  ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-            child: TextField(
-              controller: _searchCtrl,
-              style: const TextStyle(fontSize: 13),
-              decoration: InputDecoration(
-                isDense: true,
-                hintText: zh ? '搜索页面...' : 'Search pages...',
-                prefixIcon: const Icon(Icons.search_rounded, size: 17),
-                suffixIcon: searching
-                    ? IconButton(
-                        iconSize: 16,
-                        icon: const Icon(Icons.clear_rounded),
-                        onPressed: () {
-                          _searchCtrl.clear();
-                          ctrl.setSidebarSearchQuery('');
-                        },
-                      )
-                    : null,
-                filled: true,
-                fillColor: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 8,
-                ),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: BorderSide.none,
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: BorderSide.none,
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: BorderSide(color: scheme.primary.withValues(alpha: 0.45)),
+                  onChanged: ctrl.setSidebarSearchQuery,
                 ),
               ),
-              onChanged: ctrl.setSidebarSearchQuery,
-            ),
+              if (!ctrl.readOnly) ...[
+                const SizedBox(width: 4),
+                IconButton(
+                  iconSize: 20,
+                  tooltip: zh ? '新建页面' : 'New page',
+                  constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                  icon: const Icon(Icons.add_rounded),
+                  onPressed: () => widget.onCreatePage(),
+                ),
+              ],
+            ],
           ),
+        ),
           Expanded(
             child: searching
                 ? _buildSearchResults(context, ctrl)
@@ -300,7 +274,6 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
                   ),
           ),
         ],
-      ),
     );
   }
 

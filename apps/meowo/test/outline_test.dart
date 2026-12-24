@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:meowo/app/workspace_controller.dart';
 import 'package:meowo/core/models.dart';
 import 'package:meowo/data/repository.dart';
+import 'package:meowo/features/editor/editor_controller.dart';
 import 'package:meowo/features/outline/outline_block_model.dart';
 import 'package:meowo/features/outline/outline_controller.dart';
 import 'package:meowo/features/outline/outline_inline_editor.dart';
@@ -302,11 +303,12 @@ void main() {
         title: 'UI Wiki',
         kind: DocumentKind.outline,
       );
-      final ctrl = OutlineController(
+      final editorCtrl = EditorController(
         repository: repo,
-        meta: opened.document,
+        opened: opened,
         readOnly: false,
       );
+      final ctrl = editorCtrl.outlineController!;
       await tester.runAsync(() async {
         await ctrl.initialize();
         final p = ctrl.activePage!;
@@ -353,16 +355,20 @@ final greeting = 'hello';
               size: size,
               textScaler: TextScaler.linear(textScale),
             ),
-            child: OutlineScreen(controller: ctrl, workspace: workspace),
+            child: OutlineScreen(
+              editorController: editorCtrl,
+              controller: ctrl,
+              workspace: workspace,
+            ),
           ),
         ),
       );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      ctrl.dispose();
+      editorCtrl.dispose();
     }
 
-    testWidgets('desktop 1280x800 light renders all blocks without overflow', (
+    testWidgets('desktop 1280x800 light renders all blocks and unified left nav without overflow', (
       tester,
     ) async {
       await pumpOutline(
@@ -373,18 +379,62 @@ final greeting = 'hello';
       expect(find.text('Welcome'), findsWidgets);
       expect(find.text('Expand me'), findsOneWidget);
       expect(find.text('First task'), findsOneWidget);
+      expect(find.byKey(const ValueKey('nav-tab-pages')), findsOneWidget);
+      expect(find.byKey(const ValueKey('nav-tab-outline')), findsOneWidget);
+      expect(find.byKey(const ValueKey('nav-tab-links')), findsOneWidget);
     });
 
-    testWidgets('phone 360x800 @ 200% dark renders without overflow', (
+    testWidgets('phone 360x800 @ 200% dark renders without overflow and opens side sheet', (
       tester,
     ) async {
-      await pumpOutline(
-        tester,
-        size: const Size(360, 800),
-        theme: MeowoTheme.dark(),
-        textScale: 2.0,
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final opened = repo.createDocument(
+        title: 'UI Wiki',
+        kind: DocumentKind.outline,
       );
-      expect(find.text('Welcome'), findsWidgets);
+      final editorCtrl = EditorController(
+        repository: repo,
+        opened: opened,
+        readOnly: false,
+      );
+      final ctrl = editorCtrl.outlineController!;
+      await tester.runAsync(() async {
+        await ctrl.initialize();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: MeowoTheme.dark(),
+          locale: const Locale('zh'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(360, 800),
+              textScaler: TextScaler.linear(2.0),
+            ),
+            child: OutlineScreen(
+              editorController: editorCtrl,
+              controller: ctrl,
+              workspace: workspace,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byKey(const ValueKey('editor-nav-toggle')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('nav-tab-pages')), findsOneWidget);
+      expect(find.byKey(const ValueKey('nav-tab-outline')), findsOneWidget);
+      expect(find.byKey(const ValueKey('nav-tab-links')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      editorCtrl.dispose();
     });
   });
 }

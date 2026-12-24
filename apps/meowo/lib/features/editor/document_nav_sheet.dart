@@ -2,11 +2,14 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../core/models.dart';
 import '../../l10n/l10n.dart';
 import '../../ui/controls.dart';
 import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
+import '../outline/outline_controller.dart';
+import '../outline/outline_sidebar.dart';
 import 'backlinks_sheet.dart';
 import 'editor_controller.dart';
 import 'editor_panels.dart';
@@ -28,6 +31,9 @@ class DocumentNavPanel extends StatelessWidget {
     this.onSelectPage,
     this.onOpenMemo,
     this.onOpenDocument,
+    this.onSelectOutlinePage,
+    this.onJumpOutlineBlock,
+    this.onOpenOutlineBacklink,
     this.docked = false,
     this.active = true,
   });
@@ -39,6 +45,9 @@ class DocumentNavPanel extends StatelessWidget {
   final ValueChanged<int>? onSelectPage;
   final ValueChanged<String>? onOpenMemo;
   final ValueChanged<String>? onOpenDocument;
+  final ValueChanged<String>? onSelectOutlinePage;
+  final ValueChanged<int>? onJumpOutlineBlock;
+  final void Function(String docId, String? outlinePageId)? onOpenOutlineBacklink;
   final bool docked;
   final bool active;
 
@@ -48,14 +57,21 @@ class DocumentNavPanel extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final isBook = controller.meta.isBook;
     final isInfinite = controller.meta.isInfinite;
+    final outlineCtrl = controller.outlineController;
+    final isOutline =
+        controller.meta.kind == DocumentKind.outline && outlineCtrl != null;
     final pagesLabel = isInfinite
         ? l10n.infiniteSheetsTitle
         : l10n.pagePickerTitle;
     final effectiveTab = isBook
         ? tab
-        : (tab == DocumentNavTab.bookmarks || tab == DocumentNavTab.links
-            ? tab
-            : DocumentNavTab.pages);
+        : isOutline
+            ? (tab == DocumentNavTab.outline || tab == DocumentNavTab.links
+                ? tab
+                : DocumentNavTab.pages)
+            : (tab == DocumentNavTab.bookmarks || tab == DocumentNavTab.links
+                ? tab
+                : DocumentNavTab.pages);
 
     final bookTabIndex = switch (effectiveTab) {
       DocumentNavTab.pages => 0,
@@ -63,6 +79,13 @@ class DocumentNavPanel extends StatelessWidget {
       DocumentNavTab.bookmarks => 2,
       DocumentNavTab.annotations => 3,
       DocumentNavTab.links => 4,
+    };
+
+    final outlineTabIndex = switch (effectiveTab) {
+      DocumentNavTab.pages => 0,
+      DocumentNavTab.outline => 1,
+      DocumentNavTab.links => 2,
+      _ => 0,
     };
 
     final noteTabIndex = switch (effectiveTab) {
@@ -228,6 +251,28 @@ class DocumentNavPanel extends StatelessWidget {
                       linksSegment(),
                     ],
                   )
+                : isOutline
+                ? MeowoSegmentedControl<DocumentNavTab>(
+                    value: effectiveTab,
+                    onChanged: (next) {
+                      if (next == DocumentNavTab.links) {
+                        outlineCtrl.refreshBacklinks();
+                      }
+                      onTabChanged(next);
+                    },
+                    height: segmentHeight,
+                    segments: [
+                      pageSegment(pagesLabel),
+                      MeowoSegment(
+                        key: const ValueKey('nav-tab-outline'),
+                        value: DocumentNavTab.outline,
+                        icon: Icons.toc,
+                        label: l10n.readerOutline,
+                        iconOnly: true,
+                      ),
+                      linksSegment(),
+                    ],
+                  )
                 : MeowoSegmentedControl<DocumentNavTab>(
                     value: effectiveTab,
                     onChanged: onTabChanged,
@@ -272,6 +317,54 @@ class DocumentNavPanel extends StatelessWidget {
                       linksTab,
                     ],
                   )
+                : isOutline
+                ? ListenableBuilder(
+                    listenable: outlineCtrl,
+                    builder: (context, _) {
+                      final zh =
+                          Localizations.localeOf(context).languageCode == 'zh';
+                      return _AnimatedNavTabBody(
+                        index: outlineTabIndex,
+                        children: [
+                          OutlineSidebar(
+                            key: const ValueKey('nav-body-outline-pages'),
+                            controller: outlineCtrl,
+                            zh: zh,
+                            onSelectPage: (id) {
+                              onSelectOutlinePage?.call(id);
+                              if (!docked) onClose();
+                            },
+                            onCreatePage: ({parentId}) {
+                              outlineCtrl.createPage(parentId: parentId);
+                              if (!docked) onClose();
+                            },
+                          ),
+                          _OutlineTocTab(
+                            key: const ValueKey('nav-body-outline-toc'),
+                            controller: outlineCtrl,
+                            zh: zh,
+                            onJumpToBlock: (idx) {
+                              onJumpOutlineBlock?.call(idx);
+                              if (!docked) onClose();
+                            },
+                          ),
+                          _OutlineLinksTab(
+                            key: const ValueKey('nav-body-outline-links'),
+                            controller: outlineCtrl,
+                            zh: zh,
+                            onOpenBacklink: (docId, opId) {
+                              onOpenOutlineBacklink?.call(docId, opId);
+                              if (!docked) onClose();
+                            },
+                            onOpenMemo: (memoId) {
+                              onOpenMemo?.call(memoId);
+                              if (!docked) onClose();
+                            },
+                          ),
+                        ],
+                      );
+                    },
+                  )
                 : _AnimatedNavTabBody(
                     index: noteTabIndex,
                     children: [
@@ -310,14 +403,24 @@ Future<int?> showDocumentNavigationSideSheet(
   ValueChanged<DocumentNavTab>? onTabChanged,
   ValueChanged<String>? onOpenMemo,
   ValueChanged<String>? onOpenDocument,
+  ValueChanged<String>? onSelectOutlinePage,
+  ValueChanged<int>? onJumpOutlineBlock,
+  void Function(String docId, String? outlinePageId)? onOpenOutlineBacklink,
 }) {
   final reduced = MeowoMotion.reduce(context);
+  final isOutline = controller.meta.kind == DocumentKind.outline &&
+      controller.outlineController != null;
   final effectiveTab = controller.meta.isBook
       ? initialTab
-      : (initialTab == DocumentNavTab.bookmarks ||
-            initialTab == DocumentNavTab.links
-            ? initialTab
-            : DocumentNavTab.pages);
+      : isOutline
+          ? (initialTab == DocumentNavTab.outline ||
+                initialTab == DocumentNavTab.links
+                ? initialTab
+                : DocumentNavTab.pages)
+          : (initialTab == DocumentNavTab.bookmarks ||
+                initialTab == DocumentNavTab.links
+                ? initialTab
+                : DocumentNavTab.pages);
   return Navigator.of(context, rootNavigator: true).push<int>(
     PageRouteBuilder<int>(
       opaque: false,
@@ -335,6 +438,9 @@ Future<int?> showDocumentNavigationSideSheet(
           onTabChanged: onTabChanged,
           onOpenMemo: onOpenMemo,
           onOpenDocument: onOpenDocument,
+          onSelectOutlinePage: onSelectOutlinePage,
+          onJumpOutlineBlock: onJumpOutlineBlock,
+          onOpenOutlineBacklink: onOpenOutlineBacklink,
         );
       },
       transitionsBuilder: (dialogContext, animation, secondaryAnimation, child) {
@@ -368,6 +474,9 @@ class _ModalDocumentNavSheet extends StatefulWidget {
     this.onTabChanged,
     this.onOpenMemo,
     this.onOpenDocument,
+    this.onSelectOutlinePage,
+    this.onJumpOutlineBlock,
+    this.onOpenOutlineBacklink,
   });
 
   final EditorController controller;
@@ -375,6 +484,9 @@ class _ModalDocumentNavSheet extends StatefulWidget {
   final ValueChanged<DocumentNavTab>? onTabChanged;
   final ValueChanged<String>? onOpenMemo;
   final ValueChanged<String>? onOpenDocument;
+  final ValueChanged<String>? onSelectOutlinePage;
+  final ValueChanged<int>? onJumpOutlineBlock;
+  final void Function(String docId, String? outlinePageId)? onOpenOutlineBacklink;
 
   @override
   State<_ModalDocumentNavSheet> createState() => _ModalDocumentNavSheetState();
@@ -414,6 +526,9 @@ class _ModalDocumentNavSheetState extends State<_ModalDocumentNavSheet> {
                 tab: _tab,
                 onOpenMemo: widget.onOpenMemo,
                 onOpenDocument: widget.onOpenDocument,
+                onSelectOutlinePage: widget.onSelectOutlinePage,
+                onJumpOutlineBlock: widget.onJumpOutlineBlock,
+                onOpenOutlineBacklink: widget.onOpenOutlineBacklink,
                 onTabChanged: (next) {
                   if (next != _tab) {
                     setState(() => _tab = next);
@@ -582,6 +697,151 @@ class _AnimatedNavTabBodyState extends State<_AnimatedNavTabBody>
           ),
         ),
       ),
+    );
+  }
+}
+
+class _OutlineTocTab extends StatelessWidget {
+  const _OutlineTocTab({
+    super.key,
+    required this.controller,
+    required this.zh,
+    required this.onJumpToBlock,
+  });
+
+  final OutlineController controller;
+  final bool zh;
+  final ValueChanged<int> onJumpToBlock;
+
+  @override
+  Widget build(BuildContext context) {
+    final headings = controller.headings;
+    final scheme = Theme.of(context).colorScheme;
+    if (headings.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Text(
+            zh ? '添加标题（# / ## / ###）后自动生成目录' : 'Add headings to build an outline.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+          ),
+        ),
+      );
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      itemCount: headings.length,
+      itemBuilder: (context, i) {
+        final h = headings[i];
+        return InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => onJumpToBlock(h.blockIndex),
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              ((h.level - 1) * 12.0).clamp(0.0, 36.0) + 8,
+              7,
+              8,
+              7,
+            ),
+            child: Text(
+              h.text,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: h.level == 1 ? 13.5 : 12.5,
+                fontWeight: h.level <= 2 ? FontWeight.w600 : FontWeight.w400,
+                color: scheme.onSurface,
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _OutlineLinksTab extends StatelessWidget {
+  const _OutlineLinksTab({
+    super.key,
+    required this.controller,
+    required this.zh,
+    required this.onOpenBacklink,
+    required this.onOpenMemo,
+  });
+
+  final OutlineController controller;
+  final bool zh;
+  final void Function(String docId, String? outlinePageId) onOpenBacklink;
+  final ValueChanged<String> onOpenMemo;
+
+  @override
+  Widget build(BuildContext context) {
+    final bl = controller.backlinks;
+    final scheme = Theme.of(context).colorScheme;
+    if (bl.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Text(
+            zh ? '暂无引用本页的双向链接' : 'No backlinks to this page yet.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+          ),
+        ),
+      );
+    }
+    return ListView(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      children: [
+        for (final doc in bl.mentioningDocuments)
+          ListTile(
+            dense: true,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            leading: Icon(
+              doc.outlinePageId != null
+                  ? Icons.article_outlined
+                  : Icons.description_outlined,
+              size: 16,
+              color: scheme.primary,
+            ),
+            title: Text(
+              doc.outlinePageTitle?.isNotEmpty == true
+                  ? doc.outlinePageTitle!
+                  : doc.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13),
+            ),
+            subtitle: doc.outlinePageTitle?.isNotEmpty == true
+                ? Text(
+                    doc.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  )
+                : null,
+            onTap: () => onOpenBacklink(doc.id, doc.outlinePageId),
+          ),
+        for (final memo in bl.memos)
+          ListTile(
+            dense: true,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            leading: const Icon(Icons.sticky_note_2_outlined, size: 16),
+            title: Text(
+              memo.basicMarkdown.trim().isEmpty
+                  ? (zh ? '便签' : 'Memo')
+                  : memo.basicMarkdown.trim(),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12.5),
+            ),
+            onTap: () => onOpenMemo(memo.id),
+          ),
+      ],
     );
   }
 }
