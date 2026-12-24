@@ -1,7 +1,7 @@
 name: meowo
 description: "Meowo 喵记 — pen-first notes, documents and fixed-page books."
 publish_to: 'none'
-version: 1.0.0-alpha.26+26
+version: 1.0.0-alpha.27+27
 
 environment:
   sdk: ^3.13.5

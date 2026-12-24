@@ -1,6 +1,6 @@
 # HANDOFF — 当前状态与交接
 
-最后更新：2026-12-24 · 版本 `1.0.0-alpha.26` · 分支 `refactor/lean-modular`（**未 push**）
+最后更新：2026-12-24 · 版本 `1.0.0-alpha.27` · 分支 `dev-agent`（**未 push**）
 
 ## 1. 状态一览
 
@@ -8,7 +8,7 @@
 |---|---|
 | 存储 | Storage vNext：单 `workspace.sqlite`（schema v4）+ `blobs/` + ZIP vault；页面正文列已移除，不兼容旧库 |
 | 平台 | Android arm64（主力）、Linux x64；Windows 工程就绪但未在真实 Windows 验证 |
-| 门禁 | C++ GTest **151/151**；`flutter analyze` 无问题；Flutter **735/735**；arm64 Release APK **34.2 MB** |
+| 门禁 | C++ GTest **151/151**；`flutter analyze` 无问题；Flutter **716/716**；arm64 Release APK **32.5 MB** |
 | 设备 | Pixel 3 XL（Android 15）为自动化调试设备；用户平板/手机仅人工查看 |
 | 同步 | 仅数据层就绪（HLC、`local_seq`、墓碑、blob 状态），无传输层/UI |
 
@@ -20,7 +20,15 @@
 | `feat/study-and-command-palette` | 已剥离的 **记忆卡片 / 学习洞察 / 今日回响 / 知识图谱 / 闪电跳转与命令面板**；当前主线**不含**这些功能 |
 | `feat/todo-and-memo`、`feat/storage-vnext-perf`、`feat/flagship-evolution`、`feat/alpha11-reading-studio` | 已合并回主线的历史功能分支 |
 
-## 3. 近期重要变更（alpha.25 → alpha.26）
+## 3. 近期重要变更
+
+### alpha.26 → alpha.27
+
+- **代码瘦身与模块化**：合入 `refactor/lean-modular`（72 提交），去重共享组件与辅助函数，拆分超长 Dart 单文件为 `part` 扩展，剔除 Release APK 中无用的调试探针与许可文件（34.2 MB → **32.5 MB**）。
+- **功能精简**：移除竖屏添加按钮旁冗余的「导入」按钮；跨 C++/Dart/schema/l10n 彻底移除**页面正文**（`pages.body_markdown`/`body_style_json` 与 `page_body` 引用）与**思维导图**功能及对应测试。
+- **阅读器选区修复**：修复分页与连续滚动阅读模式下长按选字后的句柄拖动（防止重建中断、跨越端点不折叠、水滴句柄外扩偏移与就近吸附、连续滚动 `RenderBox` 坐标稳定与防裁剪）。
+
+### alpha.25 → alpha.26
 
 - **导入**：PDF/EPUB 批量导入（Android 新增加性桥方法 `openDocuments`，Dart `pickFilesForImport`）；批量期间用 `beginImportBatch/endImportBatch` 保持遮罩，完成后停留资料库、不自动打开。
 - **阅读器**：连续滚动按方向预取（前 2 / 后 1）并每页光栅化完成即刷新；长按选字后可拖动起止句柄（最近字形吸附）。

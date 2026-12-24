@@ -1,12 +1,12 @@
 # Meowo 决策记录（ADR，仅现行有效）
 
-> 版本 `1.0.0-alpha.26`，分支 `dev-agent`。已被取代的决策不再收录；完整旧记录见 `docs/agent/archive/history/legacy-specs/alpha22-decisions.md`（过时，仅供考古）。
+> 版本 `1.0.0-alpha.27`，分支 `dev-agent`。已被取代的决策不再收录；完整旧记录见 `docs/agent/archive/history/legacy-specs/alpha22-decisions.md`（过时，仅供考古）。
 
 **A-01 单一 SQLite 工作区 + 内容寻址 `blobs/`**：结构化数据、笔迹（`MPT1`）、FTS5 与同步元数据放在单一 `workspace.sqlite`，二进制资产（PDF/EPUB/图/音/附件）按 SHA-256 存为 `blobs/<sha256[0..1]>/<sha256>` 不可变文件并在 `blobs` 表登记。原因：ACID 事务一致、全局去重、MuPDF 零拷贝直读。后果：Flutter 不直接碰 SQLite/MuPDF，所有读写经原生核心 C ABI。
 
 **A-02 Schema v4 干净断代**：`kWorkspaceSchemaVNext = 4`，不提供旧版本（v1–v3）在线迁移；遇旧/不兼容/损坏库进入“恢复/导出”界面，让用户先导出数据而不是静默丢弃或改写。原因：避免迁移代码长期负担并保证不损原文件。后果：升级 schema 必须同样给出恢复路径，只读打开不改写。
 
-**A-03 离线优先、零强制云依赖**：无账号、无必需网络服务，重模型（如 OCR）只能按需扩展。原因：本地优先与轻量。后果：arm64 release APK 预算 `< 50 MB`（当前 34.2 MB）。
+**A-03 离线优先、零强制云依赖**：无账号、无必需网络服务，重模型（如 OCR）只能按需扩展。原因：本地优先与轻量。后果：arm64 release APK 预算 `< 50 MB`（当前 32.5 MB）。
 
 **A-04 MuPDF（AGPL-3.0）**：PDF/EPUB 渲染、导入、导出统一用 MuPDF 1.26.3（源码在 `.tools/mupdf/`，不入库）；移除 Dart `pdf` 包。后果：分发二进制须遵守 AGPL，声明见 `THIRD_PARTY_NOTICES.md`。
 

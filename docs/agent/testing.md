@@ -1,6 +1,6 @@
 # Meowo 测试与验证门禁
 
-> 适用版本：`1.0.0-alpha.26`（分支 `dev-agent`）。旧版 Alpha.11–22 的测试/基准/真机记录已归档于 `docs/agent/archive/history/`（`legacy-specs/alpha22-testing.md`、`reports/`），**已过时，不得当作当前结果**。
+> 适用版本：`1.0.0-alpha.27`（分支 `dev-agent`）。旧版 Alpha.11–22 的测试/基准/真机记录已归档于 `docs/agent/archive/history/`（`legacy-specs/alpha22-testing.md`、`reports/`），**已过时，不得当作当前结果**。
 
 ## 1. 门禁脚本（`scripts/`）
 
@@ -19,12 +19,12 @@
 | `setup_tablet_avd.sh` | 安装 x86_64 API 35 镜像并创建 2560×1600 平板 AVD `meowo_tablet_api35`（仅 devcontainer 辅助，非必须）。 |
 | `check_android_bridge.py` | 纯静态断言 Android 桥（`MainActivity.kt`、Manifest、Gradle、SAF/临时目录清理等）与脚本约定；不运行 Android。 |
 
-## 2. 当前可担保的结果（alpha.26）
+## 2. 当前可担保的结果（alpha.27）
 
 - C++ GTest：**151/151**（构建目录 `packages/meowo_core/native/build`，二进制 `meowo_core_tests`）。
-- Flutter：**735/735**（`flutter test -j 2 --timeout=60s`）。
+- Flutter：**716/716**（`flutter test -j 2 --timeout=60s`）。
 - `flutter analyze`：无问题。
-- arm64 release APK：**34.2 MB**（预算 `< 50 MB`）。
+- arm64 release APK：**32.5 MB**（`32,467,426` bytes，预算 `< 50 MB`）。
 
 以上数字是维护者在本分支确认的；本文档编写时未重跑长套件。每次变更后请重跑并更新此节，不得沿用旧数字。
 
@@ -38,7 +38,7 @@
 ## 4. 原生库与版本（易漏）
 
 - `apps/meowo/android/app/src/main/jniLibs/arm64-v8a/libmeowo_core.so` 是**提交进仓库的预编译产物**。修改任何原生代码后必须 `scripts/build_android_core.sh` 重编并一并提交，否则 APK 仍带旧核心。
-- 版本字符串两处必须同时改：`packages/meowo_core/native/src/common/util.h` 的 `kCoreVersion`（当前 `1.0.0-alpha.26`）与 `apps/meowo/pubspec.yaml` 的 `version`（当前 `1.0.0-alpha.26+26`）。改后重编 Android 核心。
+- 版本字符串两处必须同时改：`packages/meowo_core/native/src/common/util.h` 的 `kCoreVersion`（当前 `1.0.0-alpha.27`）与 `apps/meowo/pubspec.yaml` 的 `version`（当前 `1.0.0-alpha.27+27`）。改后重编 Android 核心。
 
 ## 5. 本地化（l10n）
 
@@ -48,7 +48,7 @@
 
 - 自动化/调试设备只有 **Pixel 3 XL（Android 15，arm64）**，debug 构建。
 - 负责人的其他手机/平板仅**人工查看**，只允许 `adb install -r` 与启动，Agent **绝不**对其发送自动点击或改动用户数据。
-- 只声称有证据的验证：无真机运行记录就只说“构建 + 静态校验 + 单测通过”；模拟器（x86_64 AVD）结果不等于真机。本文档不声称任何 alpha.26 真机功能已验证；其它品牌/OEM/Android 版本均未验证。
+- 只声称有证据的验证：无真机运行记录就只说“构建 + 静态校验 + 单测通过”；模拟器（x86_64 AVD）结果不等于真机。本文档不声称任何 alpha.27 真机功能已验证；其它品牌/OEM/Android 版本均未验证。
 - 不 push、不发布，除非负责人明确要求。
 
 ## 7. 测试文件地图
@@ -69,11 +69,11 @@
 - 资料库/首页/对话框 UI：`library_ui_progress`、`home_portrait_chrome`、`audit_ui_library`、`audit_ui_dialog`、`audit_ui_unit`、`alpha24_md3_ui`、`app_widget`、`tablet_batch2_fixes`、`tablet_feedback_fixes`、`sprint8…12`（旗舰打磨系列）
 - 待办/备忘：`todo_memo`
 - 加固/审计：`audit_hardening`、`audit_dart_fixes`、`alpha23_pipeline`
-- 历史文件（部分对应已迁出分支的功能：学习卡片、知识图谱、Wikilink、引用、语音笔记、导图等）：`sprint3/7/13–20/25/26/28/29/32/34`、`study_controller`、`study_geometry`、`study_ui`。这些文件仍在本分支树内，按当前通过数计入 735；**清理前请先确认被测代码是否仍存在**，不要据此推断功能仍属本分支范围。
+- 历史文件（部分对应已迁出分支的功能：学习卡片、知识图谱、Wikilink、引用、语音笔记等）：`sprint3/7/13–20/28/32/34`、`study_controller`、`study_geometry`、`study_ui`。这些文件仍在本分支树内，按当前通过数计入 716；**清理前请先确认被测代码是否仍存在**，不要据此推断功能仍属本分支范围。
 
 ## 8. 已知缺口（如实）
 
-- 无 alpha.26 真机/模拟器功能验收证据记录；Android `MainActivity` 清理逻辑等仅静态断言 + Dart 测试。
+- 无 alpha.27 真机/模拟器功能验收证据记录；Android `MainActivity` 清理逻辑等仅静态断言 + Dart 测试。
 - `test_all.sh` 不带 `-j 2`；`bench.sh`/`stress_large_pdf.sh` 结果未随本次文档重跑。
 - Windows 构建、平板 AVD 脚本未在当前环境验证。
 - Linux 无完整人工交互验收；APK 为 debug/内部签名，发布签名密钥不在仓库。

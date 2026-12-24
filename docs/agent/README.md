@@ -1,6 +1,6 @@
 # Meowo Agent 文档索引
 
-当前版本 `1.0.0-alpha.26`（分支 `dev-agent`，未 push）。本目录只保留**与当前代码一致**的文档；历史材料在 [archive/](archive/README.md)。
+当前版本 `1.0.0-alpha.27`（分支 `dev-agent`，未 push）。本目录只保留**与当前代码一致**的文档；历史材料在 [archive/](archive/README.md)。
 
 | 文档 | 用途 | 何时更新 |
 |---|---|---|

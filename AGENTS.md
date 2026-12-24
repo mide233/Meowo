@@ -1,6 +1,6 @@
 # AGENTS.md — 给 AI 与协作者的快速指南
 
-只放长期有效的操作规则；详细事实见 `docs/agent/`。当前版本 `1.0.0-alpha.26`，分支 `dev-agent`。
+只放长期有效的操作规则；详细事实见 `docs/agent/`。当前版本 `1.0.0-alpha.27`，分支 `dev-agent`。
 
 ## 开始前必读
 

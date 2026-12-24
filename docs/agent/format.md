@@ -1,6 +1,6 @@
 # Meowo 存储与容器格式规范（Storage vNext / Schema v4）
 
-> 版本：`1.0.0-alpha.26`。仅记录当前代码已实现的磁盘布局、Schema v4、二进制笔画与容器格式；源码：`packages/meowo_core/native/src/workspace_schema.cpp`、`blob_store.h/.cpp`、`document_store.cpp`、`package_io.cpp`、`vault_backup.cpp`、`sync_engine.cpp`。
+> 版本：`1.0.0-alpha.27`。仅记录当前代码已实现的磁盘布局、Schema v4、二进制笔画与容器格式；源码：`packages/meowo_core/native/src/workspace_schema.cpp`、`blob_store.h/.cpp`、`document_store.cpp`、`package_io.cpp`、`vault_backup.cpp`、`sync_engine.cpp`。
 
 ## 1. 磁盘布局与 SQLite 配置
 
