@@ -929,26 +929,43 @@ class MemoScreenState extends State<MemoScreen> {
                           Positioned(
                             right: -6,
                             top: -6,
-                            child: GestureDetector(
-                              key: ValueKey('memo-staged-remove-$index'),
-                              onTap: memoController.sending
-                                  ? null
-                                  : () => _removeStaged(index),
-                              child: Container(
-                                width: 22,
-                                height: 22,
-                                decoration: BoxDecoration(
-                                  color: scheme.inverseSurface,
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: scheme.surface,
-                                    width: 1.5,
+                            child: Tooltip(
+                              message: l10n.delete,
+                              child: Semantics(
+                                button: true,
+                                label: l10n.delete,
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: memoController.sending
+                                      ? null
+                                      : () => _removeStaged(index),
+                                  child: SizedBox(
+                                    width: 44,
+                                    height: 44,
+                                    child: Align(
+                                      alignment: Alignment.topRight,
+                                      child: Container(
+                                        key: ValueKey(
+                                          'memo-staged-remove-$index',
+                                        ),
+                                        width: 22,
+                                        height: 22,
+                                        decoration: BoxDecoration(
+                                          color: scheme.inverseSurface,
+                                          shape: BoxShape.circle,
+                                          border: Border.all(
+                                            color: scheme.surface,
+                                            width: 1.5,
+                                          ),
+                                        ),
+                                        child: Icon(
+                                          Icons.close,
+                                          size: 13,
+                                          color: scheme.onInverseSurface,
+                                        ),
+                                      ),
+                                    ),
                                   ),
-                                ),
-                                child: Icon(
-                                  Icons.close,
-                                  size: 13,
-                                  color: scheme.onInverseSurface,
                                 ),
                               ),
                             ),

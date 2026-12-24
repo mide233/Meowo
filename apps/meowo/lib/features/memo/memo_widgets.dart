@@ -562,24 +562,39 @@ class MemoImageThumbTile extends StatelessWidget {
             Positioned(
               right: -8,
               top: -8,
-              child: GestureDetector(
-                key: ValueKey('memo-image-remove-${asset.assetId}'),
-                onTap: onRemove,
-                child: Container(
-                  width: 24,
-                  height: 24,
-                  decoration: BoxDecoration(
-                    color: scheme.inverseSurface,
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: scheme.surface,
-                      width: 1.5,
+              child: Tooltip(
+                message: context.l10n.delete,
+                child: Semantics(
+                  button: true,
+                  label: context.l10n.delete,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onRemove,
+                    child: SizedBox(
+                      width: 44,
+                      height: 44,
+                      child: Align(
+                        alignment: Alignment.topRight,
+                        child: Container(
+                          key: ValueKey('memo-image-remove-${asset.assetId}'),
+                          width: 24,
+                          height: 24,
+                          decoration: BoxDecoration(
+                            color: scheme.inverseSurface,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: scheme.surface,
+                              width: 1.5,
+                            ),
+                          ),
+                          child: Icon(
+                            Icons.close,
+                            size: 14,
+                            color: scheme.onInverseSurface,
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
-                  child: Icon(
-                    Icons.close,
-                    size: 14,
-                    color: scheme.onInverseSurface,
                   ),
                 ),
               ),
