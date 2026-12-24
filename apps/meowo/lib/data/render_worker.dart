@@ -53,9 +53,14 @@ class NativeRenderWorker {
 
   final String libraryRoot;
 
+  static const Duration _handshakeTimeout = Duration(seconds: 10);
+
   SendPort? _sendPort;
   ReceivePort? _receivePort;
+  ReceivePort? _errorPort;
+  ReceivePort? _exitPort;
   Future<void>? _starting;
+  Completer<Object>? _startupAbort;
   bool _disposed = false;
   bool _busy = false;
   int _nextId = 1;
@@ -71,27 +76,48 @@ class NativeRenderWorker {
       throw MeowoException('invalid_handle', 'Render worker has been closed.');
     }
     if (_sendPort != null) return;
-    if (_starting != null) return _starting!;
+    final existing = _starting;
+    if (existing != null) return existing;
     final completer = Completer<void>();
+    final startingFuture = completer.future;
     completer.future.ignore();
-    _starting = completer.future;
+    _starting = startingFuture;
+    final abort = Completer<Object>();
+    _startupAbort = abort;
+    final generation = ++_workerGeneration;
+    ReceivePort? readyPort;
+    ReceivePort? responsePort;
     ReceivePort? errorPort;
     ReceivePort? exitPort;
     try {
-      final readyPort = ReceivePort();
-      final responsePort = ReceivePort();
-      final generation = ++_workerGeneration;
+      readyPort = ReceivePort();
+      responsePort = ReceivePort();
       errorPort = ReceivePort();
       exitPort = ReceivePort();
+      final localErrorPort = errorPort;
+      final localExitPort = exitPort;
       void onControlPortEvent(dynamic _) {
-        errorPort?.close();
-        exitPort?.close();
-        _handleWorkerExit(generation);
+        localErrorPort.close();
+        localExitPort.close();
+        if (identical(_errorPort, localErrorPort)) _errorPort = null;
+        if (identical(_exitPort, localExitPort)) _exitPort = null;
+        if (generation != _workerGeneration) return;
+        if (_sendPort == null) {
+          if (!abort.isCompleted) {
+            abort.complete(
+              MeowoException(
+                'invalid_handle',
+                'Render worker exited unexpectedly.',
+              ),
+            );
+          }
+        } else {
+          _handleWorkerExit(generation);
+        }
       }
 
       errorPort.listen(onControlPortEvent);
       exitPort.listen(onControlPortEvent);
-      _receivePort = responsePort;
       responsePort.listen(_onMessage);
       await Isolate.spawn(
         _workerMain,
@@ -104,9 +130,18 @@ class NativeRenderWorker {
         onError: errorPort.sendPort,
         onExit: exitPort.sendPort,
       );
-      final handshake = await readyPort.first;
+      final handshake = await Future.any<dynamic>([
+        readyPort.first,
+        abort.future.then<dynamic>((error) => throw error),
+      ]).timeout(_handshakeTimeout);
       readyPort.close();
-      if (handshake is Map && handshake['ok'] == true && handshake['port'] is SendPort) {
+      readyPort = null;
+      if (generation != _workerGeneration || _disposed) {
+        throw MeowoException('invalid_handle', 'Render worker has been closed.');
+      }
+      if (handshake is Map &&
+          handshake['ok'] == true &&
+          handshake['port'] is SendPort) {
         final workerPort = handshake['port'] as SendPort;
         if (_disposed) {
           try {
@@ -115,6 +150,12 @@ class NativeRenderWorker {
           throw MeowoException('invalid_handle', 'Render worker has been closed.');
         }
         _sendPort = workerPort;
+        _receivePort = responsePort;
+        responsePort = null;
+        _errorPort = errorPort;
+        errorPort = null;
+        _exitPort = exitPort;
+        exitPort = null;
         completer.complete();
       } else {
         final code = handshake is Map ? handshake['code'] as String? : null;
@@ -125,13 +166,18 @@ class NativeRenderWorker {
         );
       }
     } catch (e, st) {
+      readyPort?.close();
+      responsePort?.close();
       errorPort?.close();
       exitPort?.close();
-      _cleanupLocal();
-      completer.completeError(e, st);
+      if (identical(_receivePort, responsePort)) _receivePort = null;
+      if (identical(_errorPort, errorPort)) _errorPort = null;
+      if (identical(_exitPort, exitPort)) _exitPort = null;
+      if (!completer.isCompleted) completer.completeError(e, st);
       rethrow;
     } finally {
-      _starting = null;
+      if (identical(_starting, startingFuture)) _starting = null;
+      if (identical(_startupAbort, abort)) _startupAbort = null;
     }
   }
 
@@ -143,6 +189,12 @@ class NativeRenderWorker {
     final receive = _receivePort;
     _receivePort = null;
     receive?.close();
+    final errorPort = _errorPort;
+    _errorPort = null;
+    errorPort?.close();
+    final exitPort = _exitPort;
+    _exitPort = null;
+    exitPort?.close();
     final error = MeowoException(
       'invalid_handle',
       'Render worker exited unexpectedly.',
@@ -342,6 +394,14 @@ class NativeRenderWorker {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _workerGeneration++;
+    final abort = _startupAbort;
+    _startupAbort = null;
+    if (abort != null && !abort.isCompleted) {
+      abort.complete(
+        MeowoException('invalid_handle', 'Render worker was closed.'),
+      );
+    }
     _busy = false;
     final port = _sendPort;
     _sendPort = null;
@@ -366,7 +426,17 @@ class NativeRenderWorker {
   Future<void> disposeAndWait({
     Duration timeout = const Duration(seconds: 2),
   }) async {
-    _disposed = true;
+    if (!_disposed) {
+      _disposed = true;
+      _workerGeneration++;
+      final abort = _startupAbort;
+      _startupAbort = null;
+      if (abort != null && !abort.isCompleted) {
+        abort.complete(
+          MeowoException('invalid_handle', 'Render worker was closed.'),
+        );
+      }
+    }
     _busy = false;
     final closedErr = MeowoException('invalid_handle', 'Render worker was closed.');
     _failAllQueued(closedErr);
@@ -384,8 +454,15 @@ class NativeRenderWorker {
     }
     final port = _sendPort;
     _sendPort = null;
-    _receivePort?.close();
+    final receive = _receivePort;
     _receivePort = null;
+    receive?.close();
+    final errorPort = _errorPort;
+    _errorPort = null;
+    errorPort?.close();
+    final exitPort = _exitPort;
+    _exitPort = null;
+    exitPort?.close();
     if (port != null) {
       final ackPort = ReceivePort();
       try {
@@ -399,9 +476,22 @@ class NativeRenderWorker {
   }
 
   void _cleanupLocal() {
-    _receivePort?.close();
+    final receive = _receivePort;
     _receivePort = null;
+    receive?.close();
+    final errorPort = _errorPort;
+    _errorPort = null;
+    errorPort?.close();
+    final exitPort = _exitPort;
+    _exitPort = null;
+    exitPort?.close();
+    final port = _sendPort;
     _sendPort = null;
+    if (port != null) {
+      try {
+        port.send(const {'cmd': 'close'});
+      } catch (_) {}
+    }
   }
 
   static Future<void> _workerMain(

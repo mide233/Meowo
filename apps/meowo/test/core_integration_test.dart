@@ -1045,6 +1045,27 @@ void main() {
       );
     });
 
+    test('NativeDbWorker reset aborts startup cleanly and can restart', () async {
+      final harness = await createHarness();
+      addTearDown(harness.dispose);
+      final worker = NativeDbWorker(libraryRoot: harness.dir.path);
+      addTearDown(worker.dispose);
+
+      final pending = worker.invoke('workspace_info', const {});
+      await worker.reset();
+      await expectLater(
+        pending,
+        throwsA(
+          isA<MeowoException>().having((e) => e.code, 'code', 'invalid_handle'),
+        ),
+      );
+
+      final recovered = await worker.invoke('workspace_info', const {});
+      expect(recovered['schema'], 5);
+      await worker.disposeAndWait();
+      expect(worker.isDisposed, isTrue);
+    });
+
     test('exportOriginalBook streams a 1:1 byte-identical PDF and enforces overwrite', () async {
       final harness = await createHarness();
       addTearDown(harness.dispose);

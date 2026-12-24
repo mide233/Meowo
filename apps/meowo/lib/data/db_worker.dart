@@ -14,11 +14,17 @@ import '../core/meowo_core.dart';
 class NativeDbWorker {
   NativeDbWorker({required this.libraryRoot});
 
+  static const Duration _handshakeTimeout = Duration(seconds: 10);
+
   final String libraryRoot;
 
   SendPort? _sendPort;
   ReceivePort? _receivePort;
+  ReceivePort? _errorPort;
+  ReceivePort? _exitPort;
   Future<void>? _starting;
+  Completer<Object>? _startupAbort;
+  int _workerGeneration = 0;
   bool _disposed = false;
   int _nextId = 1;
   final Map<int, Completer<Map<String, dynamic>>> _inflight = {};
@@ -30,14 +36,46 @@ class NativeDbWorker {
       throw MeowoException('invalid_handle', 'DB worker has been closed.');
     }
     if (_sendPort != null) return;
-    if (_starting != null) return _starting!;
+    final existing = _starting;
+    if (existing != null) return existing;
+
     final completer = Completer<void>();
+    final startingFuture = completer.future;
     completer.future.ignore();
-    _starting = completer.future;
+    _starting = startingFuture;
+    final abort = Completer<Object>();
+    _startupAbort = abort;
+    final generation = ++_workerGeneration;
+    ReceivePort? readyPort;
+    ReceivePort? responsePort;
+    ReceivePort? errorPort;
+    ReceivePort? exitPort;
     try {
-      final readyPort = ReceivePort();
-      final responsePort = ReceivePort();
-      _receivePort = responsePort;
+      readyPort = ReceivePort();
+      responsePort = ReceivePort();
+      errorPort = ReceivePort();
+      exitPort = ReceivePort();
+      final localErrorPort = errorPort;
+      final localExitPort = exitPort;
+      void onControlPortEvent(dynamic _) {
+        localErrorPort.close();
+        localExitPort.close();
+        if (identical(_errorPort, localErrorPort)) _errorPort = null;
+        if (identical(_exitPort, localExitPort)) _exitPort = null;
+        if (generation != _workerGeneration) return;
+        if (_sendPort == null) {
+          if (!abort.isCompleted) {
+            abort.complete(
+              MeowoException('invalid_handle', 'DB worker exited unexpectedly.'),
+            );
+          }
+        } else {
+          _handleWorkerExit(generation);
+        }
+      }
+
+      errorPort.listen(onControlPortEvent);
+      exitPort.listen(onControlPortEvent);
       responsePort.listen(_onMessage);
       await Isolate.spawn(
         _dbWorkerMain,
@@ -47,9 +85,18 @@ class NativeDbWorker {
           responsePort: responsePort.sendPort,
         ),
         debugName: 'meowo_db_worker',
+        onError: errorPort.sendPort,
+        onExit: exitPort.sendPort,
       );
-      final handshake = await readyPort.first;
+      final handshake = await Future.any<dynamic>([
+        readyPort.first,
+        abort.future.then<dynamic>((error) => throw error),
+      ]).timeout(_handshakeTimeout);
       readyPort.close();
+      readyPort = null;
+      if (generation != _workerGeneration) {
+        throw MeowoException('invalid_handle', 'DB worker was reset.');
+      }
       if (handshake is Map &&
           handshake['ok'] == true &&
           handshake['port'] is SendPort) {
@@ -61,6 +108,12 @@ class NativeDbWorker {
           throw MeowoException('invalid_handle', 'DB worker has been closed.');
         }
         _sendPort = workerPort;
+        _receivePort = responsePort;
+        responsePort = null;
+        _errorPort = errorPort;
+        errorPort = null;
+        _exitPort = exitPort;
+        exitPort = null;
         completer.complete();
       } else {
         final code = handshake is Map ? handshake['code'] as String? : null;
@@ -71,11 +124,42 @@ class NativeDbWorker {
         );
       }
     } catch (e, st) {
-      _cleanupLocal();
-      completer.completeError(e, st);
+      readyPort?.close();
+      responsePort?.close();
+      errorPort?.close();
+      exitPort?.close();
+      if (identical(_errorPort, errorPort)) _errorPort = null;
+      if (identical(_exitPort, exitPort)) _exitPort = null;
+      if (identical(_receivePort, responsePort)) _receivePort = null;
+      if (!completer.isCompleted) completer.completeError(e, st);
       rethrow;
     } finally {
-      _starting = null;
+      if (identical(_starting, startingFuture)) _starting = null;
+      if (identical(_startupAbort, abort)) _startupAbort = null;
+    }
+  }
+
+  void _handleWorkerExit(int generation) {
+    if (generation != _workerGeneration || _disposed) return;
+    if (_sendPort == null) return;
+    _sendPort = null;
+    final receive = _receivePort;
+    _receivePort = null;
+    receive?.close();
+    final errorPort = _errorPort;
+    _errorPort = null;
+    errorPort?.close();
+    final exitPort = _exitPort;
+    _exitPort = null;
+    exitPort?.close();
+    final error = MeowoException(
+      'invalid_handle',
+      'DB worker exited unexpectedly.',
+    );
+    final pending = _inflight.values.toList();
+    _inflight.clear();
+    for (final completer in pending) {
+      if (!completer.isCompleted) completer.completeError(error);
     }
   }
 
@@ -135,10 +219,26 @@ class NativeDbWorker {
 
   /// Drops and restarts the underlying SQLite handle (e.g. after vault restore).
   Future<void> reset() async {
+    _workerGeneration++;
     final port = _sendPort;
     _sendPort = null;
-    _receivePort?.close();
+    final receive = _receivePort;
     _receivePort = null;
+    receive?.close();
+    final errorPort = _errorPort;
+    _errorPort = null;
+    errorPort?.close();
+    final exitPort = _exitPort;
+    _exitPort = null;
+    exitPort?.close();
+    final abort = _startupAbort;
+    _startupAbort = null;
+    _starting = null;
+    if (abort != null && !abort.isCompleted) {
+      abort.complete(
+        MeowoException('invalid_handle', 'DB worker was reset.'),
+      );
+    }
     final pending = _inflight.values.toList();
     _inflight.clear();
     for (final c in pending) {
@@ -158,6 +258,14 @@ class NativeDbWorker {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _workerGeneration++;
+    final abort = _startupAbort;
+    _startupAbort = null;
+    if (abort != null && !abort.isCompleted) {
+      abort.complete(
+        MeowoException('invalid_handle', 'DB worker was disposed.'),
+      );
+    }
     final pending = _inflight.values.toList();
     _inflight.clear();
     for (final c in pending) {
@@ -175,7 +283,16 @@ class NativeDbWorker {
   Future<void> disposeAndWait({
     Duration timeout = const Duration(seconds: 2),
   }) async {
+    if (_disposed) return;
     _disposed = true;
+    _workerGeneration++;
+    final abort = _startupAbort;
+    _startupAbort = null;
+    if (abort != null && !abort.isCompleted) {
+      abort.complete(
+        MeowoException('invalid_handle', 'DB worker was disposed.'),
+      );
+    }
     final pending = _inflight.values.toList();
     _inflight.clear();
     for (final c in pending) {
@@ -193,8 +310,15 @@ class NativeDbWorker {
     }
     final port = _sendPort;
     _sendPort = null;
-    _receivePort?.close();
+    final receive = _receivePort;
     _receivePort = null;
+    receive?.close();
+    final errorPort = _errorPort;
+    _errorPort = null;
+    errorPort?.close();
+    final exitPort = _exitPort;
+    _exitPort = null;
+    exitPort?.close();
     if (port != null) {
       final ackPort = ReceivePort();
       try {
@@ -210,8 +334,15 @@ class NativeDbWorker {
   void _cleanupLocal() {
     final port = _sendPort;
     _sendPort = null;
-    _receivePort?.close();
+    final receive = _receivePort;
     _receivePort = null;
+    receive?.close();
+    final errorPort = _errorPort;
+    _errorPort = null;
+    errorPort?.close();
+    final exitPort = _exitPort;
+    _exitPort = null;
+    exitPort?.close();
     if (port != null) {
       try {
         port.send(const {'cmd': 'close'});
