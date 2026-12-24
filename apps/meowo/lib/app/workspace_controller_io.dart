@@ -77,6 +77,7 @@ extension _WorkspaceControllerIo on WorkspaceController {
       _todoController!.refresh();
     }
     if (_memoController != null) {
+      _memoController!.resetVisualCaches();
       _memoController!.refresh();
     }
     _notify();

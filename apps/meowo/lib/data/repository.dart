@@ -375,17 +375,23 @@ class MeowoRepository {
   /// SQLite/MuPDF handle closure before a workspace backup swap. Fresh workers
   /// are spawned lazily on the next call.
   Future<void> resetRenderWorker() async {
-    final rw = _renderWorker;
-    _renderWorker = null;
-    final dw = _dbWorker;
-    _dbWorker = null;
-    final bgw = _bgDbWorker;
-    _bgDbWorker = null;
-    await Future.wait([
-      if (rw != null) rw.disposeAndWait(),
-      if (dw != null) dw.disposeAndWait(),
-      if (bgw != null) bgw.disposeAndWait(),
-    ]);
+    // Requests may lazily spawn a replacement worker while we await shutdown
+    // of the previous ones; drain until no worker remains bound to the old
+    // workspace snapshot.
+    while (true) {
+      final rw = _renderWorker;
+      _renderWorker = null;
+      final dw = _dbWorker;
+      _dbWorker = null;
+      final bgw = _bgDbWorker;
+      _bgDbWorker = null;
+      if (rw == null && dw == null && bgw == null) return;
+      await Future.wait([
+        if (rw != null) rw.disposeAndWait(),
+        if (dw != null) dw.disposeAndWait(),
+        if (bgw != null) bgw.disposeAndWait(),
+      ]);
+    }
   }
 
   /// Long-running / heavy jobs isolated onto [_bgDbWorker] so background book

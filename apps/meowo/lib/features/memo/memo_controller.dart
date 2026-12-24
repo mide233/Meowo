@@ -108,6 +108,7 @@ class MemoController extends ChangeNotifier {
   final Set<String> _failedThumbs = {};
   final List<({ui.Image image, Timer timer})> _retiredImages = [];
   int _activeThumbLoads = 0;
+  int _thumbGeneration = 0;
 
   void _retireImage(ui.Image? image) {
     if (image == null) return;
@@ -128,6 +129,30 @@ class MemoController extends ChangeNotifier {
 
   void _notify() {
     if (!_disposed) notifyListeners();
+  }
+
+  /// Drops decoded thumbnails and pending loads after the workspace database
+  /// has been replaced, keeping mounted [ValueNotifier] listeners alive so
+  /// visible tiles can reload from the new workspace.
+  void resetVisualCaches() {
+    if (_disposed) return;
+    _thumbGeneration++;
+    _thumbQueue.clear();
+    _queuedKeys.clear();
+    _failedThumbs.clear();
+    _loadingThumbs.clear();
+    _activeThumbLoads = 0;
+    for (final entry in _thumbNotifiers.entries.toList()) {
+      entry.value.value = null;
+      if (!entry.value.hasListeners) {
+        _thumbNotifiers.remove(entry.key);
+        entry.value.dispose();
+      }
+    }
+    for (final image in _thumbs.values) {
+      _retireImage(image);
+    }
+    _thumbs.clear();
   }
 
   void refresh() {
@@ -450,7 +475,12 @@ class MemoController extends ChangeNotifier {
       name: picked.name,
       mime: picked.mime,
     );
-    if (_disposed) return memo;
+    if (_disposed) {
+      try {
+        await repository.deleteAssetAsync(memo.documentId, meta.id);
+      } catch (_) {}
+      return memo;
+    }
     final ref = MemoAssetRef(
       assetId: meta.id,
       name: meta.name.isNotEmpty ? meta.name : picked.name,
@@ -580,6 +610,7 @@ class MemoController extends ChangeNotifier {
     MemoAssetRef asset,
     String key,
   ) async {
+    final generation = _thumbGeneration;
     Directory? tempDir;
     try {
       final base = Directory(
@@ -626,7 +657,7 @@ class MemoController extends ChangeNotifier {
         descriptor?.dispose();
         buffer.dispose();
       }
-      if (_disposed) {
+      if (_disposed || generation != _thumbGeneration) {
         frame.image.dispose();
         return;
       }
@@ -643,16 +674,21 @@ class MemoController extends ChangeNotifier {
       if (kDebugMode) {
         debugPrint('MemoController._loadThumb failed for $key: $e\n$st');
       }
-      _failedThumbs.add(key);
+      if (!_disposed && generation == _thumbGeneration) {
+        _failedThumbs.add(key);
+      }
     } finally {
-      _loadingThumbs.remove(key);
-      _activeThumbLoads = (_activeThumbLoads - 1).clamp(0, _maxConcurrentThumbLoads);
+      if (generation == _thumbGeneration) {
+        _loadingThumbs.remove(key);
+        _activeThumbLoads = (_activeThumbLoads - 1)
+            .clamp(0, _maxConcurrentThumbLoads);
+        _pumpThumbQueue();
+      }
       if (tempDir != null) {
         try {
           await tempDir.delete(recursive: true);
         } catch (_) {}
       }
-      _pumpThumbQueue();
     }
   }
 

@@ -513,9 +513,6 @@ class MemoImageThumbTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final notifier = controller.thumbNotifierFor(documentId, asset.assetId);
-    if (notifier.value == null) {
-      controller.ensureImageThumb(documentId, asset);
-    }
     final radius = BorderRadius.circular(MeowoRadius.sm);
     final assetName = asset.name.trim();
     final openLabel = assetName.isNotEmpty
@@ -547,18 +544,24 @@ class MemoImageThumbTile extends StatelessWidget {
                           color: MeowoSurface.blockColor(scheme),
                           child: ValueListenableBuilder<ui.Image?>(
                             valueListenable: notifier,
-                            builder: (context, img, _) => img != null
-                                ? RawImage(
-                                    image: img,
-                                    fit: BoxFit.cover,
-                                    filterQuality: FilterQuality.medium,
-                                  )
-                                : Center(
-                                    child: Icon(
-                                      Icons.image_outlined,
-                                      color: scheme.onSurfaceVariant,
-                                    ),
+                            builder: (context, img, _) {
+                              if (img == null) {
+                                // Reload thumbnails evicted from the LRU cache
+                                // when the mounted tile observes a null slot.
+                                controller.ensureImageThumb(documentId, asset);
+                                return Center(
+                                  child: Icon(
+                                    Icons.image_outlined,
+                                    color: scheme.onSurfaceVariant,
                                   ),
+                                );
+                              }
+                              return RawImage(
+                                image: img,
+                                fit: BoxFit.cover,
+                                filterQuality: FilterQuality.medium,
+                              );
+                            },
                           ),
                         ),
                         MeowoSurface.imageInnerOutline(
