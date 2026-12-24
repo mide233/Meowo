@@ -104,5 +104,69 @@ final x = "[[AlsoNotALink]]";
       }
       expect(find.textContaining('Compactness theorem'), findsOneWidget);
     });
+
+    testWidgets('BacklinksInspectorTab uses onToggleTodo callback and reloads', (
+      tester,
+    ) async {
+      final harness = (await tester.runAsync(createHarness))!;
+      addTearDown(() async {
+        await tester.runAsync(harness.dispose);
+      });
+      await tester.runAsync(() async {
+        await harness.workspace.createDocument(
+          title: 'Linked Tasks',
+          kind: DocumentKind.paged,
+        );
+      });
+      final ctrl = harness.workspace.activeTab!;
+      final todo = harness.repository.createTodoItem(
+        title: 'Follow up linked doc',
+        sourceRef: SourceRef(
+          documentId: ctrl.documentId,
+          documentTitle: ctrl.meta.title,
+        ),
+      );
+      TodoItemModel? callbackTodo;
+      await tester.pumpWidget(
+        _wrapApp(
+          BacklinksInspectorTab(
+            controller: ctrl,
+            onToggleTodo: (todo) {
+              callbackTodo = todo;
+              ctrl.repository.updateTodoItem(
+                id: todo.id,
+                completed: !todo.completed,
+              );
+            },
+          ),
+        ),
+      );
+      final row = find.byKey(ValueKey('backlink-todo-${todo.id}'));
+      for (var i = 0; i < 25 && row.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 40)),
+        );
+        await tester.pump();
+      }
+      expect(row, findsOneWidget);
+      expect(find.byType(Checkbox), findsOneWidget);
+      expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isFalse);
+      await tester.tap(find.byType(Checkbox));
+      await tester.pump();
+      for (var i = 0; i < 15; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 40)),
+        );
+        await tester.pump();
+        if (callbackTodo != null &&
+            tester.widget<Checkbox>(find.byType(Checkbox)).value == true) {
+          break;
+        }
+      }
+      expect(callbackTodo?.id, todo.id);
+      expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
+      final items = harness.repository.listTodoItems().items;
+      expect(items.firstWhere((item) => item.id == todo.id).completed, isTrue);
+    });
   });
 }
