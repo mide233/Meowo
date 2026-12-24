@@ -26,4 +26,5 @@ import 'study_dialogs.dart';
 
 part 'layers_panel.dart';
 part 'page_picker_sheet.dart';
+part 'page_picker_tile.dart';
 part 'attachments_sheet.dart';
