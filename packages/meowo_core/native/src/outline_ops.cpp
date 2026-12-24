@@ -567,6 +567,7 @@ std::string sanitize_fs_name(std::string_view raw) {
   while (!out.empty() && (out.back() == '.' || out.back() == ' ')) {
     out.pop_back();
   }
+  if (!out.empty() && out.front() == '.') out.front() = '_';
   if (out.empty() || out == "." || out == "..") out = "Untitled";
   if (out.size() > 100) out = truncate_utf8(out, 100);
   return out;
@@ -1624,6 +1625,7 @@ json Workspace::export_outline_markdown_tree(const json& request) {
           if (!visited_export.insert(n.id).second) continue;
           std::string base =
               sanitize_fs_name(n.title.empty() ? "Untitled" : n.title);
+          if (fold_ascii_lower(base) == "assets") base += "-page";
           std::string unique = base;
           int suffix = 2;
           while (!used_names.insert(fold_ascii_lower(unique)).second) {
@@ -1926,7 +1928,7 @@ json Workspace::import_outline_markdown_tree(const json& request) {
           const auto st = fs::symlink_status(entry.path(), sec);
           if (sec || st.type() == fs::file_type::symlink) continue;
           if (st.type() == fs::file_type::directory) {
-            if (fold_ascii_lower(name) == "assets") continue;
+            if (depth == 0 && fold_ascii_lower(name) == "assets") continue;
             sub_dirs.push_back(entry.path());
           } else if (st.type() == fs::file_type::regular) {
             const std::string ext =

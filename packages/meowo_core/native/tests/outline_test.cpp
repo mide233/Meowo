@@ -624,6 +624,65 @@ TEST(Outline, CycleInParentIdDoesNotCrashDuplicateOrExports) {
   EXPECT_TRUE(fs::exists(single_md));
 }
 
+TEST(Outline, TreeExportPreservesHiddenAndReservedPageNames) {
+  TempDir dir;
+  Core core(dir.path);
+  TempDir out;
+  const json created = core.call({{"op", "create_document"},
+                                  {"title", "Reserved Names Wiki"},
+                                  {"kind", "outline"}});
+  const std::string doc_id = created["document"]["id"];
+  core.call({{"op", "create_outline_page"},
+             {"documentId", doc_id},
+             {"title", ".hidden"},
+             {"contentMarkdown", "Hidden body"}});
+  const std::string assets_id =
+      core.call({{"op", "create_outline_page"},
+                 {"documentId", doc_id},
+                 {"title", "assets"},
+                 {"contentMarkdown", "Assets body"}})["id"];
+  core.call({{"op", "create_outline_page"},
+             {"documentId", doc_id},
+             {"parentId", assets_id},
+             {"title", "Child Of Assets"},
+             {"contentMarkdown", "Nested child body"}});
+  const fs::path target = out.path / "tree";
+  const json exp = core.call({{"op", "export_outline_markdown_tree"},
+                              {"documentId", doc_id},
+                              {"targetDir", target.string()},
+                              {"overwrite", true}});
+  EXPECT_GE(exp["exportedPages"].get<int>(), 3);
+  EXPECT_TRUE(fs::exists(target / "_hidden.md"));
+  EXPECT_FALSE(fs::exists(target / ".hidden.md"));
+  EXPECT_TRUE(fs::exists(target / "assets-page.md"));
+  EXPECT_TRUE(fs::exists(target / "assets-page" / "Child Of Assets.md"));
+
+  const json imported = core.call({{"op", "import_outline_markdown_tree"},
+                                   {"sourceDir", target.string()},
+                                   {"title", "Reimported Reserved"}});
+  EXPECT_GE(imported["importedPages"].get<int>(), 3);
+  const std::string imported_id = imported["document"]["id"];
+  const json listed =
+      core.call({{"op", "list_outline_pages"}, {"documentId", imported_id}});
+  std::string assets_page_id;
+  std::string hidden_page_id;
+  std::string child_id;
+  for (const auto& item : listed["items"]) {
+    const std::string title = item.value("title", "");
+    if (title == "assets") assets_page_id = item.value("id", "");
+    if (title == ".hidden") hidden_page_id = item.value("id", "");
+    if (title == "Child Of Assets") child_id = item.value("id", "");
+  }
+  EXPECT_FALSE(assets_page_id.empty());
+  EXPECT_FALSE(hidden_page_id.empty());
+  EXPECT_FALSE(child_id.empty());
+  for (const auto& item : listed["items"]) {
+    if (item.value("id", "") == child_id) {
+      EXPECT_EQ(item.value("parentId", ""), assets_page_id);
+    }
+  }
+}
+
 TEST(Outline, PersistsWordCountExcerptAndCleansIndexesOnDelete) {
   TempDir dir;
   Core core(dir.path);
