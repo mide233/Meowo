@@ -535,6 +535,9 @@ class AudioNoteController extends ChangeNotifier {
     });
   }
 
+  /// Whether a failed save left a recoverable recording path behind.
+  bool get hasPendingRecording => _pendingRecordingPath != null;
+
   /// Stops an active recording and streams the `.m4a` into the document's
   /// asset store via chunked `addAssetFromFile`. Safe to call even right
   /// before leaving a tab (pass [allowWhenDisposing] = true).
@@ -542,25 +545,35 @@ class AudioNoteController extends ChangeNotifier {
     required String Function(int index) defaultTitleBuilder,
     bool allowWhenDisposing = false,
   }) async {
-    if (!_isRecording || _busy || (!allowWhenDisposing && _disposed)) {
+    final wasRecording = _isRecording;
+    final hasPending = _pendingRecordingPath != null;
+    if ((!wasRecording && !hasPending) ||
+        _busy ||
+        (!allowWhenDisposing && _disposed)) {
       return null;
     }
     _busy = true;
+    _errorCode = null;
     _pollTimer?.cancel();
     _pollTimer = null;
-    _isRecording = false;
-    _emit();
+    if (wasRecording) {
+      _isRecording = false;
+      _emit();
+    }
     String? tempPath = _pendingRecordingPath;
     _pendingRecordingPath = null;
     String? uploadedAssetId;
     var persisted = false;
     try {
-      final recorded = await _bridge.stopRecording();
+      final recorded = wasRecording ? await _bridge.stopRecording() : null;
       final path = recorded?.path ?? tempPath;
       tempPath = path;
-      if (recorded == null || path == null || !File(path).existsSync()) {
+      if (path == null || !File(path).existsSync()) {
         return null;
       }
+      final durationMs = recorded != null && recorded.durationMs > 0
+          ? recorded.durationMs
+          : _recordingElapsedMs;
       final title = defaultTitleBuilder(_sessions.length + 1);
       final asset = await repository.addAssetFromFile(
         documentId,
@@ -574,9 +587,7 @@ class AudioNoteController extends ChangeNotifier {
         id: IdGenerator.next(),
         assetId: asset.id,
         title: title,
-        durationMs: recorded.durationMs > 0
-            ? recorded.durationMs
-            : _recordingElapsedMs,
+        durationMs: durationMs,
         createdAt: DateTime.now().millisecondsSinceEpoch,
         cues: List<AudioInkCue>.unmodifiable(_liveCues),
       );

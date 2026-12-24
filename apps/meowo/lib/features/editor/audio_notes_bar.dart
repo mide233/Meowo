@@ -472,11 +472,27 @@ class AudioNotesBar extends StatelessWidget {
             switch (audio.errorCode) {
               'permission_denied' => l10n.audioPermissionDenied,
               'unsupported' => l10n.audioUnsupported,
+              'save_failed' => l10n.saveFailedBody,
               _ => l10n.errorGeneric,
             },
             key: const ValueKey('audio-error-text'),
             style: TextStyle(fontSize: 12, color: scheme.error),
           ),
+          if (audio.errorCode == 'save_failed' &&
+              audio.hasPendingRecording) ...[
+            const SizedBox(height: 4),
+            TextButton(
+              key: const ValueKey('audio-retry-save'),
+              onPressed: audio.isBusy
+                  ? null
+                  : () => unawaited(
+                      audio.stopAndSaveRecording(
+                        defaultTitleBuilder: (n) => l10n.audioDefaultTitle(n),
+                      ),
+                    ),
+              child: Text(l10n.retry),
+            ),
+          ],
         ],
         if (sessions.isEmpty) ...[
           const SizedBox(height: 6),

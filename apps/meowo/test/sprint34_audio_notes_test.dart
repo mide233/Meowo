@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:meowo/core/errors.dart';
 import 'package:meowo/core/models.dart';
 import 'package:meowo/features/editor/audio_notes.dart';
 import 'package:meowo/features/editor/audio_notes_bar.dart';
@@ -109,6 +110,36 @@ class _FakeAudioBridge implements AudioSessionBridge {
     playing = false;
     loadedPath = null;
     positionMs = 0;
+  }
+}
+
+class _FailFirstAudioAssetRepository extends SyncCatalogRepository {
+  _FailFirstAudioAssetRepository({
+    required super.core,
+    required super.libraryRoot,
+  });
+
+  bool failNext = true;
+
+  @override
+  Future<AssetInfo> addAssetFromFile(
+    String documentId,
+    String sourcePath, {
+    String? name,
+    String? mime,
+    String kind = 'attachment',
+  }) async {
+    if (failNext) {
+      failNext = false;
+      throw MeowoException('storage_failed', 'upload failed');
+    }
+    return super.addAssetFromFile(
+      documentId,
+      sourcePath,
+      name: name,
+      mime: mime,
+      kind: kind,
+    );
   }
 }
 
@@ -418,5 +449,43 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+    test('failed save keeps recoverable recording and retries upload', () async {
+      final harness = await createHarness();
+      addTearDown(harness.dispose);
+      final repo = _FailFirstAudioAssetRepository(
+        core: harness.core,
+        libraryRoot: harness.dir.path,
+      );
+      final opened = repo.createDocument(
+        title: 'Retry Lecture',
+        kind: DocumentKind.paged,
+      );
+      final audio = AudioNoteController(
+        repository: repo,
+        documentId: opened.document.id,
+        readOnly: false,
+        bridge: _FakeAudioBridge(),
+      );
+      addTearDown(audio.dispose);
+
+      expect(await audio.startRecording(), isTrue);
+      expect(
+        await audio.stopAndSaveRecording(
+          defaultTitleBuilder: (n) => 'Retry $n',
+        ),
+        isNull,
+      );
+      expect(audio.errorCode, 'save_failed');
+      expect(audio.hasPendingRecording, isTrue);
+      expect(audio.sessions, isEmpty);
+
+      final retried = await audio.stopAndSaveRecording(
+        defaultTitleBuilder: (n) => 'Retry $n',
+      );
+      expect(retried, isNotNull);
+      expect(audio.errorCode, isNull);
+      expect(audio.hasPendingRecording, isFalse);
+      expect(audio.sessions, hasLength(1));
+    });
   });
 }

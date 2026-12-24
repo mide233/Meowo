@@ -576,6 +576,9 @@ extension _EditorScreenReader on EditorScreenState {
           popModal: true,
         ),
       ),
+      onToggleTodo: (todo) {
+        widget.workspace.todoController.toggleCompleted(todo);
+      },
     );
     if (selected == null || !mounted) return;
     await _navigateToPage(selected);
@@ -818,12 +821,17 @@ extension _EditorScreenReader on EditorScreenState {
 
   Future<void> _stopAudioAndLeaveIfNeeded({required bool leaveAfter}) async {
     final audio = _audioNotes;
-    if (audio != null && audio.isRecording) {
+    if (audio != null &&
+        (audio.isRecording || audio.hasPendingRecording)) {
       final l10n = context.l10n;
-      await audio.stopAndSaveRecording(
+      final saved = await audio.stopAndSaveRecording(
         defaultTitleBuilder: (n) => l10n.audioDefaultTitle(n),
       );
       if (!mounted) return;
+      if (saved == null) {
+        _showErrorSnackText(l10n.saveFailedBody);
+        return;
+      }
       _showSnack(l10n.audioNotesTitle);
     }
     if (leaveAfter && mounted) {
@@ -832,7 +840,8 @@ extension _EditorScreenReader on EditorScreenState {
   }
 
   Future<void> _back() async {
-    if (_audioNotes?.isRecording == true) {
+    if (_audioNotes?.isRecording == true ||
+        _audioNotes?.hasPendingRecording == true) {
       await _stopAudioAndLeaveIfNeeded(leaveAfter: true);
       return;
     }
