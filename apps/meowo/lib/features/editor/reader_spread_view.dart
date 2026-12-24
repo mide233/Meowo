@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/models.dart';
+import '../../l10n/error_text.dart';
+import '../../l10n/l10n.dart';
 import 'book_raster.dart';
 import 'asset_cache.dart';
 import 'editor_controller.dart';
@@ -98,6 +100,7 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
   // stale or wrong page in a spread slot.
   final Map<String, PageModel> _loadedById = <String, PageModel>{};
   final Set<String> _loadingIds = <String>{};
+  final Map<String, Object> _loadErrors = <String, Object>{};
   final Map<String, ({_SpreadSceneKey key, ui.Picture picture})> _pictureCache =
       <String, ({_SpreadSceneKey key, ui.Picture picture})>{};
   final Map<String, BookRasterTile> _zoomTiles = <String, BookRasterTile>{};
@@ -127,6 +130,7 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
       oldWidget.controller.removeListener(_onControllerChanged);
       _loadedById.clear();
       _loadingIds.clear();
+      _loadErrors.clear();
       _disposeAllPictures();
       _clearZoomTiles();
       widget.controller.addListener(_onControllerChanged);
@@ -494,30 +498,49 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
     }
     if (_loadedById.length > 8) {
       _loadedById.removeWhere((id, _) => !keepIds.contains(id));
+      _loadErrors.removeWhere((id, _) => !keepIds.contains(id));
     }
   }
 
   void _ensurePageLoaded(PageSummary summary) {
     if (controller.page?.id == summary.id && controller.page != null) {
       _loadedById[summary.id] = controller.page!;
+      _loadErrors.remove(summary.id);
       return;
     }
-    if (_loadedById.containsKey(summary.id)) return;
-    if (_loadingIds.contains(summary.id)) return;
+    if (_loadedById.containsKey(summary.id) ||
+        _loadingIds.contains(summary.id) ||
+        _loadErrors.containsKey(summary.id)) {
+      return;
+    }
     _loadingIds.add(summary.id);
     final pageId = summary.id;
+    final activeController = controller;
+    final docId = activeController.documentId;
     unawaited(
-      controller.repository
-          .getPageAsync(controller.documentId, pageId: pageId)
+      activeController.repository
+          .getPageAsync(docId, pageId: pageId)
           .then((model) {
+            if (!mounted ||
+                !identical(controller, activeController) ||
+                activeController.isDisposed) {
+              return;
+            }
             _loadingIds.remove(pageId);
-            if (!mounted || controller.isDisposed) return;
+            _loadErrors.remove(pageId);
             _loadedById[pageId] = model;
             _syncCurrentSpread();
             setState(() {});
           })
-          .catchError((_) {
+          .catchError((Object error) {
+            if (!mounted ||
+                !identical(controller, activeController) ||
+                activeController.isDisposed) {
+              return;
+            }
             _loadingIds.remove(pageId);
+            _loadErrors[pageId] = error;
+            setState(() {});
           }),
     );
   }
@@ -547,6 +570,38 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
         : _loadedById[summary.id];
     final scheme = Theme.of(context).colorScheme;
     if (page == null) {
+      final loadError = _loadErrors[summary.id];
+      if (loadError != null) {
+        return SizedBox(
+          width: slotSize.width,
+          height: slotSize.height,
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    describeError(context.l10n, loadError),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: scheme.error),
+                  ),
+                  const SizedBox(height: 8),
+                  TextButton(
+                    onPressed: () {
+                      setState(() {
+                        _loadErrors.remove(summary.id);
+                      });
+                      _ensurePageLoaded(summary);
+                    },
+                    child: Text(context.l10n.retry),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      }
       return SizedBox(
         width: slotSize.width,
         height: slotSize.height,

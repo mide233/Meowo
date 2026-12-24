@@ -532,6 +532,7 @@ extension _EditorControllerScroll on EditorController {
       if (changed && notify) _notify();
       return true;
     }
+    final previousIndex = _pageIndex;
     _page = normalized;
     _pageIndex = index;
     _cachePage(normalized);
@@ -545,6 +546,9 @@ extension _EditorControllerScroll on EditorController {
     _clearTextSelectionState();
     _resetTransformState();
     _resetEraseState();
+    if (previousIndex != index && _meta.isBook && readerMode) {
+      _readingPace.onPageVisible(index);
+    }
     if (notify) _scheduleReaderData();
     _persistReadingPositionBestEffort();
     if (notify) {
