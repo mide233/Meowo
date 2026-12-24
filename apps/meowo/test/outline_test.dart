@@ -571,12 +571,14 @@ final greeting = 'hello';
       final tf = find.byType(TextField).last;
       expect(tf, findsOneWidget);
       await tester.enterText(tf, 'Hello\nWorld');
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
 
       expect(ctrl.blocks.length, 2);
       expect(ctrl.blocks[0].text, 'Hello');
       expect(ctrl.blocks[1].text, 'World');
       expect(ctrl.focusedBlockId, ctrl.blocks[1].id);
+      await tester.runAsync(() => ctrl.flush());
       editorCtrl.dispose();
     });
 
@@ -675,6 +677,47 @@ final greeting = 'hello';
       expect(find.byIcon(Icons.lock_outline), findsOneWidget);
       expect(tester.takeException(), isNull);
       editorCtrl.dispose();
+    });
+
+    test('plain typing skips redundant full-tree notifications and async flush preserves mid-flight edits', () async {
+      final opened = repo.createDocument(
+        title: 'Perf Wiki',
+        kind: DocumentKind.outline,
+      );
+      final ctrl = OutlineController(
+        repository: repo,
+        meta: opened.document,
+        readOnly: false,
+      );
+      await ctrl.initialize();
+      var notifications = 0;
+      ctrl.addListener(() => notifications++);
+
+      // First edit transitions saveStatus saved->saving (1 notify).
+      ctrl.updateBlockText(0, 'A', cursorOffset: 1);
+      final afterFirst = notifications;
+      // Subsequent plain edits in the same paragraph must NOT spam notifyListeners.
+      ctrl.updateBlockText(0, 'AB', cursorOffset: 2);
+      ctrl.updateBlockText(0, 'ABC', cursorOffset: 3);
+      ctrl.updateBlockText(0, 'ABCD', cursorOffset: 4);
+      expect(notifications, afterFirst);
+      expect(ctrl.wordCount, 1);
+
+      // Kick off async flush and edit again mid-flight; dirty must stay true.
+      final f = ctrl.flush();
+      ctrl.updateBlockText(0, 'ABCDEF', cursorOffset: 6);
+      await f;
+      expect(ctrl.hasUnsavedChanges, isTrue);
+
+      // Second flush commits the latest edit cleanly.
+      expect(await ctrl.flush(), isTrue);
+      expect(ctrl.hasUnsavedChanges, isFalse);
+      final reloaded = repo.getOutlinePage(
+        opened.document.id,
+        ctrl.activePage!.id,
+      );
+      expect(reloaded.contentMarkdown, contains('ABCDEF'));
+      ctrl.dispose();
     });
   });
 }

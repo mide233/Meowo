@@ -328,6 +328,8 @@ class _OutlineCodeBlockWidgetState extends State<OutlineCodeBlockWidget> {
 class _CodeEditingController extends TextEditingController {
   _CodeEditingController({super.text, required this.language});
   String language;
+  TextSpan? _cachedSpan;
+  Object? _cachedKey;
 
   @override
   TextSpan buildTextSpan({
@@ -340,10 +342,21 @@ class _CodeEditingController extends TextEditingController {
     final raw = text;
     final composingValid =
         withComposing && value.composing.isValid && !value.composing.isCollapsed;
+    final key = (
+      raw,
+      composingValid ? value.composing : TextRange.empty,
+      language,
+      dark,
+      base,
+    );
+    if (_cachedSpan != null && _cachedKey == key) {
+      return _cachedSpan!;
+    }
+    final TextSpan res;
     if (composingValid && raw.isNotEmpty) {
       final cStart = value.composing.start.clamp(0, raw.length);
       final cEnd = value.composing.end.clamp(cStart, raw.length);
-      return TextSpan(
+      res = TextSpan(
         style: base,
         children: [
           if (cStart > 0)
@@ -367,12 +380,16 @@ class _CodeEditingController extends TextEditingController {
             ),
         ],
       );
+    } else {
+      res = OutlineCodeSyntax.highlight(
+        raw,
+        language,
+        dark: dark,
+        baseStyle: base,
+      );
     }
-    return OutlineCodeSyntax.highlight(
-      raw,
-      language,
-      dark: dark,
-      baseStyle: base,
-    );
+    _cachedKey = key;
+    _cachedSpan = res;
+    return res;
   }
 }

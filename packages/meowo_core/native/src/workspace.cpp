@@ -1382,14 +1382,24 @@ json Workspace::delete_document(const json& request) {
   upd.step_done();
   // Remove outline pages from derived indexes while document is trashed.
   if (table_exists(*db_, "outline_pages")) {
-    Statement os(*db_, "SELECT id FROM outline_pages WHERE document_id = ?;");
-    os.bind_text_static(1, id);
-    while (os.step_row()) {
-      const std::string pid = os.column_text(0);
-      delete_fts_row(*db_, "outline_page", pid);
-      delete_wikilinks_for_source(*db_, "outline_page", pid);
-      delete_embedded_tasks_for_source(*db_, "outline_page", pid);
-    }
+    Statement df(
+        *db_,
+        "DELETE FROM search_fts WHERE entity_kind = 'outline_page' "
+        "AND document_id = ?;");
+    df.bind_text_static(1, id);
+    df.step_done();
+    Statement dw(
+        *db_,
+        "DELETE FROM wikilinks WHERE source_kind = 'outline_page' "
+        "AND source_doc_id = ?;");
+    dw.bind_text_static(1, id);
+    dw.step_done();
+    Statement dt(
+        *db_,
+        "DELETE FROM embedded_tasks WHERE source_kind = 'outline_page' "
+        "AND document_id = ?;");
+    dt.bind_text_static(1, id);
+    dt.step_done();
   }
   tx.commit();
   return json{{"id", id}, {"deletedAt", now}};

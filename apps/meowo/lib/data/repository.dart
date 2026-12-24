@@ -398,6 +398,8 @@ class MeowoRepository {
     'import_markdown',
     'export_document',
     'export_markdown',
+    'export_outline_markdown_tree',
+    'import_outline_markdown_tree',
     'export_original_book',
     'export_pdf',
     'bake_epub_to_pdf',
@@ -419,6 +421,10 @@ class MeowoRepository {
     'index_book_pages_step',
     'upsert_epub_annotation',
     'delete_epub_annotation',
+    'update_outline_page',
+    'duplicate_outline_page',
+    'purge_outline_page',
+    'import_outline_markdown_tree',
     'bake_epub_to_pdf',
     'gc_blobs',
     'evict_blobs_lru',
@@ -1746,6 +1752,34 @@ class MeowoRepository {
     );
   }
 
+  Future<({int updatedAt, int wordCount, String excerpt})> updateOutlinePageAsync(
+    String documentId,
+    String pageId, {
+    String? title,
+    String? icon,
+    String? coverJson,
+    bool clearCover = false,
+    String? contentMarkdown,
+    bool? pinned,
+    bool? isTemplate,
+  }) async {
+    final result = await _worker('update_outline_page', {
+      'documentId': documentId,
+      'pageId': pageId,
+      'title': ?title,
+      'icon': ?icon,
+      if (clearCover) 'coverJson': null else 'coverJson': ?coverJson,
+      'contentMarkdown': ?contentMarkdown,
+      'pinned': ?pinned,
+      'isTemplate': ?isTemplate,
+    });
+    return (
+      updatedAt: readInt(result['updatedAt']),
+      wordCount: readInt(result['wordCount']),
+      excerpt: readString(result['excerpt']),
+    );
+  }
+
   ({String? parentId, String sortKey, int updatedAt}) moveOutlinePage(
     String documentId,
     String pageId, {
@@ -1781,6 +1815,18 @@ class MeowoRepository {
     }),
   );
 
+  Future<OutlinePage> duplicateOutlinePageAsync(
+    String documentId,
+    String pageId, {
+    bool includeChildren = true,
+  }) async => OutlinePage.fromJson(
+    await _worker('duplicate_outline_page', {
+      'documentId': documentId,
+      'pageId': pageId,
+      'includeChildren': includeChildren,
+    }),
+  );
+
   void trashOutlinePage(String documentId, String pageId) {
     _call('trash_outline_page', {'documentId': documentId, 'pageId': pageId});
   }
@@ -1794,6 +1840,13 @@ class MeowoRepository {
 
   void purgeOutlinePage(String documentId, String pageId) {
     _call('purge_outline_page', {'documentId': documentId, 'pageId': pageId});
+  }
+
+  Future<void> purgeOutlinePageAsync(String documentId, String pageId) async {
+    await _worker('purge_outline_page', {
+      'documentId': documentId,
+      'pageId': pageId,
+    });
   }
 
   int? archiveOutlinePage(
@@ -1836,6 +1889,18 @@ class MeowoRepository {
     }),
   );
 
+  Future<OutlineExportTreeResult> exportOutlineMarkdownTreeAsync(
+    String documentId,
+    String targetDir, {
+    bool overwrite = false,
+  }) async => OutlineExportTreeResult.fromJson(
+    await _worker('export_outline_markdown_tree', {
+      'documentId': documentId,
+      'targetDir': targetDir,
+      'overwrite': overwrite,
+    }),
+  );
+
   OutlineImportTreeResult importOutlineMarkdownTree(
     String sourceDir, {
     String? documentId,
@@ -1843,6 +1908,20 @@ class MeowoRepository {
     String? title,
   }) => OutlineImportTreeResult.fromJson(
     _call('import_outline_markdown_tree', {
+      'sourceDir': sourceDir,
+      if (documentId != null && documentId.isNotEmpty) 'documentId': documentId,
+      if (folderId != null && folderId.isNotEmpty) 'folderId': folderId,
+      if (title != null && title.isNotEmpty) 'title': title,
+    }),
+  );
+
+  Future<OutlineImportTreeResult> importOutlineMarkdownTreeAsync(
+    String sourceDir, {
+    String? documentId,
+    String? folderId,
+    String? title,
+  }) async => OutlineImportTreeResult.fromJson(
+    await _worker('import_outline_markdown_tree', {
       'sourceDir': sourceDir,
       if (documentId != null && documentId.isNotEmpty) 'documentId': documentId,
       if (folderId != null && folderId.isNotEmpty) 'folderId': folderId,

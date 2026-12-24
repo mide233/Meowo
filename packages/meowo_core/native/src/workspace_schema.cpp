@@ -287,10 +287,13 @@ CREATE TABLE outline_pages (
   updated_at       INTEGER NOT NULL,
   hlc              TEXT NOT NULL,
   local_seq        INTEGER NOT NULL DEFAULT 0,
-  deleted_at       INTEGER
+  deleted_at       INTEGER,
+  word_count       INTEGER NOT NULL DEFAULT -1,
+  excerpt          TEXT NOT NULL DEFAULT ''
 );
-CREATE INDEX outline_pages_doc_tree_idx ON outline_pages(document_id, deleted_at, trashed_at, is_template, parent_id, sort_key);
-CREATE INDEX outline_pages_sync_idx     ON outline_pages(local_seq);
+CREATE INDEX outline_pages_doc_tree_idx   ON outline_pages(document_id, deleted_at, trashed_at, is_template, parent_id, sort_key);
+CREATE INDEX outline_pages_doc_parent_idx ON outline_pages(document_id, parent_id, sort_key) WHERE deleted_at IS NULL;
+CREATE INDEX outline_pages_sync_idx       ON outline_pages(local_seq);
 
 CREATE TABLE outline_page_blobs (
   page_id     TEXT NOT NULL REFERENCES outline_pages(id) ON DELETE CASCADE,
@@ -643,10 +646,13 @@ CREATE TABLE IF NOT EXISTS outline_pages (
   updated_at       INTEGER NOT NULL,
   hlc              TEXT NOT NULL,
   local_seq        INTEGER NOT NULL DEFAULT 0,
-  deleted_at       INTEGER
+  deleted_at       INTEGER,
+  word_count       INTEGER NOT NULL DEFAULT -1,
+  excerpt          TEXT NOT NULL DEFAULT ''
 );
-CREATE INDEX IF NOT EXISTS outline_pages_doc_tree_idx ON outline_pages(document_id, deleted_at, trashed_at, is_template, parent_id, sort_key);
-CREATE INDEX IF NOT EXISTS outline_pages_sync_idx     ON outline_pages(local_seq);
+CREATE INDEX IF NOT EXISTS outline_pages_doc_tree_idx   ON outline_pages(document_id, deleted_at, trashed_at, is_template, parent_id, sort_key);
+CREATE INDEX IF NOT EXISTS outline_pages_doc_parent_idx ON outline_pages(document_id, parent_id, sort_key) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS outline_pages_sync_idx       ON outline_pages(local_seq);
 
 CREATE TABLE IF NOT EXISTS outline_page_blobs (
   page_id     TEXT NOT NULL REFERENCES outline_pages(id) ON DELETE CASCADE,
@@ -687,7 +693,66 @@ CREATE INDEX embedded_tasks_open_idx ON embedded_tasks(completed, updated_at DES
 )SQL");
 
     ensure_workspace_vnext_additive_columns(db);
-    rebuild_all_derived_indexes(db);
+    // Only repopulate wikilinks & embedded_tasks (recreated above with wider
+    // CHECK constraints); leave search_fts untouched so big books stay fast.
+    if (!table_exists(db, "search_fts")) {
+      rebuild_all_derived_indexes(db);
+    } else {
+      {
+        Statement stmt(
+            db,
+            "SELECT e.id, e.document_id, p.page_index, e.plain_text, "
+            "e.updated_at FROM elements e "
+            "JOIN pages p ON p.id = e.page_id "
+            "JOIN documents d ON d.id = e.document_id "
+            "WHERE d.deleted_at IS NULL AND p.deleted_at IS NULL "
+            "  AND e.deleted_at IS NULL AND e.kind = 'text' "
+            "  AND e.plain_text != '';");
+        while (stmt.step_row()) {
+          const std::string eid = stmt.column_text(0);
+          const std::string did = stmt.column_text(1);
+          const int idx = stmt.column_int(2);
+          const std::string txt = stmt.column_text(3);
+          const int64_t upd = stmt.column_int64(4);
+          sync_wikilinks_for_source(db, "element_text", eid, did, txt);
+          sync_embedded_tasks_for_source(db, "element_text", eid, did, idx, txt,
+                                         upd);
+        }
+      }
+      {
+        Statement stmt(
+            db,
+            "SELECT a.id, a.document_id, a.note_markdown "
+            "FROM epub_annotations a JOIN documents d ON d.id = a.document_id "
+            "WHERE d.deleted_at IS NULL AND a.deleted_at IS NULL "
+            "  AND a.note_markdown != '';");
+        while (stmt.step_row()) {
+          sync_wikilinks_for_source(db, "epub_ann", stmt.column_text(0),
+                                    stmt.column_text(1), stmt.column_text(2));
+        }
+      }
+      {
+        Statement stmt(
+            db,
+            "SELECT id, basic_markdown, detail_markdown, updated_at FROM memos "
+            "WHERE deleted_at IS NULL;");
+        while (stmt.step_row()) {
+          const std::string mid = stmt.column_text(0);
+          std::string combined = stmt.column_text(1);
+          const std::string detail = stmt.column_text(2);
+          if (!detail.empty()) {
+            if (!combined.empty()) combined.push_back('\n');
+            combined.append(detail);
+          }
+          if (!combined.empty()) {
+            sync_wikilinks_for_source(db, "memo", mid, std::nullopt, combined);
+            sync_embedded_tasks_for_source(db, "memo", mid, std::nullopt,
+                                           std::nullopt, combined,
+                                           stmt.column_int64(3));
+          }
+        }
+      }
+    }
     db.pragma("PRAGMA user_version = " + std::to_string(kWorkspaceSchemaVNext) +
               ";");
     Statement fk(db, "PRAGMA foreign_key_check;");
@@ -724,6 +789,22 @@ void ensure_workspace_vnext_additive_columns(Database& db) {
   db.exec(
       "CREATE INDEX IF NOT EXISTS memos_created_desc_idx "
       "ON memos(deleted_at, created_at DESC, id DESC);");
+  if (table_exists(db, "outline_pages")) {
+    db.exec(
+        "CREATE INDEX IF NOT EXISTS outline_pages_doc_parent_idx "
+        "ON outline_pages(document_id, parent_id, sort_key) "
+        "WHERE deleted_at IS NULL;");
+    if (!table_has_column(db, "outline_pages", "word_count")) {
+      db.exec(
+          "ALTER TABLE outline_pages ADD COLUMN word_count INTEGER NOT NULL "
+          "DEFAULT -1;");
+    }
+    if (!table_has_column(db, "outline_pages", "excerpt")) {
+      db.exec(
+          "ALTER TABLE outline_pages ADD COLUMN excerpt TEXT NOT NULL "
+          "DEFAULT '';");
+    }
+  }
 }
 
 SyncMetaState load_sync_meta(Database& db, bool read_only) {

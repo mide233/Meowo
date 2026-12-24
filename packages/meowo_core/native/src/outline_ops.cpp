@@ -600,9 +600,28 @@ std::string blob_kind_for_mime(std::string_view mime) {
 bool make_outline_snippet(std::string_view hay, std::string_view needle,
                           std::string& before, std::string& match,
                           std::string& after) {
-  const std::string h_low = fold_ascii_lower(hay);
-  const std::string n_low = fold_ascii_lower(needle);
-  const size_t pos = h_low.find(n_low);
+  if (needle.empty() || needle.size() > hay.size()) return false;
+  auto ascii_lower_byte = [](char c) -> unsigned char {
+    return (c >= 'A' && c <= 'Z') ? static_cast<unsigned char>(c - 'A' + 'a')
+                                  : static_cast<unsigned char>(c);
+  };
+  size_t pos = std::string::npos;
+  const size_t limit = hay.size() - needle.size();
+  const unsigned char first = ascii_lower_byte(needle[0]);
+  for (size_t i = 0; i <= limit; ++i) {
+    if (ascii_lower_byte(hay[i]) != first) continue;
+    bool ok = true;
+    for (size_t j = 1; j < needle.size(); ++j) {
+      if (ascii_lower_byte(hay[i + j]) != ascii_lower_byte(needle[j])) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) {
+      pos = i;
+      break;
+    }
+  }
   if (pos == std::string::npos) return false;
   size_t b_start = (pos > 36) ? (pos - 36) : 0;
   while (b_start < pos &&
@@ -694,11 +713,24 @@ json Workspace::list_outline_pages(const json& request) {
   const bool inc_templates =
       optional_bool_field(request, "includeTemplates", false);
 
-  std::string sql =
-      "SELECT id, document_id, parent_id, sort_key, title, icon, cover_json, "
-      "content_markdown, pinned, is_template, archived_at, trashed_at, "
-      "created_at, updated_at "
-      "FROM outline_pages WHERE document_id = ? AND deleted_at IS NULL";
+  const bool has_summary_cols =
+      table_has_column(*db_, "outline_pages", "word_count") &&
+      table_has_column(*db_, "outline_pages", "excerpt");
+  std::string sql = has_summary_cols
+                        ? "SELECT id, document_id, parent_id, sort_key, title, "
+                          "icon, cover_json, "
+                          "CASE WHEN word_count < 0 THEN content_markdown "
+                          "ELSE '' END, "
+                          "pinned, is_template, archived_at, trashed_at, "
+                          "created_at, updated_at, word_count, excerpt "
+                          "FROM outline_pages WHERE document_id = ? "
+                          "AND deleted_at IS NULL"
+                        : "SELECT id, document_id, parent_id, sort_key, title, "
+                          "icon, cover_json, content_markdown, pinned, "
+                          "is_template, archived_at, trashed_at, "
+                          "created_at, updated_at "
+                          "FROM outline_pages WHERE document_id = ? "
+                          "AND deleted_at IS NULL";
   if (!inc_trashed) sql += " AND trashed_at IS NULL";
   if (!inc_archived) sql += " AND archived_at IS NULL";
   if (!inc_templates) sql += " AND is_template = 0";
@@ -708,7 +740,15 @@ json Workspace::list_outline_pages(const json& request) {
   stmt.bind_text_static(1, doc_id);
   json items = json::array();
   while (stmt.step_row()) {
-    items.push_back(outline_summary_from_stmt(stmt));
+    json row = outline_summary_from_stmt(stmt);
+    if (has_summary_cols) {
+      const int64_t wc = stmt.column_int64(14);
+      if (wc >= 0) {
+        row["wordCount"] = wc;
+        row["excerpt"] = stmt.column_text(15);
+      }
+    }
+    items.push_back(std::move(row));
   }
   return json{{"items", std::move(items)}};
 }
@@ -766,13 +806,16 @@ json Workspace::create_outline_page(const json& request) {
       *db_, doc_id, parent_id, "", after_id, std::nullopt);
   const int64_t now = now_ms();
   const SyncStamp stamp = next_sync_stamp(*db_, sync_, now);
+  const int wc = count_outline_words(content);
+  const std::string ex = make_outline_excerpt(content);
 
   Statement ins(
       *db_,
       "INSERT INTO outline_pages(id, document_id, parent_id, sort_key, title, "
       "icon, cover_json, content_markdown, pinned, is_template, archived_at, "
-      "trashed_at, created_at, updated_at, hlc, local_seq, deleted_at) "
-      "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, NULL);");
+      "trashed_at, created_at, updated_at, hlc, local_seq, deleted_at, "
+      "word_count, excerpt) "
+      "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, NULL, ?, ?);");
   ins.bind_text_static(1, page_id);
   ins.bind_text_static(2, doc_id);
   ins.bind_text_optional(3, parent_id);
@@ -787,6 +830,8 @@ json Workspace::create_outline_page(const json& request) {
   ins.bind_int64(12, now);
   ins.bind_text_static(13, stamp.hlc);
   ins.bind_int64(14, stamp.local_seq);
+  ins.bind_int(15, wc);
+  ins.bind_text_static(16, ex);
   ins.step_done();
 
   sync_outline_page_blobs(*db_, page_id, doc_id, content, cover_json);
@@ -810,7 +855,7 @@ json Workspace::update_outline_page(const json& request) {
   Statement cur(
       *db_,
       "SELECT title, icon, cover_json, content_markdown, pinned, is_template, "
-      "archived_at, trashed_at "
+      "archived_at, trashed_at, word_count, excerpt "
       "FROM outline_pages "
       "WHERE id = ? AND document_id = ? AND deleted_at IS NULL LIMIT 1;");
   cur.bind_text_static(1, page_id);
@@ -828,7 +873,13 @@ json Workspace::update_outline_page(const json& request) {
   std::optional<int64_t> archived_at;
   if (!cur.is_null(6)) archived_at = cur.column_int64(6);
   const bool trashed = !cur.is_null(7);
+  const int old_wc = cur.column_int(8);
+  const std::string old_ex = cur.column_text(9);
   const bool was_template = is_template;
+  const std::string old_title = title;
+  const std::optional<std::string> old_cover_json = cover_json;
+  const std::string old_content = content;
+  const bool was_active = (!trashed && !was_template);
 
   if (request.contains("title") && request["title"].is_string()) {
     title = validate_outline_title(request["title"].get<std::string>());
@@ -867,13 +918,26 @@ json Workspace::update_outline_page(const json& request) {
     }
   }
 
+  const bool title_changed = (title != old_title);
+  const bool content_changed = (content != old_content);
+  const bool cover_changed = (cover_json != old_cover_json);
+  const bool is_active = (!trashed && !is_template);
+  const bool active_changed = (is_active != was_active);
+  const int wc = (content_changed || old_wc < 0)
+                     ? count_outline_words(content)
+                     : old_wc;
+  const std::string ex = (content_changed || old_wc < 0)
+                             ? make_outline_excerpt(content)
+                             : old_ex;
+
   const int64_t now = now_ms();
   const SyncStamp stamp = next_sync_stamp(*db_, sync_, now);
   Statement upd(
       *db_,
       "UPDATE outline_pages SET title = ?, icon = ?, cover_json = ?, "
       "content_markdown = ?, pinned = ?, is_template = ?, archived_at = ?, "
-      "updated_at = ?, hlc = ?, local_seq = ? WHERE id = ?;");
+      "updated_at = ?, hlc = ?, local_seq = ?, word_count = ?, excerpt = ? "
+      "WHERE id = ?;");
   upd.bind_text_static(1, title);
   upd.bind_text_static(2, icon);
   upd.bind_text_optional(3, cover_json);
@@ -885,12 +949,35 @@ json Workspace::update_outline_page(const json& request) {
   upd.bind_int64(8, now);
   upd.bind_text_static(9, stamp.hlc);
   upd.bind_int64(10, stamp.local_seq);
-  upd.bind_text_static(11, page_id);
+  upd.bind_int(11, wc);
+  upd.bind_text_static(12, ex);
+  upd.bind_text_static(13, page_id);
   upd.step_done();
 
-  sync_outline_page_blobs(*db_, page_id, doc_id, content, cover_json);
-  sync_outline_page_indexes(*db_, page_id, doc_id, title, content,
-                            !trashed && !is_template, now);
+  if (content_changed || cover_changed) {
+    sync_outline_page_blobs(*db_, page_id, doc_id, content, cover_json);
+  }
+  if (title_changed || content_changed || active_changed) {
+    if (!is_active) {
+      delete_fts_row(*db_, "outline_page", page_id);
+      delete_wikilinks_for_source(*db_, "outline_page", page_id);
+      delete_embedded_tasks_for_source(*db_, "outline_page", page_id);
+    } else {
+      std::string combined = title;
+      if (!content.empty()) {
+        if (!combined.empty()) combined.push_back('\n');
+        combined.append(content);
+      }
+      upsert_fts_row(*db_, "outline_page", page_id, doc_id, std::nullopt,
+                     combined);
+      if (content_changed || active_changed) {
+        sync_wikilinks_for_source(*db_, "outline_page", page_id, doc_id,
+                                  content);
+        sync_embedded_tasks_for_source(*db_, "outline_page", page_id, doc_id,
+                                       std::nullopt, content, now);
+      }
+    }
+  }
   if (was_template != is_template) {
     refresh_outline_doc_stats(*db_, sync_, doc_id, now);
   } else {
@@ -909,8 +996,8 @@ json Workspace::update_outline_page(const json& request) {
   return json{
       {"id", page_id},
       {"updatedAt", now},
-      {"wordCount", count_outline_words(content)},
-      {"excerpt", make_outline_excerpt(content)},
+      {"wordCount", wc},
+      {"excerpt", ex},
   };
 }
 
@@ -1406,7 +1493,6 @@ json Workspace::export_outline_markdown_tree(const json& request) {
     std::string id;
     std::string parent_id;
     std::string title;
-    std::string md;
   };
   std::vector<Node> nodes;
   std::unordered_set<std::string> present_ids;
@@ -1414,7 +1500,7 @@ json Workspace::export_outline_markdown_tree(const json& request) {
   {
     Statement stmt(
         *db_,
-        "SELECT id, COALESCE(parent_id, ''), title, content_markdown "
+        "SELECT id, COALESCE(parent_id, ''), title "
         "FROM outline_pages "
         "WHERE document_id = ? AND deleted_at IS NULL AND trashed_at IS NULL "
         "  AND is_template = 0 "
@@ -1423,10 +1509,11 @@ json Workspace::export_outline_markdown_tree(const json& request) {
     while (stmt.step_row()) {
       const std::string id = stmt.column_text(0);
       present_ids.insert(id);
-      nodes.push_back(Node{id, stmt.column_text(1),
-                           stmt.column_text(2), stmt.column_text(3)});
+      nodes.push_back(Node{id, stmt.column_text(1), stmt.column_text(2)});
     }
   }
+  Statement load_md(
+      *db_, "SELECT content_markdown FROM outline_pages WHERE id = ? LIMIT 1;");
   for (size_t idx = 0; idx < nodes.size(); ++idx) {
     const std::string& pid = nodes[idx].parent_id;
     if (!pid.empty() && present_ids.count(pid)) {
@@ -1482,21 +1569,27 @@ json Workspace::export_outline_markdown_tree(const json& request) {
             unique = base + "-" + std::to_string(suffix++);
           }
 
+          // Stream markdown body one page at a time to keep RAM flat.
+          load_md.reset();
+          load_md.bind_text_static(1, n.id);
+          const std::string md =
+              load_md.step_row() ? load_md.column_text(0) : std::string();
+
           // Rewrite meowo-blob:// refs to relative assets/ paths.
           std::string rewritten;
-          rewritten.reserve(n.md.size());
+          rewritten.reserve(md.size());
           size_t pos = 0;
-          while (pos < n.md.size()) {
-            const size_t hit = n.md.find(kBlobScheme, pos);
+          while (pos < md.size()) {
+            const size_t hit = md.find(kBlobScheme, pos);
             if (hit == std::string::npos) {
-              rewritten.append(n.md.data() + pos, n.md.size() - pos);
+              rewritten.append(md.data() + pos, md.size() - pos);
               break;
             }
-            rewritten.append(n.md.data() + pos, hit - pos);
+            rewritten.append(md.data() + pos, hit - pos);
             const size_t sha_start = hit + kBlobScheme.size();
-            if (sha_start + 64 <= n.md.size() &&
-                is_hex64_lower(std::string_view(n.md.data() + sha_start, 64))) {
-              const std::string sha(n.md.data() + sha_start, 64);
+            if (sha_start + 64 <= md.size() &&
+                is_hex64_lower(std::string_view(md.data() + sha_start, 64))) {
+              const std::string sha(md.data() + sha_start, 64);
               rewritten.append(export_blob_to_assets(sha, rel_prefix));
               pos = sha_start + 64;
             } else {
@@ -1701,12 +1794,21 @@ json Workspace::import_outline_markdown_tree(const json& request) {
     return out;
   };
 
+  std::unordered_map<std::string, std::string> last_sort_key_by_parent;
   auto insert_imported_page =
       [&](const std::optional<std::string>& parent_id, const std::string& title,
           const std::string& md) -> std::string {
     const std::string pid = new_uuidv7();
-    const std::string sk = compute_outline_sibling_sort_key(
-        *db_, doc_id, parent_id, "", std::nullopt, std::nullopt);
+    const std::string pkey = parent_id.value_or("");
+    std::string sk;
+    auto sk_it = last_sort_key_by_parent.find(pkey);
+    if (sk_it == last_sort_key_by_parent.end()) {
+      sk = compute_outline_sibling_sort_key(
+          *db_, doc_id, parent_id, "", std::nullopt, std::nullopt);
+    } else {
+      sk = frac_index::after(sk_it->second);
+    }
+    last_sort_key_by_parent[pkey] = sk;
     const int64_t now = now_ms();
     const SyncStamp stamp = next_sync_stamp(*db_, sync_, now);
     const std::string clean_title = validate_outline_title(title);
@@ -1715,12 +1817,15 @@ json Workspace::import_outline_markdown_tree(const json& request) {
                       "Imported markdown exceeds 2 MiB limit");
     }
     const std::string& clean_md = md;
+    const int wc = count_outline_words(clean_md);
+    const std::string ex = make_outline_excerpt(clean_md);
     Statement ins(
         *db_,
         "INSERT INTO outline_pages(id, document_id, parent_id, sort_key, title, "
         "icon, cover_json, content_markdown, pinned, is_template, archived_at, "
-        "trashed_at, created_at, updated_at, hlc, local_seq, deleted_at) "
-        "VALUES(?, ?, ?, ?, ?, '', NULL, ?, 0, 0, NULL, NULL, ?, ?, ?, ?, NULL);");
+        "trashed_at, created_at, updated_at, hlc, local_seq, deleted_at, "
+        "word_count, excerpt) "
+        "VALUES(?, ?, ?, ?, ?, '', NULL, ?, 0, 0, NULL, NULL, ?, ?, ?, ?, NULL, ?, ?);");
     ins.bind_text_static(1, pid);
     ins.bind_text_static(2, doc_id);
     ins.bind_text_optional(3, parent_id);
@@ -1731,6 +1836,8 @@ json Workspace::import_outline_markdown_tree(const json& request) {
     ins.bind_int64(8, now);
     ins.bind_text_static(9, stamp.hlc);
     ins.bind_int64(10, stamp.local_seq);
+    ins.bind_int(11, wc);
+    ins.bind_text_static(12, ex);
     ins.step_done();
     sync_outline_page_blobs(*db_, pid, doc_id, clean_md, std::nullopt);
     sync_outline_page_indexes(*db_, pid, doc_id, clean_title, clean_md, true,

@@ -847,32 +847,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
   ) {
     final b = widget.block;
     final ctrl = widget.controller;
-    Widget imageWidget;
-    if (b.url.startsWith('meowo-blob://')) {
-      final sha = b.url.substring('meowo-blob://'.length);
-      final cached = ctrl.cachedBlobFilePath(sha);
-      if (cached != null) {
-        imageWidget = Image(
-          image: FileImage(File(cached)),
-          fit: BoxFit.contain,
-          errorBuilder: (_, _, _) => const Icon(Icons.broken_image_outlined, size: 42),
-        );
-      } else {
-        ctrl.resolveBlobFilePath(sha);
-        imageWidget = const SizedBox(
-          height: 140,
-          child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
-        );
-      }
-    } else if (b.url.isNotEmpty && File(b.url).existsSync()) {
-      imageWidget = Image(image: FileImage(File(b.url)), fit: BoxFit.contain);
-    } else {
-      imageWidget = const SizedBox(
-        height: 120,
-        child: Center(child: Icon(Icons.image_outlined, size: 42)),
-      );
-    }
-
+    final dpr = MediaQuery.devicePixelRatioOf(context);
     final align = switch (b.imageAlign) {
       'left' => Alignment.centerLeft,
       'right' => Alignment.centerRight,
@@ -883,6 +858,59 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
       builder: (context, constraints) {
         final maxW = (constraints.maxWidth * b.imageWidth.maxFraction)
             .clamp(140.0, constraints.maxWidth);
+        final cacheW = (maxW * dpr).round().clamp(256, 2048);
+        Widget imageWidget;
+        String? lightboxPath;
+        if (b.url.startsWith('meowo-blob://')) {
+          final sha = b.url.substring('meowo-blob://'.length);
+          final cached = ctrl.cachedBlobFilePath(sha);
+          if (cached != null) {
+            lightboxPath = cached;
+            imageWidget = Image(
+              image: ResizeImage.resizeIfNeeded(
+                cacheW,
+                null,
+                FileImage(File(cached)),
+              ),
+              fit: BoxFit.contain,
+              errorBuilder: (_, _, _) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  ctrl.evictCachedBlob(sha);
+                });
+                return const Icon(Icons.broken_image_outlined, size: 42);
+              },
+            );
+          } else {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              ctrl.resolveBlobFilePath(
+                sha,
+                mime: b.metaMime,
+                fileName: b.metaName,
+              );
+            });
+            imageWidget = const SizedBox(
+              height: 140,
+              child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+            );
+          }
+        } else if (b.url.isNotEmpty) {
+          lightboxPath = b.url;
+          imageWidget = Image(
+            image: ResizeImage.resizeIfNeeded(
+              cacheW,
+              null,
+              FileImage(File(b.url)),
+            ),
+            fit: BoxFit.contain,
+            errorBuilder: (_, _, _) =>
+                const Icon(Icons.broken_image_outlined, size: 42),
+          );
+        } else {
+          imageWidget = const SizedBox(
+            height: 120,
+            child: Center(child: Icon(Icons.image_outlined, size: 42)),
+          );
+        }
         return Align(
           alignment: align,
           child: SizedBox(
@@ -891,15 +919,11 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 GestureDetector(
-                  onTap: () {
-                    if (b.url.startsWith('meowo-blob://')) {
-                      final sha = b.url.substring('meowo-blob://'.length);
-                      final p = ctrl.cachedBlobFilePath(sha);
-                      if (p != null) _showLightbox(context, p);
-                    }
-                  },
+                  onTap: lightboxPath == null
+                      ? null
+                      : () => _showLightbox(context, lightboxPath!),
                   child: ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(MeowoRadius.sm),
                     child: imageWidget,
                   ),
                 ),
@@ -998,7 +1022,17 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
           children: [
             InteractiveViewer(
               maxScale: 5.0,
-              child: Center(child: Image.file(File(filePath))),
+              child: Center(
+                child: Image.file(
+                  File(filePath),
+                  cacheWidth: 2048,
+                  errorBuilder: (_, _, _) => const Icon(
+                    Icons.broken_image_outlined,
+                    size: 48,
+                    color: Colors.white54,
+                  ),
+                ),
+              ),
             ),
             Positioned(
               right: 8,

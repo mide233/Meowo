@@ -34,10 +34,15 @@ extension OutlineControllerEditing on OutlineController {
         timestamp: DateTime.now().millisecondsSinceEpoch,
       ),
     );
+    if (_redoStack.length > 100) _redoStack.removeAt(0);
     final prev = _undoStack.removeLast();
     _blocks = List<OutlineBlock>.from(prev.blocks);
     _title = prev.title;
     _bufferVersion++;
+    _invalidateBlockCaches();
+    _bumpHeadings();
+    _bumpTree();
+    wordCountNotifier.value++;
     _slashTrigger = null;
     _wikiTrigger = null;
     _markDirty();
@@ -54,10 +59,15 @@ extension OutlineControllerEditing on OutlineController {
         timestamp: DateTime.now().millisecondsSinceEpoch,
       ),
     );
+    if (_undoStack.length > 100) _undoStack.removeAt(0);
     final next = _redoStack.removeLast();
     _blocks = List<OutlineBlock>.from(next.blocks);
     _title = next.title;
     _bufferVersion++;
+    _invalidateBlockCaches();
+    _bumpHeadings();
+    _bumpTree();
+    wordCountNotifier.value++;
     _slashTrigger = null;
     _wikiTrigger = null;
     _markDirty();
@@ -79,6 +89,7 @@ extension OutlineControllerEditing on OutlineController {
         for (final p in _allPages)
           if (p.id == active.id) p.copyWith(title: next) else p,
       ];
+      _bumpTree();
     }
     _markDirty();
     _notify();
@@ -123,6 +134,9 @@ extension OutlineControllerEditing on OutlineController {
         _focusedBlockId = transformed.id;
         _pendingFocusOffset = transformed.text.length;
         _bufferVersion++;
+        _invalidateBlockCaches();
+        if (transformed.kind.isHeading) _bumpHeadings();
+        _scheduleWordCountBump();
         _slashTrigger = null;
         _wikiTrigger = null;
         _markDirty();
@@ -135,12 +149,29 @@ extension OutlineControllerEditing on OutlineController {
       _updateTriggers(index, text, cursorOffset);
       return;
     }
+    final prevStatus = _saveStatus;
+    final prevCanUndo = canUndo;
+    final prevCanRedo = canRedo;
+    final hadOverlay = _slashTrigger != null || _wikiTrigger != null;
+
     _pushUndo('edit-${cur.id}');
     _blocks[index] = cur.copyWith(text: text);
+    _invalidateBlockCaches();
+    if (cur.kind.isHeading) _bumpHeadings();
+    _scheduleWordCountBump();
     _updateTriggers(index, text, cursorOffset);
     _markDirty();
     if (_findOpen) _recomputeFindMatches();
-    _notify();
+
+    final hasOverlay = _slashTrigger != null || _wikiTrigger != null;
+    final needsFullNotify =
+        _findOpen ||
+        hadOverlay ||
+        hasOverlay ||
+        prevStatus != _saveStatus ||
+        prevCanUndo != canUndo ||
+        prevCanRedo != canRedo;
+    if (needsFullNotify) _notify();
   }
 
   OutlineBlock? _tryMarkdownInputRule(OutlineBlock cur, String text) {
@@ -416,7 +447,8 @@ extension OutlineControllerEditing on OutlineController {
   }) {
     if (readOnly || index < 0 || index >= _blocks.length) return;
     final cur = _blocks[index];
-    _pushUndo(null);
+    final onlyCaption = width == null && align == null && caption != null;
+    _pushUndo(onlyCaption ? 'img-caption-${cur.id}' : null);
     _blocks[index] = cur.copyWith(
       imageWidth: width ?? cur.imageWidth,
       imageAlign: align ?? cur.imageAlign,

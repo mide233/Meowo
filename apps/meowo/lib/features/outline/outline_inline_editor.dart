@@ -11,12 +11,15 @@ class OutlineTextEditingController extends TextEditingController {
 
   String _highlightQuery = '';
   bool _isActiveFindBlock = false;
+  TextSpan? _cachedSpan;
+  Object? _cachedKey;
 
   void setFindHighlight(String query, {bool isActiveBlock = false}) {
     final q = query.trim();
     if (_highlightQuery == q && _isActiveFindBlock == isActiveBlock) return;
     _highlightQuery = q;
     _isActiveFindBlock = isActiveBlock;
+    _cachedKey = null;
     notifyListeners();
   }
 
@@ -46,9 +49,22 @@ class OutlineTextEditingController extends TextEditingController {
     final raw = text;
     if (raw.isEmpty) return TextSpan(style: base, text: '');
 
-    final children = <InlineSpan>[];
     final composingValid =
         withComposing && value.composing.isValid && !value.composing.isCollapsed;
+    final key = (
+      raw,
+      composingValid ? value.composing : TextRange.empty,
+      _highlightQuery,
+      _isActiveFindBlock,
+      base,
+      scheme.brightness,
+      scheme.primary,
+    );
+    if (_cachedSpan != null && _cachedKey == key) {
+      return _cachedSpan!;
+    }
+
+    final children = <InlineSpan>[];
     if (composingValid) {
       final cStart = value.composing.start.clamp(0, raw.length);
       final cEnd = value.composing.end.clamp(cStart, raw.length);
@@ -78,11 +94,17 @@ class OutlineTextEditingController extends TextEditingController {
           scheme,
         );
       }
-      return TextSpan(style: base, children: children);
+      final res = TextSpan(style: base, children: children);
+      _cachedKey = key;
+      _cachedSpan = res;
+      return res;
     }
 
     _appendStyledRange(children, raw, base, markerStyle, scheme);
-    return TextSpan(style: base, children: children);
+    final res = TextSpan(style: base, children: children);
+    _cachedKey = key;
+    _cachedSpan = res;
+    return res;
   }
 
   void _appendStyledRange(
@@ -302,13 +324,12 @@ class OutlineInlineDisplay extends StatefulWidget {
 
 class _OutlineInlineDisplayState extends State<OutlineInlineDisplay> {
   final List<TapGestureRecognizer> _recognizers = [];
+  List<InlineSpan>? _cachedSpans;
+  Object? _cachedKey;
 
   @override
   void dispose() {
-    for (final r in _recognizers) {
-      r.dispose();
-    }
-    _recognizers.clear();
+    _resetRecognizers();
     super.dispose();
   }
 
@@ -321,10 +342,14 @@ class _OutlineInlineDisplayState extends State<OutlineInlineDisplay> {
 
   @override
   Widget build(BuildContext context) {
-    _resetRecognizers();
     final scheme = Theme.of(context).colorScheme;
     final raw = widget.text;
     if (raw.isEmpty) {
+      if (_cachedSpans != null) {
+        _resetRecognizers();
+        _cachedSpans = null;
+        _cachedKey = null;
+      }
       if (widget.placeholder.isEmpty) return const SizedBox(height: 22);
       return Text(
         widget.placeholder,
@@ -336,6 +361,20 @@ class _OutlineInlineDisplayState extends State<OutlineInlineDisplay> {
 
     final base = widget.style;
     final q = widget.highlightQuery.trim();
+    final key = (
+      raw,
+      base,
+      q,
+      widget.isActiveFindBlock,
+      scheme.brightness,
+      scheme.primary,
+      widget.onWikiLinkTap != null,
+      widget.onLinkTap != null,
+    );
+    if (_cachedSpans != null && _cachedKey == key) {
+      return Text.rich(TextSpan(style: base, children: _cachedSpans));
+    }
+    _resetRecognizers();
     final spans = <InlineSpan>[];
     var cursor = 0;
 
@@ -442,6 +481,8 @@ class _OutlineInlineDisplayState extends State<OutlineInlineDisplay> {
     if (cursor < raw.length) {
       pushStyled(raw.substring(cursor), base);
     }
+    _cachedKey = key;
+    _cachedSpans = spans;
     return Text.rich(TextSpan(style: base, children: spans));
   }
 }

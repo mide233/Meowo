@@ -77,8 +77,6 @@ class _OutlinePageHeaderState extends State<OutlinePageHeader> {
     final l10n = context.l10n;
     final cover = page.cover;
     final readOnly = ctrl.readOnly || ctrl.readMode;
-    final words = ctrl.wordCount;
-    final mins = (words / 260).ceil().clamp(1, 999);
     final isEmptyPage = ctrl.blocks.isEmpty ||
         (ctrl.blocks.length == 1 && ctrl.blocks.first.text.isEmpty);
 
@@ -181,12 +179,19 @@ class _OutlinePageHeaderState extends State<OutlinePageHeader> {
                         ),
                       ],
                     ),
-                  Text(
-                    l10n.outlineWordReadStats(words, mins),
-                    style: MeowoType.captionStyle(
-                      scheme.onSurfaceVariant,
-                      tabularFigures: true,
-                    ),
+                  ValueListenableBuilder<int>(
+                    valueListenable: ctrl.wordCountNotifier,
+                    builder: (context, _, _) {
+                      final w = ctrl.wordCount;
+                      final m = (w / 260).ceil().clamp(1, 999);
+                      return Text(
+                        l10n.outlineWordReadStats(w, m),
+                        style: MeowoType.captionStyle(
+                          scheme.onSurfaceVariant,
+                          tabularFigures: true,
+                        ),
+                      );
+                    },
                   ),
                   if (page.isTemplate)
                     Container(
@@ -218,6 +223,10 @@ class _OutlinePageHeaderState extends State<OutlinePageHeader> {
     final scheme = Theme.of(context).colorScheme;
     final ctrl = widget.controller;
     final l10n = context.l10n;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final cacheW = (MediaQuery.sizeOf(context).width * dpr)
+        .round()
+        .clamp(400, 1600);
     Widget bg;
     if (cover.type == OutlineCoverType.gradient) {
       final colors = OutlineCover.gradientColorsFor(cover.value) ??
@@ -231,13 +240,23 @@ class _OutlinePageHeaderState extends State<OutlinePageHeader> {
       final local = ctrl.cachedBlobFilePath(cover.value);
       if (local != null) {
         bg = Image(
-          image: FileImage(File(local)),
+          image: ResizeImage.resizeIfNeeded(
+            cacheW,
+            null,
+            FileImage(File(local)),
+          ),
           fit: BoxFit.cover,
-          errorBuilder: (_, _, _) =>
-              ColoredBox(color: MeowoSurface.insetColor(scheme)),
+          errorBuilder: (_, _, _) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              ctrl.evictCachedBlob(cover.value);
+            });
+            return ColoredBox(color: MeowoSurface.insetColor(scheme));
+          },
         );
       } else {
-        ctrl.resolveBlobFilePath(cover.value);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          ctrl.resolveBlobFilePath(cover.value);
+        });
         bg = ColoredBox(color: MeowoSurface.insetColor(scheme));
       }
     }

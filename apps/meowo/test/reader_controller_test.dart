@@ -872,6 +872,19 @@ class _FakeRepository implements MeowoRepository {
   }) => throw UnimplementedError();
 
   @override
+  Future<({int updatedAt, int wordCount, String excerpt})> updateOutlinePageAsync(
+    String documentId,
+    String pageId, {
+    String? title,
+    String? icon,
+    String? coverJson,
+    bool clearCover = false,
+    String? contentMarkdown,
+    bool? pinned,
+    bool? isTemplate,
+  }) => throw UnimplementedError();
+
+  @override
   ({String? parentId, String sortKey, int updatedAt}) moveOutlinePage(
     String documentId,
     String pageId, {
@@ -888,6 +901,13 @@ class _FakeRepository implements MeowoRepository {
   }) => throw UnimplementedError();
 
   @override
+  Future<OutlinePage> duplicateOutlinePageAsync(
+    String documentId,
+    String pageId, {
+    bool includeChildren = true,
+  }) => throw UnimplementedError();
+
+  @override
   void trashOutlinePage(String documentId, String pageId) {}
 
   @override
@@ -895,6 +915,9 @@ class _FakeRepository implements MeowoRepository {
 
   @override
   void purgeOutlinePage(String documentId, String pageId) {}
+
+  @override
+  Future<void> purgeOutlinePageAsync(String documentId, String pageId) async {}
 
   @override
   int? archiveOutlinePage(
@@ -918,7 +941,22 @@ class _FakeRepository implements MeowoRepository {
   }) => throw UnimplementedError();
 
   @override
+  Future<OutlineExportTreeResult> exportOutlineMarkdownTreeAsync(
+    String documentId,
+    String targetDir, {
+    bool overwrite = false,
+  }) => throw UnimplementedError();
+
+  @override
   OutlineImportTreeResult importOutlineMarkdownTree(
+    String sourceDir, {
+    String? documentId,
+    String? folderId,
+    String? title,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<OutlineImportTreeResult> importOutlineMarkdownTreeAsync(
     String sourceDir, {
     String? documentId,
     String? folderId,

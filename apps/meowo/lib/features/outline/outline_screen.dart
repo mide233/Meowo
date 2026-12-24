@@ -368,7 +368,11 @@ class OutlineScreenState extends State<OutlineScreen> {
   Future<void> _openAttachment(String url, String name, String mime) async {
     if (!url.startsWith('meowo-blob://')) return;
     final sha = url.substring('meowo-blob://'.length);
-    final path = await ctrl.resolveBlobFilePath(sha);
+    final path = await ctrl.resolveBlobFilePath(
+      sha,
+      mime: mime,
+      fileName: name,
+    );
     if (path == null || !mounted) return;
     await openFileWithSystem(path: path, mime: mime);
   }
@@ -411,7 +415,7 @@ class OutlineScreenState extends State<OutlineScreen> {
         }
         return;
       }
-      ctrl.repository.exportDocument(
+      await ctrl.repository.exportDocument(
         ctrl.documentId,
         dest.filePath,
         overwrite: true,
@@ -446,7 +450,7 @@ class OutlineScreenState extends State<OutlineScreen> {
         }
         return;
       }
-      ctrl.repository.exportMarkdown(
+      await ctrl.repository.exportMarkdown(
         ctrl.documentId,
         dest.filePath,
         overwrite: true,
@@ -476,7 +480,7 @@ class OutlineScreenState extends State<OutlineScreen> {
         }
         return;
       }
-      final res = ctrl.repository.exportOutlineMarkdownTree(
+      final res = await ctrl.repository.exportOutlineMarkdownTreeAsync(
         ctrl.documentId,
         dir,
         overwrite: true,
@@ -507,7 +511,7 @@ class OutlineScreenState extends State<OutlineScreen> {
         }
         return;
       }
-      final res = ctrl.repository.importOutlineMarkdownTree(
+      final res = await ctrl.repository.importOutlineMarkdownTreeAsync(
         dir,
         documentId: ctrl.documentId,
       );
@@ -1522,21 +1526,23 @@ class OutlineScreenState extends State<OutlineScreen> {
                   final b = blocks[i];
                   return KeyedSubtree(
                     key: ValueKey('outline-block-${b.id}'),
-                    child: OutlineBlockRow(
-                      index: i,
-                      block: b,
-                      orderedNumber: orderedNumbers[i],
-                      controller: ctrl,
-                      isFocused: ctrl.focusedBlockId == b.id,
-                      isActiveFind: activeFindBlockIdx == i,
-                      onWikiLinkTap: (t) => unawaited(_handleWikiLinkTap(t)),
-                      onLinkTap: (u) => unawaited(_handleLinkTap(u)),
-                      onOpenPage: (id) => unawaited(ctrl.selectPage(id)),
-                      onOpenAttachment: (u, n, m) =>
-                          unawaited(_openAttachment(u, n, m)),
-                      onCopyFeedback: () =>
-                          showPlainSnackBar(context, l10n.outlineCodeCopied),
-                      onActiveControllerChanged: (tc) => _activeTextCtrl = tc,
+                    child: RepaintBoundary(
+                      child: OutlineBlockRow(
+                        index: i,
+                        block: b,
+                        orderedNumber: orderedNumbers[i],
+                        controller: ctrl,
+                        isFocused: ctrl.focusedBlockId == b.id,
+                        isActiveFind: activeFindBlockIdx == i,
+                        onWikiLinkTap: (t) => unawaited(_handleWikiLinkTap(t)),
+                        onLinkTap: (u) => unawaited(_handleLinkTap(u)),
+                        onOpenPage: (id) => unawaited(ctrl.selectPage(id)),
+                        onOpenAttachment: (u, n, m) =>
+                            unawaited(_openAttachment(u, n, m)),
+                        onCopyFeedback: () =>
+                            showPlainSnackBar(context, l10n.outlineCodeCopied),
+                        onActiveControllerChanged: (tc) => _activeTextCtrl = tc,
+                      ),
                     ),
                   );
                 },

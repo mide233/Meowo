@@ -103,26 +103,86 @@ class OutlineController extends ChangeNotifier {
   String? _loadError;
   String? get loadError => _loadError;
 
+  // Granular notifiers so typing never forces sidebar/TOC/backlinks rebuilds.
+  final ValueNotifier<int> treeNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<int> headingsNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<int> backlinksNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<int> wordCountNotifier = ValueNotifier<int>(0);
+  Timer? _wordCountTimer;
+
+  // Cached tree-derived lists (invalidated on _allPages / activePage change).
   List<OutlinePageSummary> _allPages = const [];
   List<OutlinePageSummary> get allPages => _allPages;
+  List<OutlinePageSummary>? _cachedActivePages;
+  List<OutlineTreeNode>? _cachedActiveTree;
+  List<OutlinePageSummary>? _cachedPinnedPages;
+  List<OutlinePageSummary>? _cachedTemplatePages;
+  List<OutlinePageSummary>? _cachedArchivedPages;
+  List<OutlinePageSummary>? _cachedTrashedPages;
+  List<OutlinePageSummary>? _cachedBreadcrumbs;
+  String? _cachedBreadcrumbsPageId;
 
-  List<OutlinePageSummary> get activePages =>
+  // Cached block-derived lists (invalidated on _blocks change).
+  List<OutlineHeadingAnchor>? _cachedHeadings;
+  int? _cachedWordCount;
+
+  void _invalidateTreeCaches() {
+    _cachedActivePages = null;
+    _cachedActiveTree = null;
+    _cachedPinnedPages = null;
+    _cachedTemplatePages = null;
+    _cachedArchivedPages = null;
+    _cachedTrashedPages = null;
+    _cachedBreadcrumbs = null;
+    _cachedBreadcrumbsPageId = null;
+  }
+
+  void _invalidateBlockCaches() {
+    _cachedHeadings = null;
+    _cachedWordCount = null;
+  }
+
+  void _bumpTree() {
+    _invalidateTreeCaches();
+    if (!_disposed) treeNotifier.value++;
+  }
+
+  void _bumpHeadings() {
+    _cachedHeadings = null;
+    if (!_disposed) headingsNotifier.value++;
+  }
+
+  void _bumpBacklinks() {
+    if (!_disposed) backlinksNotifier.value++;
+  }
+
+  void _scheduleWordCountBump() {
+    _wordCountTimer?.cancel();
+    _wordCountTimer = Timer(const Duration(milliseconds: 250), () {
+      if (!_disposed) wordCountNotifier.value++;
+    });
+  }
+
+  List<OutlinePageSummary> get activePages => _cachedActivePages ??=
       _allPages.where((p) => p.isActive).toList(growable: false);
 
-  List<OutlineTreeNode> get activeTree => buildOutlineTree(activePages);
+  List<OutlineTreeNode> get activeTree =>
+      _cachedActiveTree ??= buildOutlineTree(activePages);
 
-  List<OutlinePageSummary> get pinnedPages =>
+  List<OutlinePageSummary> get pinnedPages => _cachedPinnedPages ??=
       activePages.where((p) => p.pinned).toList(growable: false);
 
-  List<OutlinePageSummary> get templatePages => _allPages
-      .where((p) => p.isTemplate && !p.isTrashed)
-      .toList(growable: false);
+  List<OutlinePageSummary> get templatePages => _cachedTemplatePages ??=
+      _allPages
+          .where((p) => p.isTemplate && !p.isTrashed)
+          .toList(growable: false);
 
-  List<OutlinePageSummary> get archivedPages => _allPages
-      .where((p) => p.isArchived && !p.isTrashed && !p.isTemplate)
-      .toList(growable: false);
+  List<OutlinePageSummary> get archivedPages => _cachedArchivedPages ??=
+      _allPages
+          .where((p) => p.isArchived && !p.isTrashed && !p.isTemplate)
+          .toList(growable: false);
 
-  List<OutlinePageSummary> get trashedPages =>
+  List<OutlinePageSummary> get trashedPages => _cachedTrashedPages ??=
       _allPages.where((p) => p.isTrashed).toList(growable: false);
 
   OutlinePage? _activePage;
@@ -134,13 +194,20 @@ class OutlineController extends ChangeNotifier {
   List<OutlineBlock> _blocks = [OutlineBlock(kind: OutlineBlockKind.paragraph)];
   List<OutlineBlock> get blocks => List.unmodifiable(_blocks);
 
-  List<OutlineHeadingAnchor> get headings => extractOutlineHeadings(_blocks);
+  List<OutlineHeadingAnchor> get headings =>
+      _cachedHeadings ??= extractOutlineHeadings(_blocks);
 
-  int get wordCount => countOutlineWords(_blocks);
+  int get wordCount => _cachedWordCount ??= countOutlineWords(_blocks);
 
-  List<OutlinePageSummary> get breadcrumbs => _activePage == null
-      ? const []
-      : outlineAncestors(_allPages, _activePage!.id);
+  List<OutlinePageSummary> get breadcrumbs {
+    final activeId = _activePage?.id;
+    if (activeId == null) return const [];
+    if (_cachedBreadcrumbs != null && _cachedBreadcrumbsPageId == activeId) {
+      return _cachedBreadcrumbs!;
+    }
+    _cachedBreadcrumbsPageId = activeId;
+    return _cachedBreadcrumbs = outlineAncestors(_allPages, activeId);
+  }
 
   List<OutlinePageSummary> childPagesOf(String parentId) =>
       activePages.where((p) => p.parentId == parentId).toList(growable: false);
@@ -167,6 +234,8 @@ class OutlineController extends ChangeNotifier {
   String? get saveError => _saveError;
   bool _dirty = false;
   bool get hasUnsavedChanges => _dirty;
+  int _dirtyVersion = 0;
+  Future<bool>? _flushInflight;
   Timer? _debounceTimer;
   Timer? _maxWaitTimer;
   String? _dirtyPageId;
@@ -222,6 +291,7 @@ class OutlineController extends ChangeNotifier {
   // Local blob extracted file path cache (streaming, zero base64)
   final Map<String, String> _blobFileCache = {};
   final Map<String, Future<String?>> _blobFileInflight = {};
+  final Set<String> _blobFileFailed = {};
 
   void _notify() {
     if (!_disposed) notifyListeners();
@@ -355,6 +425,7 @@ class OutlineController extends ChangeNotifier {
     );
     if (_disposed) return;
     _allPages = list;
+    _bumpTree();
   }
 
   Future<bool> _openPageInternal(String pageId, {int? expectedGen}) async {
@@ -385,6 +456,10 @@ class OutlineController extends ChangeNotifier {
     _saveStatus = SaveStatus.saved;
     _saveError = null;
     _bufferVersion++;
+    _invalidateBlockCaches();
+    _bumpTree();
+    _bumpHeadings();
+    wordCountNotifier.value++;
     if (_findOpen) _recomputeFindMatches();
   }
 
@@ -420,6 +495,7 @@ class OutlineController extends ChangeNotifier {
       );
       if (_disposed || gen != _backlinksGen) return;
       _backlinks = result;
+      _bumpBacklinks();
       _notify();
     } catch (_) {}
   }
@@ -675,7 +751,7 @@ class OutlineController extends ChangeNotifier {
   }) async {
     if (readOnly) return null;
     if (_dirty && _activePage?.id == pageId && !await flush()) return null;
-    final copy = repository.duplicateOutlinePage(
+    final copy = await repository.duplicateOutlinePageAsync(
       documentId,
       pageId,
       includeChildren: includeChildren,
@@ -724,7 +800,7 @@ class OutlineController extends ChangeNotifier {
 
   Future<void> purgePage(String pageId) async {
     if (readOnly) return;
-    repository.purgeOutlinePage(documentId, pageId);
+    await repository.purgeOutlinePageAsync(documentId, pageId);
     await _reloadPageList();
     if (_activePage?.id == pageId) {
       if (activePages.isNotEmpty) {
@@ -737,33 +813,69 @@ class OutlineController extends ChangeNotifier {
   }
 
   // ---------------------------------------------------------------------------
-  // Streaming Asset Blob File Path Cache (zero base64)
+  // Streaming Asset Blob File Path Cache (zero base64, zero build() disk stat)
   // ---------------------------------------------------------------------------
 
-  String? cachedBlobFilePath(String sha256) {
-    final p = _blobFileCache[sha256];
-    if (p != null && File(p).existsSync()) return p;
-    return null;
+  String? cachedBlobFilePath(String sha256) => _blobFileCache[sha256];
+
+  void evictCachedBlob(String sha256) {
+    _blobFileCache.remove(sha256);
+    _blobFileFailed.remove(sha256);
   }
 
-  Future<String?> resolveBlobFilePath(String sha256, {String ext = '.bin'}) {
-    final existing = cachedBlobFilePath(sha256);
-    if (existing != null) return Future.value(existing);
+  static String _extForBlob({String? fileName, String? mime}) {
+    if (fileName != null && fileName.contains('.')) {
+      final raw = fileName.split('.').last.toLowerCase();
+      if (raw.isNotEmpty && raw.length <= 8 && RegExp(r'^[a-z0-9]+$').hasMatch(raw)) {
+        return '.$raw';
+      }
+    }
+    return switch (mime?.toLowerCase()) {
+      'image/png' => '.png',
+      'image/jpeg' || 'image/jpg' => '.jpg',
+      'image/webp' => '.webp',
+      'image/gif' => '.gif',
+      'image/svg+xml' => '.svg',
+      'application/pdf' => '.pdf',
+      'audio/mp4' || 'audio/m4a' => '.m4a',
+      'audio/mpeg' => '.mp3',
+      'text/plain' => '.txt',
+      'text/markdown' => '.md',
+      _ => '.bin',
+    };
+  }
+
+  Future<String?> resolveBlobFilePath(
+    String sha256, {
+    String? mime,
+    String? fileName,
+    bool forceRetry = false,
+  }) {
+    final existing = _blobFileCache[sha256];
+    if (existing != null && !forceRetry) return Future.value(existing);
+    if (!forceRetry && _blobFileFailed.contains(sha256)) {
+      return Future.value(null);
+    }
     final inflight = _blobFileInflight[sha256];
     if (inflight != null) return inflight;
+    final ext = _extForBlob(fileName: fileName, mime: mime);
     final future = () async {
       try {
         final dir = await getTemporaryDirectory();
+        if (_disposed) return null;
         final outDir = Directory('${dir.path}/meowo-outline-blobs');
         if (!outDir.existsSync()) outDir.createSync(recursive: true);
         final outPath = '${outDir.path}/$sha256$ext';
         if (!File(outPath).existsSync()) {
-          repository.extractAsset(documentId, sha256, outPath);
+          await repository.extractAssetAsync(documentId, sha256, outPath);
         }
+        if (_disposed) return null;
+        _blobFileFailed.remove(sha256);
         _blobFileCache[sha256] = outPath;
         _notify();
         return outPath;
       } catch (_) {
+        _blobFileFailed.add(sha256);
         return null;
       } finally {
         _blobFileInflight.remove(sha256);
@@ -873,6 +985,7 @@ class OutlineController extends ChangeNotifier {
   void _markDirty() {
     if (readOnly || _activePage == null) return;
     _dirty = true;
+    _dirtyVersion++;
     _dirtyPageId = _activePage!.id;
     if (_saveStatus != SaveStatus.saving) {
       _saveStatus = SaveStatus.saving;
@@ -888,9 +1001,86 @@ class OutlineController extends ChangeNotifier {
     });
   }
 
-  Future<bool> flush() async => flushSync();
+  Future<bool> flush() {
+    if (_disposed || readOnly) return Future.value(true);
+    final existing = _flushInflight;
+    if (existing != null) return existing;
+    final f = _flushAsyncImpl().whenComplete(() {
+      _flushInflight = null;
+    });
+    _flushInflight = f;
+    return f;
+  }
 
-  bool flushSync() {
+  Future<bool> _flushAsyncImpl() async {
+    _cancelTimers();
+    if (!_dirty) return _saveStatus != SaveStatus.failed;
+    final pageId = _dirtyPageId ?? _activePage?.id;
+    if (pageId == null) return true;
+
+    final savedVersion = _dirtyVersion;
+    final titleSnap = _title;
+    final mdSnap = serializeOutlineBlocks(_blocks);
+    try {
+      final res = await repository.updateOutlinePageAsync(
+        documentId,
+        pageId,
+        title: titleSnap,
+        contentMarkdown: mdSnap,
+      );
+      if (_disposed) return true;
+      final stillDirty = _dirtyVersion != savedVersion;
+      if (!stillDirty) {
+        _dirty = false;
+        _dirtyPageId = null;
+        _saveStatus = SaveStatus.saved;
+        _saveError = null;
+      } else {
+        _debounceTimer?.cancel();
+        _debounceTimer = Timer(const Duration(milliseconds: 650), () {
+          unawaited(flush());
+        });
+      }
+      if (_activePage?.id == pageId) {
+        final nextSummary = _activePage!.summary.copyWith(
+          title: titleSnap,
+          updatedAt: res.updatedAt,
+          wordCount: res.wordCount,
+          excerpt: res.excerpt,
+        );
+        _activePage = _activePage!.copyWith(
+          summary: nextSummary,
+          contentMarkdown: mdSnap,
+        );
+        _allPages = [
+          for (final p in _allPages)
+            if (p.id == pageId) nextSummary else p,
+        ];
+        _bumpTree();
+      }
+      meta = DocumentMeta(
+        id: meta.id,
+        title: meta.title,
+        kind: meta.kind,
+        createdAt: meta.createdAt,
+        updatedAt: res.updatedAt,
+        paper: meta.paper,
+        brushes: meta.brushes,
+        book: meta.book,
+      );
+      onDocumentChanged?.call(meta);
+      _notify();
+      return true;
+    } catch (e) {
+      if (_disposed) return false;
+      _saveStatus = SaveStatus.failed;
+      _saveError = e.toString();
+      _notify();
+      return false;
+    }
+  }
+
+  bool flushSync({bool forDispose = false}) {
     if (_disposed || readOnly) return true;
     _cancelTimers();
     if (!_dirty) return _saveStatus != SaveStatus.failed;
@@ -910,40 +1100,43 @@ class OutlineController extends ChangeNotifier {
       _dirtyPageId = null;
       _saveStatus = SaveStatus.saved;
       _saveError = null;
-      if (_activePage?.id == pageId) {
-        final nextSummary = _activePage!.summary.copyWith(
-          title: titleSnap,
+      if (!forDispose) {
+        if (_activePage?.id == pageId) {
+          final nextSummary = _activePage!.summary.copyWith(
+            title: titleSnap,
+            updatedAt: res.updatedAt,
+            wordCount: res.wordCount,
+            excerpt: res.excerpt,
+          );
+          _activePage = _activePage!.copyWith(
+            summary: nextSummary,
+            contentMarkdown: mdSnap,
+          );
+          _allPages = [
+            for (final p in _allPages)
+              if (p.id == pageId) nextSummary else p,
+          ];
+          _bumpTree();
+        }
+        meta = DocumentMeta(
+          id: meta.id,
+          title: meta.title,
+          kind: meta.kind,
+          createdAt: meta.createdAt,
           updatedAt: res.updatedAt,
-          wordCount: res.wordCount,
-          excerpt: res.excerpt,
+          paper: meta.paper,
+          brushes: meta.brushes,
+          book: meta.book,
         );
-        _activePage = _activePage!.copyWith(
-          summary: nextSummary,
-          contentMarkdown: mdSnap,
-        );
-        _allPages = [
-          for (final p in _allPages)
-            if (p.id == pageId) nextSummary else p,
-        ];
+        onDocumentChanged?.call(meta);
+        _notify();
       }
-      meta = DocumentMeta(
-        id: meta.id,
-        title: meta.title,
-        kind: meta.kind,
-        createdAt: meta.createdAt,
-        updatedAt: res.updatedAt,
-        paper: meta.paper,
-        brushes: meta.brushes,
-        book: meta.book,
-      );
-      onDocumentChanged?.call(meta);
-      _notify();
       return true;
     } catch (e) {
       // STRICT: keep _dirty = true and preserve user edits in memory!
       _saveStatus = SaveStatus.failed;
       _saveError = e.toString();
-      _notify();
+      if (!forDispose) _notify();
       return false;
     }
   }
@@ -952,10 +1145,16 @@ class OutlineController extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _cancelTimers();
+    _wordCountTimer?.cancel();
+    _wordCountTimer = null;
     if (_dirty && !readOnly) {
-      flushSync();
+      flushSync(forDispose: true);
     }
     _disposed = true;
+    treeNotifier.dispose();
+    headingsNotifier.dispose();
+    backlinksNotifier.dispose();
+    wordCountNotifier.dispose();
     super.dispose();
   }
 }

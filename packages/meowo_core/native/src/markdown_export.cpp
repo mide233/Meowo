@@ -215,14 +215,13 @@ int64_t write_markdown_notes_export(Database& db,
         std::string id;
         std::string parent_id;
         std::string title;
-        std::string md;
       };
       std::vector<OutlineNode> nodes;
       std::unordered_set<std::string> present_ids;
       std::unordered_map<std::string, std::vector<size_t>> children;
       Statement os(
           db,
-          "SELECT id, COALESCE(parent_id, ''), title, content_markdown "
+          "SELECT id, COALESCE(parent_id, ''), title "
           "FROM outline_pages "
           "WHERE document_id = ? AND deleted_at IS NULL AND trashed_at IS NULL "
           "  AND is_template = 0 "
@@ -231,9 +230,11 @@ int64_t write_markdown_notes_export(Database& db,
       while (os.step_row()) {
         const std::string id = os.column_text(0);
         present_ids.insert(id);
-        nodes.push_back(OutlineNode{id, os.column_text(1),
-                                    os.column_text(2), os.column_text(3)});
+        nodes.push_back(OutlineNode{id, os.column_text(1), os.column_text(2)});
       }
+      Statement load_md(
+          db,
+          "SELECT content_markdown FROM outline_pages WHERE id = ? LIMIT 1;");
       for (size_t idx = 0; idx < nodes.size(); ++idx) {
         const std::string& pid = nodes[idx].parent_id;
         if (!pid.empty() && present_ids.count(pid)) {
@@ -250,16 +251,20 @@ int64_t write_markdown_notes_export(Database& db,
         for (size_t idx : it->second) {
           const auto& n = nodes[idx];
           if (!visited.insert(n.id).second) continue;
+          load_md.reset();
+          load_md.bind_text_static(1, n.id);
+          const std::string md =
+              load_md.step_row() ? load_md.column_text(0) : std::string();
           const int hlevel = std::clamp(depth + 2, 2, 6);
           out.append("\n---\n\n");
           out.append(std::string(static_cast<size_t>(hlevel), '#'));
           out.append(" ");
           out.append(n.title.empty() ? "Untitled" : n.title);
           out.append("\n");
-          if (!n.md.empty()) {
+          if (!md.empty()) {
             out.append("\n");
-            out.append(n.md);
-            if (n.md.back() != '\n') out.append("\n");
+            out.append(md);
+            if (md.back() != '\n') out.append("\n");
           }
           self(self, n.id, depth + 1);
         }

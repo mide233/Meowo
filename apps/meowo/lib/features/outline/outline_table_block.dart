@@ -80,7 +80,8 @@ class OutlineTableBlockWidget extends StatelessWidget {
                     children: [
                       for (var c = 0; c < colCount; c++)
                         _TableCellEditor(
-                          key: ValueKey('${block.id}-$r-$c-$bufferVersion'),
+                          key: ValueKey('${block.id}-$r-$c'),
+                          bufferVersion: bufferVersion,
                           initialValue: c < rows[r].length ? rows[r][c] : '',
                           isHeader: r == 0,
                           readOnly: readOnly,
@@ -143,6 +144,7 @@ class OutlineTableBlockWidget extends StatelessWidget {
 class _TableCellEditor extends StatefulWidget {
   const _TableCellEditor({
     super.key,
+    required this.bufferVersion,
     required this.initialValue,
     required this.isHeader,
     required this.readOnly,
@@ -156,6 +158,7 @@ class _TableCellEditor extends StatefulWidget {
     required this.onRemoveRow,
   });
 
+  final int bufferVersion;
   final String initialValue;
   final bool isHeader;
   final bool readOnly;
@@ -175,6 +178,21 @@ class _TableCellEditor extends StatefulWidget {
 class _TableCellEditorState extends State<_TableCellEditor> {
   late final TextEditingController _ctrl =
       TextEditingController(text: widget.initialValue);
+
+  @override
+  void didUpdateWidget(covariant _TableCellEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.bufferVersion != oldWidget.bufferVersion &&
+        _ctrl.text != widget.initialValue) {
+      final safeOff = _ctrl.selection.isValid
+          ? _ctrl.selection.baseOffset.clamp(0, widget.initialValue.length)
+          : widget.initialValue.length;
+      _ctrl.value = TextEditingValue(
+        text: widget.initialValue,
+        selection: TextSelection.collapsed(offset: safeOff),
+      );
+    }
+  }
 
   @override
   void dispose() {

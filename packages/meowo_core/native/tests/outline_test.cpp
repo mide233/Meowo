@@ -531,3 +531,47 @@ TEST(Outline, CycleInParentIdDoesNotCrashDuplicateOrExports) {
              {"overwrite", true}});
   EXPECT_TRUE(fs::exists(single_md));
 }
+
+TEST(Outline, PersistsWordCountExcerptAndCleansIndexesOnDelete) {
+  TempDir dir;
+  Core core(dir.path);
+  const json created = core.call(
+      {{"op", "create_document"}, {"title", "Stats Wiki"}, {"kind", "outline"}});
+  const std::string doc_id = created["document"]["id"];
+  const json page = core.call(
+      {{"op", "create_outline_page"},
+       {"documentId", doc_id},
+       {"title", "Perf Page"},
+       {"contentMarkdown", "Alpha beta gamma delta\n\n- [ ] Bench task"}});
+  const std::string page_id = page["id"];
+  const int wc = page["wordCount"].get<int>();
+  EXPECT_EQ(wc, 6);
+
+  // Metadata-only update must preserve stored wordCount & excerpt.
+  const json meta_upd = core.call({{"op", "update_outline_page"},
+                                   {"documentId", doc_id},
+                                   {"pageId", page_id},
+                                   {"pinned", true}});
+  EXPECT_EQ(meta_upd["wordCount"].get<int>(), wc);
+  EXPECT_FALSE(meta_upd["excerpt"].get<std::string>().empty());
+
+  const json listed =
+      core.call({{"op", "list_outline_pages"}, {"documentId", doc_id}});
+  bool found = false;
+  for (const auto& item : listed["items"]) {
+    if (item["id"] == page_id) {
+      found = true;
+      EXPECT_EQ(item["wordCount"].get<int>(), wc);
+      EXPECT_NE(item["excerpt"].get<std::string>().find("Alpha beta"),
+                std::string::npos);
+    }
+  }
+  EXPECT_TRUE(found);
+
+  // Deleting the document removes outline FTS / embedded_tasks cleanly.
+  core.call({{"op", "delete_document"}, {"id", doc_id}});
+  const json tasks = core.call({{"op", "harvest_embedded_tasks"}});
+  for (const auto& t : tasks["items"]) {
+    EXPECT_NE(t["title"], "Bench task");
+  }
+}

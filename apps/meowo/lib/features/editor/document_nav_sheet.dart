@@ -318,47 +318,51 @@ class DocumentNavPanel extends StatelessWidget {
                     ],
                   )
                 : isOutline
-                ? ListenableBuilder(
-                    listenable: outlineCtrl,
-                    builder: (context, _) {
-                      return _AnimatedNavTabBody(
-                        index: outlineTabIndex,
-                        children: [
-                          OutlineSidebar(
-                            key: const ValueKey('nav-body-outline-pages'),
-                            controller: outlineCtrl,
-                            onSelectPage: (id) {
-                              onSelectOutlinePage?.call(id);
-                              if (!docked) onClose();
-                            },
-                            onCreatePage: ({parentId}) {
-                              outlineCtrl.createPage(parentId: parentId);
-                              if (!docked) onClose();
-                            },
-                          ),
-                          _OutlineTocTab(
-                            key: const ValueKey('nav-body-outline-toc'),
-                            controller: outlineCtrl,
-                            onJumpToBlock: (idx) {
-                              onJumpOutlineBlock?.call(idx);
-                              if (!docked) onClose();
-                            },
-                          ),
-                          _OutlineLinksTab(
-                            key: const ValueKey('nav-body-outline-links'),
-                            controller: outlineCtrl,
-                            onOpenBacklink: (docId, opId) {
-                              onOpenOutlineBacklink?.call(docId, opId);
-                              if (!docked) onClose();
-                            },
-                            onOpenMemo: (memoId) {
-                              onOpenMemo?.call(memoId);
-                              if (!docked) onClose();
-                            },
-                          ),
-                        ],
-                      );
-                    },
+                ? _AnimatedNavTabBody(
+                    index: outlineTabIndex,
+                    children: [
+                      ValueListenableBuilder<int>(
+                        key: const ValueKey('nav-body-outline-pages'),
+                        valueListenable: outlineCtrl.treeNotifier,
+                        builder: (context, _, _) => OutlineSidebar(
+                          controller: outlineCtrl,
+                          onSelectPage: (id) {
+                            onSelectOutlinePage?.call(id);
+                            if (!docked) onClose();
+                          },
+                          onCreatePage: ({parentId}) {
+                            outlineCtrl.createPage(parentId: parentId);
+                            if (!docked) onClose();
+                          },
+                        ),
+                      ),
+                      ValueListenableBuilder<int>(
+                        key: const ValueKey('nav-body-outline-toc'),
+                        valueListenable: outlineCtrl.headingsNotifier,
+                        builder: (context, _, _) => _OutlineTocTab(
+                          controller: outlineCtrl,
+                          onJumpToBlock: (idx) {
+                            onJumpOutlineBlock?.call(idx);
+                            if (!docked) onClose();
+                          },
+                        ),
+                      ),
+                      ValueListenableBuilder<int>(
+                        key: const ValueKey('nav-body-outline-links'),
+                        valueListenable: outlineCtrl.backlinksNotifier,
+                        builder: (context, _, _) => _OutlineLinksTab(
+                          controller: outlineCtrl,
+                          onOpenBacklink: (docId, opId) {
+                            onOpenOutlineBacklink?.call(docId, opId);
+                            if (!docked) onClose();
+                          },
+                          onOpenMemo: (memoId) {
+                            onOpenMemo?.call(memoId);
+                            if (!docked) onClose();
+                          },
+                        ),
+                      ),
+                    ],
                   )
                 : _AnimatedNavTabBody(
                     index: noteTabIndex,
@@ -698,7 +702,6 @@ class _AnimatedNavTabBodyState extends State<_AnimatedNavTabBody>
 
 class _OutlineTocTab extends StatelessWidget {
   const _OutlineTocTab({
-    super.key,
     required this.controller,
     required this.onJumpToBlock,
   });
@@ -757,7 +760,6 @@ class _OutlineTocTab extends StatelessWidget {
 
 class _OutlineLinksTab extends StatelessWidget {
   const _OutlineLinksTab({
-    super.key,
     required this.controller,
     required this.onOpenBacklink,
     required this.onOpenMemo,
