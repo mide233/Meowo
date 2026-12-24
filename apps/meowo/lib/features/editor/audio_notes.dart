@@ -553,6 +553,7 @@ class AudioNoteController extends ChangeNotifier {
     String? tempPath = _pendingRecordingPath;
     _pendingRecordingPath = null;
     String? uploadedAssetId;
+    var persisted = false;
     try {
       final recorded = await _bridge.stopRecording();
       final path = recorded?.path ?? tempPath;
@@ -587,6 +588,7 @@ class AudioNoteController extends ChangeNotifier {
       _saveSessionsOrThrow(nextSessions);
       _liveCues.clear();
       _sessions = nextSessions;
+      persisted = true;
       return session;
     } catch (_) {
       // Roll back orphan asset if setting persistence failed.
@@ -598,7 +600,15 @@ class AudioNoteController extends ChangeNotifier {
       _errorCode = 'save_failed';
       return null;
     } finally {
-      if (tempPath != null) _bestEffortDeleteFile(tempPath);
+      if (tempPath != null) {
+        if (persisted) {
+          _bestEffortDeleteFile(tempPath);
+        } else if (_pendingRecordingPath == null &&
+            File(tempPath).existsSync()) {
+          // Keep the recording recoverable so a retry can still upload it.
+          _pendingRecordingPath = tempPath;
+        }
+      }
       _busy = false;
       _emit();
     }

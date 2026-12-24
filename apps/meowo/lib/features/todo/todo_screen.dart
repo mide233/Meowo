@@ -618,6 +618,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
       builder: (sheetContext, scrollController) => _TodoDetailPanel(
         key: ValueKey('todo-detail-sheet-${item.id}'),
         controller: todo,
+        workspace: widget.workspace,
         taskId: item.id,
         scrollController: scrollController,
         onOpenSourceRef: (ref) {
@@ -1267,6 +1268,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                       child: _TodoDetailPanel(
                         key: ValueKey('todo-detail-${selectedTask.id}'),
                         controller: todo,
+                        workspace: widget.workspace,
                         taskId: selectedTask.id,
                         docked: true,
                         onOpenSourceRef: (ref) =>

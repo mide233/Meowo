@@ -103,9 +103,13 @@ class _EpubReflowViewState extends State<EpubReflowView> {
   void didUpdateWidget(covariant EpubReflowView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
+      _requestGeneration++;
+      _debounce?.cancel();
       _pageIndex = widget.controller.pageIndex;
       _theme = _fromReadingTheme(widget.controller.readingTheme);
       _page = null;
+      _loading = false;
+      _error = null;
       final oldImage = _pageImage;
       _pageImage = null;
       _retirePageImage(oldImage);
@@ -142,6 +146,8 @@ class _EpubReflowViewState extends State<EpubReflowView> {
 
   Future<void> _loadPage(Size layoutSize) async {
     final gen = ++_requestGeneration;
+    final activeController = widget.controller;
+    final docId = activeController.documentId;
     final dpr = mounted
         ? (MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0)
             .clamp(1.0, 3.0)
@@ -154,18 +160,22 @@ class _EpubReflowViewState extends State<EpubReflowView> {
       });
     }
     try {
-      final result = await widget.controller.repository.getEpubReflowPage(
-        widget.controller.documentId,
+      final result = await activeController.repository.getEpubReflowPage(
+        docId,
         pageIndex: _pageIndex,
         width: layoutSize.width,
         height: layoutSize.height,
         fontSize: _fontSize,
       );
-      if (!mounted || gen != _requestGeneration) return;
+      if (!mounted ||
+          gen != _requestGeneration ||
+          !identical(widget.controller, activeController)) {
+        return;
+      }
       ui.Image? decoded;
       try {
-        final rendered = await widget.controller.repository.renderBookPageRgba(
-          widget.controller.documentId,
+        final rendered = await activeController.repository.renderBookPageRgba(
+          docId,
           result.pageIndex,
           scale: dpr,
         );
@@ -179,7 +189,9 @@ class _EpubReflowViewState extends State<EpubReflowView> {
       } catch (_) {
         decoded = null;
       }
-      if (!mounted || gen != _requestGeneration) {
+      if (!mounted ||
+          gen != _requestGeneration ||
+          !identical(widget.controller, activeController)) {
         decoded?.dispose();
         return;
       }
@@ -194,7 +206,11 @@ class _EpubReflowViewState extends State<EpubReflowView> {
       });
       _retirePageImage(previous);
     } catch (error) {
-      if (!mounted || gen != _requestGeneration) return;
+      if (!mounted ||
+          gen != _requestGeneration ||
+          !identical(widget.controller, activeController)) {
+        return;
+      }
       setState(() {
         _loading = false;
         _error = error;

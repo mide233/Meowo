@@ -261,6 +261,7 @@ class OutlineController extends ChangeNotifier {
   bool _dirty = false;
   bool get hasUnsavedChanges => _dirty;
   int _dirtyVersion = 0;
+  int _flushSyncGeneration = 0;
   Future<bool>? _flushInflight;
   Timer? _debounceTimer;
   Timer? _maxWaitTimer;
@@ -931,13 +932,20 @@ class OutlineController extends ChangeNotifier {
     return future;
   }
 
+  Future<void> _deleteUploadedAssetBestEffort(String assetId) async {
+    try {
+      await repository.deleteAssetAsync(documentId, assetId);
+    } catch (_) {}
+  }
+
   Future<OutlineBlock?> insertImageFromFile(
     String path, {
     required String name,
     required String mime,
     int? afterIndex,
   }) async {
-    if (readOnly || _activePage == null) return null;
+    final pageId = _activePage?.id;
+    if (readOnly || pageId == null) return null;
     final asset = await repository.addAssetFromFile(
       documentId,
       path,
@@ -945,7 +953,10 @@ class OutlineController extends ChangeNotifier {
       mime: mime,
       kind: 'image',
     );
-    if (_disposed) return null;
+    if (_disposed || _activePage?.id != pageId) {
+      await _deleteUploadedAssetBestEffort(asset.id);
+      return null;
+    }
     _blobFileCache[asset.id] = path;
     _ownedBlobShas.remove(asset.id);
     final block = OutlineBlock(
@@ -980,7 +991,8 @@ class OutlineController extends ChangeNotifier {
     required String mime,
     int? afterIndex,
   }) async {
-    if (readOnly || _activePage == null) return null;
+    final pageId = _activePage?.id;
+    if (readOnly || pageId == null) return null;
     final asset = await repository.addAssetFromFile(
       documentId,
       path,
@@ -988,7 +1000,10 @@ class OutlineController extends ChangeNotifier {
       mime: mime,
       kind: 'attachment',
     );
-    if (_disposed) return null;
+    if (_disposed || _activePage?.id != pageId) {
+      await _deleteUploadedAssetBestEffort(asset.id);
+      return null;
+    }
     final block = OutlineBlock(
       kind: OutlineBlockKind.attachment,
       url: 'meowo-blob://${asset.id}',
@@ -1009,7 +1024,8 @@ class OutlineController extends ChangeNotifier {
   }
 
   Future<void> setCoverFromFile(String path, String mime) async {
-    if (readOnly || _activePage == null) return;
+    final pageId = _activePage?.id;
+    if (readOnly || pageId == null) return;
     final asset = await repository.addAssetFromFile(
       documentId,
       path,
@@ -1017,11 +1033,14 @@ class OutlineController extends ChangeNotifier {
       mime: mime,
       kind: 'image',
     );
-    if (_disposed) return;
+    if (_disposed || _activePage?.id != pageId) {
+      await _deleteUploadedAssetBestEffort(asset.id);
+      return;
+    }
     _blobFileCache[asset.id] = path;
     _ownedBlobShas.remove(asset.id);
     await setPageCover(
-      _activePage!.id,
+      pageId,
       OutlineCover(type: OutlineCoverType.blob, value: asset.id),
     );
   }
@@ -1073,59 +1092,69 @@ class OutlineController extends ChangeNotifier {
     final pageId = _dirtyPageId ?? _activePage?.id;
     if (pageId == null) return true;
 
-    final savedVersion = _dirtyVersion;
-    final titleSnap = _title;
-    final mdSnap = serializeOutlineBlocks(_blocks);
     try {
-      final res = await repository.updateOutlinePageAsync(
-        documentId,
-        pageId,
-        title: titleSnap,
-        contentMarkdown: mdSnap,
-      );
-      if (_disposed) return true;
-      final stillDirty = _dirtyVersion != savedVersion;
-      if (!stillDirty) {
+      while (true) {
+        final syncGeneration = _flushSyncGeneration;
+        final savedVersion = _dirtyVersion;
+        final titleSnap = _title;
+        final mdSnap = serializeOutlineBlocks(_blocks);
+        final res = await repository.updateOutlinePageAsync(
+          documentId,
+          pageId,
+          title: titleSnap,
+          contentMarkdown: mdSnap,
+        );
+        if (_disposed) return true;
+        if (_flushSyncGeneration != syncGeneration) {
+          // A synchronous flush persisted newer data while this async write was
+          // in flight. Re-persist the latest snapshot so the older write cannot
+          // win once it lands.
+          continue;
+        }
+        final stillDirty = _dirtyVersion != savedVersion;
+        if (stillDirty) {
+          _debounceTimer?.cancel();
+          _debounceTimer = Timer(const Duration(milliseconds: 650), () {
+            unawaited(flush());
+          });
+          _notify();
+          return true;
+        }
         _dirty = false;
         _dirtyPageId = null;
         _saveStatus = SaveStatus.saved;
         _saveError = null;
-      } else {
-        _debounceTimer?.cancel();
-        _debounceTimer = Timer(const Duration(milliseconds: 650), () {
-          unawaited(flush());
-        });
-      }
-      if (_activePage?.id == pageId) {
-        final nextSummary = _activePage!.summary.copyWith(
-          title: titleSnap,
+        if (_activePage?.id == pageId) {
+          final nextSummary = _activePage!.summary.copyWith(
+            title: titleSnap,
+            updatedAt: res.updatedAt,
+            wordCount: res.wordCount,
+            excerpt: res.excerpt,
+          );
+          _activePage = _activePage!.copyWith(
+            summary: nextSummary,
+            contentMarkdown: mdSnap,
+          );
+          _allPages = [
+            for (final p in _allPages)
+              if (p.id == pageId) nextSummary else p,
+          ];
+          _bumpTree();
+        }
+        meta = DocumentMeta(
+          id: meta.id,
+          title: meta.title,
+          kind: meta.kind,
+          createdAt: meta.createdAt,
           updatedAt: res.updatedAt,
-          wordCount: res.wordCount,
-          excerpt: res.excerpt,
+          paper: meta.paper,
+          brushes: meta.brushes,
+          book: meta.book,
         );
-        _activePage = _activePage!.copyWith(
-          summary: nextSummary,
-          contentMarkdown: mdSnap,
-        );
-        _allPages = [
-          for (final p in _allPages)
-            if (p.id == pageId) nextSummary else p,
-        ];
-        _bumpTree();
+        onDocumentChanged?.call(meta);
+        _notify();
+        return true;
       }
-      meta = DocumentMeta(
-        id: meta.id,
-        title: meta.title,
-        kind: meta.kind,
-        createdAt: meta.createdAt,
-        updatedAt: res.updatedAt,
-        paper: meta.paper,
-        brushes: meta.brushes,
-        book: meta.book,
-      );
-      onDocumentChanged?.call(meta);
-      _notify();
-      return true;
     } catch (e) {
       if (_disposed) return false;
       _saveStatus = SaveStatus.failed;
@@ -1151,6 +1180,8 @@ class OutlineController extends ChangeNotifier {
         title: titleSnap,
         contentMarkdown: mdSnap,
       );
+      _flushSyncGeneration++;
+      _dirtyVersion++;
       _dirty = false;
       _dirtyPageId = null;
       _saveStatus = SaveStatus.saved;

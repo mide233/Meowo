@@ -88,6 +88,7 @@ class WorkspaceController extends ChangeNotifier {
   final Map<String, int> _folderDocumentCounts = {};
   int _readingProgressGeneration = 0;
   int _catalogGeneration = 0;
+  int _activationGeneration = 0;
   String? _catalogQuery;
 
   List<DocumentSummary> get documents => UnmodifiableListView(_documents);
@@ -276,7 +277,8 @@ class WorkspaceController extends ChangeNotifier {
       // Crushed left pane -> promote right pane (if occupied) to full screen.
       final keep = secondaryTab;
       if (keep != null) {
-        await activeTab?.flush();
+        final saved = await activeTab?.flush() ?? true;
+        if (_disposed || !saved) return;
         activeTab = keep;
         secondaryTab = null;
         splitScreenOpen = false;
@@ -286,7 +288,7 @@ class WorkspaceController extends ChangeNotifier {
         keep.ensureForegroundResources();
         _notifyShell();
       } else {
-        await closeSplitScreenAsync();
+        if (!await _closeSplitScreenChecked()) return;
         splitRatio = 0.5;
         splitRatioNotifier.value = 0.5;
         _notifyShell();
@@ -295,7 +297,7 @@ class WorkspaceController extends ChangeNotifier {
     }
     if (splitRatio > 0.84) {
       // Crushed right pane -> keep left pane full screen.
-      await closeSplitScreenAsync();
+      if (!await _closeSplitScreenChecked()) return;
       splitRatio = 0.5;
       splitRatioNotifier.value = 0.5;
       _notifyShell();
@@ -311,8 +313,8 @@ class WorkspaceController extends ChangeNotifier {
   void closeSplitScreen() {
     if (_disposed || (!splitScreenOpen && secondaryTab == null)) return;
     final closing = secondaryTab;
-    if (closing != null && !closing.isDisposed && closing.hasUnsavedChanges) {
-      closing.flushSync();
+    if (closing != null && !closing.isDisposed) {
+      if (!closing.flushSync()) return;
     }
     secondaryTab = null;
     splitScreenOpen = false;
@@ -323,16 +325,28 @@ class WorkspaceController extends ChangeNotifier {
     _notifyShell();
   }
 
-  Future<void> closeSplitScreenAsync() async {
-    if (_disposed || (!splitScreenOpen && secondaryTab == null)) return;
+  Future<bool> _closeSplitScreenChecked() async {
+    if (_disposed || (!splitScreenOpen && secondaryTab == null)) return true;
     final closing = secondaryTab;
     if (closing != null && !closing.isDisposed) {
-      await closing.flush();
+      final saved = await closing.flush();
+      if (_disposed) return false;
+      if (!saved) {
+        throw MeowoException(
+          'save_failed',
+          'Unable to save the secondary pane before closing split view.',
+        );
+      }
     }
     secondaryTab = null;
     splitScreenOpen = false;
     splitFocusSecondary = false;
     _notifyShell();
+    return true;
+  }
+
+  Future<void> closeSplitScreenAsync() async {
+    await _closeSplitScreenChecked();
   }
 
   void swapSplitPanes() {

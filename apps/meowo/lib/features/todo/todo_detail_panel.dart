@@ -4,6 +4,7 @@ class _TodoDetailPanel extends StatefulWidget {
   const _TodoDetailPanel({
     super.key,
     required this.controller,
+    required this.workspace,
     required this.taskId,
     required this.onClose,
     this.onOpenSourceRef,
@@ -12,6 +13,7 @@ class _TodoDetailPanel extends StatefulWidget {
   });
 
   final TodoController controller;
+  final WorkspaceController workspace;
   final String taskId;
   final VoidCallback onClose;
   final ValueChanged<SourceRef>? onOpenSourceRef;
@@ -68,7 +70,29 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    widget.workspace.registerBackgroundFlushHook(_onBackgroundFlush);
+  }
+
+  @override
+  void didUpdateWidget(covariant _TodoDetailPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.workspace != widget.workspace) {
+      oldWidget.workspace.unregisterBackgroundFlushHook(_onBackgroundFlush);
+      widget.workspace.registerBackgroundFlushHook(_onBackgroundFlush);
+    }
+  }
+
+  void _onBackgroundFlush() {
+    if (!_flushTitleAndNote(fromDispose: false)) {
+      throw StateError('Unable to save todo edits.');
+    }
+  }
+
+  @override
   void dispose() {
+    widget.workspace.unregisterBackgroundFlushHook(_onBackgroundFlush);
     _saveDebounce?.cancel();
     if (!_deleted) {
       _flushTitleAndNote(fromDispose: true);
@@ -79,14 +103,14 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
     super.dispose();
   }
 
-  void _flushTitleAndNote({required bool fromDispose}) {
+  bool _flushTitleAndNote({required bool fromDispose}) {
     final item = _item;
-    if (item == null || widget.controller.readOnly || _deleted) return;
+    if (item == null || widget.controller.readOnly || _deleted) return true;
     final nextTitle = _title.text.trim();
     final nextNote = _note.text;
     final titleChanged = nextTitle != item.title;
     final noteChanged = nextNote != item.note;
-    if (!titleChanged && !noteChanged) return;
+    if (!titleChanged && !noteChanged) return true;
     try {
       if (fromDispose) {
         widget.controller.repository.updateTodoItem(
@@ -102,10 +126,12 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
           note: noteChanged ? nextNote : null,
         );
       }
+      return true;
     } catch (error) {
       if (!fromDispose && mounted) {
         showPlainErrorSnackBar(context, error);
       }
+      return false;
     }
   }
 
@@ -196,8 +222,9 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                       constraints: MeowoControl.toolbarIconConstraints,
                       icon: const Icon(Icons.close, size: MeowoIconSize.md),
                       onPressed: () {
-                        _flushTitleAndNote(fromDispose: false);
-                        widget.onClose();
+                        if (_flushTitleAndNote(fromDispose: false)) {
+                          widget.onClose();
+                        }
                       },
                     ),
                   ],

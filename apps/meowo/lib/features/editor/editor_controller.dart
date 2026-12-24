@@ -996,7 +996,7 @@ class EditorController extends ChangeNotifier {
         if (!keepIds.contains(id)) id,
     ];
     for (final id in removeIds) {
-      _scrollZoomTiles.remove(id)?.dispose();
+      _retireZoomTile(_scrollZoomTiles.remove(id));
       evicted = true;
     }
     if (evicted) _scheduleDeferredNotify();
