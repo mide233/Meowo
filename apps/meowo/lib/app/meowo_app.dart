@@ -1065,7 +1065,9 @@ class _MeowoShellState extends State<MeowoShell>
                               child: Column(
                                 children: [
                                   AnimatedContainer(
-                                    duration: const Duration(milliseconds: 160),
+                                    duration: MeowoMotion.reduce(context)
+                                        ? Duration.zero
+                                        : const Duration(milliseconds: 160),
                                     height: 2,
                                     color: !rightFocused
                                         ? scheme.primary
@@ -1194,7 +1196,9 @@ class _MeowoShellState extends State<MeowoShell>
                               child: Column(
                                 children: [
                                   AnimatedContainer(
-                                    duration: const Duration(milliseconds: 160),
+                                    duration: MeowoMotion.reduce(context)
+                                        ? Duration.zero
+                                        : const Duration(milliseconds: 160),
                                     height: 2,
                                     color: rightFocused
                                         ? scheme.primary
