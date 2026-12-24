@@ -115,6 +115,38 @@ TEST(AssetStore, StreamsLargeAssetAndExtractsByteForByte) {
                     "asset_not_found");
 }
 
+TEST(AssetStore, DetectsCorruptLocalBlobOnExtract) {
+  TempDir temp;
+  Core core(temp.path);
+  const std::string id = create_doc(core);
+  const fs::path source = temp.path / "integrity.bin";
+  {
+    std::ofstream out(source, std::ios::binary);
+    out << "ORIGINAL_INTEGRITY_PAYLOAD_1234567890";
+  }
+  const json asset = core.call({{"op", "add_asset_file"},
+                                {"documentId", id},
+                                {"sourcePath", source.string()},
+                                {"name", "integrity.bin"},
+                                {"mime", "application/octet-stream"},
+                                {"kind", "attachment"}});
+  const std::string asset_id = asset["id"];
+  const fs::path blob =
+      temp.path / "blobs" / asset_id.substr(0, 2) / asset_id;
+  {
+    std::ofstream out(blob, std::ios::binary | std::ios::trunc);
+    out << "CORRUPTED_INTEGRITY_PAYLOAD_12345678";
+  }
+  fs::create_directories(temp.path / "cache");
+  const fs::path extracted = temp.path / "cache" / "corrupt.bin";
+  EXPECT_CORE_ERROR(core.call({{"op", "extract_asset"},
+                               {"documentId", id},
+                               {"assetId", asset_id},
+                               {"targetPath", extracted.string()}}),
+                    "storage_failed");
+  EXPECT_FALSE(fs::exists(extracted));
+}
+
 TEST(AssetStore, ReplacesCorruptSameSizeBlobInsteadOfTrustingSize) {
   TempDir temp;
   Core core(temp.path);

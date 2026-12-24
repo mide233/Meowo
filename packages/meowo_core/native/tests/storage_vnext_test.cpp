@@ -903,6 +903,15 @@ TEST(StorageVNextTest, AudioNoteBlobsProtectedFromGcAndDeleteAsset) {
   EXPECT_CORE_ERROR(
       core.call({{"op", "delete_asset"}, {"assetId", sha}}), "asset_in_use");
 
+  // Current Dart object shape {"v":1,"sessions":[...]} is protected too.
+  const json audio_obj = json{{"v", 1}, {"sessions", audio_list}};
+  core.call({{"op", "set_setting"},
+             {"key", "audioNotes." + doc_id},
+             {"value", audio_obj.dump()}});
+  EXPECT_EQ(core.call({{"op", "gc_blobs"}, {"graceMs", 0}})["removedCount"], 0);
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "delete_asset"}, {"assetId", sha}}), "asset_in_use");
+
   // Extraction still succeeds.
   const fs::path extracted = dir.path / "out.m4a";
   const json ex = core.call({{"op", "extract_asset"},
@@ -910,6 +919,34 @@ TEST(StorageVNextTest, AudioNoteBlobsProtectedFromGcAndDeleteAsset) {
                              {"assetId", sha},
                              {"targetPath", extracted.string()}});
   EXPECT_GT(ex["size"].get<int64_t>(), 0);
+}
+
+TEST(StorageVNextTest, InvalidBookmarksSettingDoesNotWipeExistingBookmarks) {
+  TempDir dir;
+  Core core(dir.path);
+  const json doc = core.call({{"op", "create_document"}, {"title", "Bookmarks"}});
+  const std::string doc_id = doc["document"]["id"];
+  const std::string page_id = doc["pages"][0]["id"];
+  const json valid = json{{"v", 1},
+                          {"marks", json::array({{{"p", page_id}, {"label", "Kept"}}})}};
+  core.call({{"op", "set_setting"},
+             {"key", "bookmarks." + doc_id},
+             {"value", valid.dump()}});
+  EXPECT_CORE_ERROR(core.call({{"op", "set_setting"},
+                               {"key", "bookmarks." + doc_id},
+                               {"value", "{not valid json"}}),
+                    "bad_request");
+  const json unsupported = json::object({{"v", 1}});
+  EXPECT_CORE_ERROR(core.call({{"op", "set_setting"},
+                               {"key", "bookmarks." + doc_id},
+                               {"value", unsupported.dump()}}),
+                    "bad_request");
+  const json setting = core.call(
+      {{"op", "get_setting"}, {"key", "bookmarks." + doc_id}});
+  ASSERT_FALSE(setting["value"].is_null());
+  const json value = json::parse(setting["value"].get<std::string>());
+  ASSERT_EQ(value["marks"].size(), 1u);
+  EXPECT_EQ(value["marks"][0]["label"], "Kept");
 }
 
 TEST(StorageVNextTest, MemoMarkdownExportAndEpubAnnotationHexColorAndEmbeddedTasks) {

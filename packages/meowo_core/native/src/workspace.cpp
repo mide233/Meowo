@@ -1563,15 +1563,8 @@ json Workspace::purge_document(const json& request) {
     Statement s3(*db_, "SELECT value FROM settings WHERE key = ?;");
     s3.bind_text(1, "audioNotes." + id);
     if (s3.step_row()) {
-      const std::string raw = s3.column_text(0);
-      const json parsed = json::parse(raw.begin(), raw.end(), nullptr, false);
-      if (parsed.is_array()) {
-        for (const auto& entry : parsed) {
-          if (entry.is_object() && entry.contains("assetId") &&
-              entry["assetId"].is_string()) {
-            candidate_blobs.push_back(entry["assetId"].get<std::string>());
-          }
-        }
+      for (auto& sha : BlobStore::parse_audio_note_blob_refs(s3.column_text(0))) {
+        candidate_blobs.push_back(std::move(sha));
       }
     }
     Statement ds(*db_, "DELETE FROM settings WHERE key = ?;");
@@ -2182,6 +2175,20 @@ json Workspace::set_setting(const json& request) {
     if (!document_exists(doc_id)) {
       return json{{"key", key}, {"value", nullptr}};
     }
+    json parsed_bookmarks;
+    const json* list_ptr = nullptr;
+    if (val && !val->empty()) {
+      parsed_bookmarks = json::parse(*val, nullptr, false);
+      if (parsed_bookmarks.is_array()) {
+        list_ptr = &parsed_bookmarks;
+      } else if (parsed_bookmarks.is_object() &&
+                 parsed_bookmarks.contains("marks") &&
+                 parsed_bookmarks["marks"].is_array()) {
+        list_ptr = &parsed_bookmarks["marks"];
+      } else {
+        throw CoreError("bad_request", "Invalid bookmarks setting value");
+      }
+    }
     Transaction tx(*db_);
     const int64_t now = now_ms();
     const SyncStamp stamp = next_sync_stamp(*db_, sync_, now);
@@ -2196,15 +2203,7 @@ json Workspace::set_setting(const json& request) {
     clear.bind_text_static(5, doc_id);
     clear.step_done();
 
-    if (val && !val->empty()) {
-      const json parsed = json::parse(*val, nullptr, false);
-      const json* list_ptr = nullptr;
-      if (parsed.is_array()) {
-        list_ptr = &parsed;
-      } else if (parsed.is_object() && parsed.contains("marks") &&
-                 parsed["marks"].is_array()) {
-        list_ptr = &parsed["marks"];
-      }
+    {
       if (list_ptr) {
         Statement chk_page(
             *db_,

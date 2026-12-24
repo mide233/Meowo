@@ -101,6 +101,9 @@ BlobRecord BlobStore::upsert_blob_row(Database& db, const std::string& sha256,
       "VALUES(?, ?, ?, ?, 'local', 0, ?, ?, ?) "
       "ON CONFLICT(sha256) DO UPDATE SET "
       "local_state = 'local', "
+      "size = excluded.size, "
+      "mime = excluded.mime, "
+      "kind = excluded.kind, "
       "pinned = MAX(blobs.pinned, excluded.pinned), "
       "last_accessed_at = excluded.last_accessed_at;");
   stmt.bind_text_static(1, sha256);
@@ -369,6 +372,11 @@ int64_t BlobStore::extract_to_file(Database& db, std::string_view sha256,
   if (!is_regular_file_path(src)) {
     throw CoreError("asset_not_found", "Local blob file is missing on disk");
   }
+  int64_t disk_size = 0;
+  std::string size_err;
+  if (!regular_file_size(src, disk_size, size_err) || disk_size != rec->size) {
+    throw CoreError("storage_failed", "Local blob size does not match metadata");
+  }
 
   const fs::path parent = target.parent_path();
   if (!parent.empty() && !is_directory_path(parent)) {
@@ -401,6 +409,7 @@ int64_t BlobStore::extract_to_file(Database& db, std::string_view sha256,
                     "Unable to create extraction temp file: " + err);
   }
   std::vector<char> chunk(kAssetCopyChunkBytes);
+  Sha256 hasher;
   int64_t total = 0;
   while (in) {
     in.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
@@ -411,12 +420,17 @@ int64_t BlobStore::extract_to_file(Database& db, std::string_view sha256,
         throw CoreError("storage_export_failed",
                         "Unable to write extracted blob: " + err);
       }
+      hasher.update(chunk.data(), static_cast<size_t>(got));
       total += static_cast<int64_t>(got);
     }
   }
   if (in.bad()) {
     out.close_quietly();
     throw CoreError("storage_export_failed", "I/O error reading blob");
+  }
+  if (total != rec->size || hasher.final_hex() != rec->sha256) {
+    out.close_quietly();
+    throw CoreError("storage_failed", "Local blob failed integrity verification");
   }
   if (!out.sync_and_close(err)) {
     throw CoreError("storage_export_failed",
@@ -456,6 +470,11 @@ std::string BlobStore::read_bytes(std::string_view sha256,
       throw CoreError("storage_failed", "Short read on blob file");
     }
   }
+  Sha256 hasher;
+  if (size > 0) hasher.update(out.data(), out.size());
+  if (hasher.final_hex() != sha256) {
+    throw CoreError("storage_failed", "Blob failed integrity verification");
+  }
   return out;
 }
 
@@ -472,6 +491,31 @@ void BlobStore::touch_access(Database& db, std::string_view sha256,
   }
 }
 
+std::vector<std::string> BlobStore::parse_audio_note_blob_refs(
+    std::string_view raw) {
+  std::vector<std::string> refs;
+  if (raw.empty()) return refs;
+  const nlohmann::json parsed =
+      nlohmann::json::parse(raw.begin(), raw.end(), nullptr, false);
+  const nlohmann::json* sessions = nullptr;
+  if (parsed.is_array()) {
+    sessions = &parsed;
+  } else if (parsed.is_object()) {
+    auto it = parsed.find("sessions");
+    if (it != parsed.end() && it->is_array()) sessions = &(*it);
+  }
+  if (!sessions) return refs;
+  for (const auto& entry : *sessions) {
+    if (!entry.is_object()) continue;
+    auto it = entry.find("assetId");
+    if (it != entry.end() && it->is_string()) {
+      const std::string sha = it->get<std::string>();
+      if (Sha256::is_valid_hex(sha)) refs.push_back(sha);
+    }
+  }
+  return refs;
+}
+
 std::unordered_set<std::string> BlobStore::collect_audio_note_blob_refs(
     Database& db) {
   std::unordered_set<std::string> refs;
@@ -479,18 +523,8 @@ std::unordered_set<std::string> BlobStore::collect_audio_note_blob_refs(
                  "SELECT value FROM settings WHERE key LIKE 'audioNotes.%';");
   while (stmt.step_row()) {
     const std::string raw = stmt.column_text(0);
-    if (raw.empty()) continue;
-    const nlohmann::json parsed =
-        nlohmann::json::parse(raw.begin(), raw.end(), nullptr, false);
-    if (!parsed.is_array()) continue;
-    for (const auto& entry : parsed) {
-      if (!entry.is_object()) continue;
-      auto it = entry.find("assetId");
-      if (it != entry.end() && it->is_string()) {
-        const std::string sha = it->get<std::string>();
-        if (Sha256::is_valid_hex(sha)) refs.insert(sha);
-      }
-    }
+    const auto parsed = parse_audio_note_blob_refs(raw);
+    refs.insert(parsed.begin(), parsed.end());
   }
   return refs;
 }

@@ -121,6 +121,9 @@ class BlobStore {
 
   // Collects all blob SHA-256 hashes referenced by audioNotes.* settings so
   // orphan GC and delete_asset never destroy recorded voice notes.
+  // Parses an audioNotes.<docId> JSON value (both current {"v":1,"sessions":[...]} and legacy array shapes) and returns all valid asset SHA-256 refs.
+  static std::vector<std::string> parse_audio_note_blob_refs(std::string_view raw);
+
   static std::unordered_set<std::string> collect_audio_note_blob_refs(
       Database& db);
 
