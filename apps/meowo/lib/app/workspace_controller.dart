@@ -271,6 +271,15 @@ class WorkspaceController extends ChangeNotifier {
 
   /// Commits a split-divider drag: if dragged past extreme edge (< 0.16 or > 0.84),
   /// cleanly closes the crushed pane just like iPadOS Split View.
+  void _restoreUsableSplitRatio() {
+    if (_disposed) return;
+    final restored = splitRatio.clamp(0.25, 0.75).toDouble();
+    if ((restored - splitRatio).abs() < 0.002) return;
+    splitRatio = restored;
+    splitRatioNotifier.value = restored;
+    notifyListeners();
+  }
+
   Future<void> finishSplitDrag() async {
     if (_disposed || !isSplitScreen) return;
     if (splitRatio < 0.16) {
@@ -278,7 +287,14 @@ class WorkspaceController extends ChangeNotifier {
       final keep = secondaryTab;
       if (keep != null) {
         final saved = await activeTab?.flush() ?? true;
-        if (_disposed || !saved) return;
+        if (_disposed) return;
+        if (!saved) {
+          _restoreUsableSplitRatio();
+          throw MeowoException(
+            'save_failed',
+            'Unable to save the active pane before leaving split view.',
+          );
+        }
         activeTab = keep;
         secondaryTab = null;
         splitScreenOpen = false;
@@ -288,7 +304,12 @@ class WorkspaceController extends ChangeNotifier {
         keep.ensureForegroundResources();
         _notifyShell();
       } else {
-        if (!await _closeSplitScreenChecked()) return;
+        try {
+          if (!await _closeSplitScreenChecked()) return;
+        } catch (_) {
+          _restoreUsableSplitRatio();
+          rethrow;
+        }
         splitRatio = 0.5;
         splitRatioNotifier.value = 0.5;
         _notifyShell();
@@ -297,17 +318,18 @@ class WorkspaceController extends ChangeNotifier {
     }
     if (splitRatio > 0.84) {
       // Crushed right pane -> keep left pane full screen.
-      if (!await _closeSplitScreenChecked()) return;
+      try {
+        if (!await _closeSplitScreenChecked()) return;
+      } catch (_) {
+        _restoreUsableSplitRatio();
+        rethrow;
+      }
       splitRatio = 0.5;
       splitRatioNotifier.value = 0.5;
       _notifyShell();
       return;
     }
-    if (splitRatio < 0.25 || splitRatio > 0.75) {
-      splitRatio = splitRatio.clamp(0.25, 0.75).toDouble();
-      splitRatioNotifier.value = splitRatio;
-      if (!_disposed) notifyListeners();
-    }
+    _restoreUsableSplitRatio();
   }
 
   void closeSplitScreen() {

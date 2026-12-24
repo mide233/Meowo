@@ -1101,8 +1101,9 @@ class _MeowoShellState extends State<MeowoShell>
                                   allowEdgeZone: true,
                                 );
                               },
-                              onHorizontalDragEnd: (_) =>
-                                  unawaited(workspace.finishSplitDrag()),
+                              onHorizontalDragEnd: (_) => unawaited(
+                                _guard(workspace.finishSplitDrag),
+                              ),
                               child: Container(
                                 width: 14,
                                 color: scheme.surfaceContainerHighest
@@ -1134,7 +1135,10 @@ class _MeowoShellState extends State<MeowoShell>
                                             workspace.setSplitRatio(0.5);
                                           case 'close':
                                             unawaited(
-                                              workspace.closeSplitScreenAsync(),
+                                              _guard(
+                                                workspace
+                                                    .closeSplitScreenAsync,
+                                              ),
                                             );
                                         }
                                       },
@@ -1235,7 +1239,10 @@ class _MeowoShellState extends State<MeowoShell>
                                                       ),
                                                 ),
                                             onCloseSplit: () => unawaited(
-                                              workspace.closeSplitScreenAsync(),
+                                              _guard(
+                                                workspace
+                                                    .closeSplitScreenAsync,
+                                              ),
                                             ),
                                           ),
                                   ),
