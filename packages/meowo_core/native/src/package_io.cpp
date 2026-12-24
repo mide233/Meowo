@@ -586,8 +586,8 @@ json import_document_package(
   for (size_t i = 0; i < staged.size(); ++i) {
     auto& sb_item = staged[i];
     if (sb_item.already_local) {
-      blobs.adopt_temp_file(db, blobs.path_for(sb_item.sha256), sb_item.sha256,
-                            sb_item.size, sb_item.mime, sb_item.kind, false);
+      blobs.register_local_blob(db, sb_item.sha256, sb_item.size, sb_item.mime,
+                                sb_item.kind, false);
     } else {
       blobs.adopt_temp_file(db, sb_item.temp_path, sb_item.sha256, sb_item.size,
                             sb_item.mime, sb_item.kind, false);

@@ -281,6 +281,9 @@ TEST(Outline, BlobProtectionAndMarkdownTreeAndPackageRoundTrip) {
       core.call({{"op", "import_document"}, {"sourcePath", pkg.string()}});
   EXPECT_EQ(pkg_imp["kind"], "outline");
   EXPECT_EQ(pkg_imp["pageCount"], 2);
+  // Re-importing a package that references an already-local blob must not
+  // delete or corrupt the existing blob file.
+  EXPECT_TRUE(fs::exists(dir.path / "blobs" / sha.substr(0, 2) / sha));
 
   // Purging the page referencing the blob allows GC to reclaim it only when
   // no other imported page references it.

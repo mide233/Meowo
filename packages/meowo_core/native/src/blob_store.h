@@ -67,6 +67,12 @@ class BlobStore {
                              const std::string& mime, const std::string& kind,
                              bool pinned = false);
 
+  // Registers an existing local blob file already verified at |sha256| without
+  // touching it (used when an imported package references a local blob).
+  BlobRecord register_local_blob(Database& db, const std::string& sha256,
+                                 int64_t size, const std::string& mime,
+                                 const std::string& kind, bool pinned = false);
+
   // Registers a remote-only blob placeholder (local_state='remote') during sync.
   void register_remote_blob(Database& db, const std::string& sha256,
                             int64_t size, const std::string& mime,

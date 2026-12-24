@@ -222,6 +222,32 @@ BlobRecord BlobStore::put_bytes(Database& db, const void* data, size_t size,
   return rec;
 }
 
+BlobRecord BlobStore::register_local_blob(Database& db,
+                                          const std::string& sha256,
+                                          int64_t size,
+                                          const std::string& mime,
+                                          const std::string& kind,
+                                          bool pinned) {
+  if (!Sha256::is_valid_hex(sha256)) {
+    throw CoreError("bad_request", "Invalid SHA-256 hash");
+  }
+  if (!is_valid_kind(kind)) {
+    throw CoreError("bad_request", "Unknown blob kind: " + kind);
+  }
+  if (size < 0) {
+    throw CoreError("bad_request", "Invalid blob size");
+  }
+  const fs::path target = path_for(sha256);
+  int64_t existing_size = 0;
+  std::string err;
+  if (!regular_file_size(target, existing_size, err) ||
+      existing_size != size) {
+    throw CoreError("storage_failed",
+                    "Existing local blob does not match package metadata");
+  }
+  return upsert_blob_row(db, sha256, size, mime, kind, pinned, true);
+}
+
 BlobRecord BlobStore::adopt_temp_file(Database& db, const fs::path& temp_file,
                                       const std::string& sha256, int64_t size,
                                       const std::string& mime,
@@ -233,6 +259,9 @@ BlobRecord BlobStore::adopt_temp_file(Database& db, const fs::path& temp_file,
     throw CoreError("bad_request", "Unknown blob kind: " + kind);
   }
   const fs::path target = path_for(sha256);
+  if (temp_file == target) {
+    return register_local_blob(db, sha256, size, mime, kind, pinned);
+  }
   int64_t existing_size = 0;
   std::string err;
   bool deduplicated = false;
