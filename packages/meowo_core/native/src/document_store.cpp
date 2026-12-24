@@ -1655,7 +1655,7 @@ SaveDocumentResult save_document_in_db(
     Statement del(
         db,
         "UPDATE elements SET deleted_at = ?, blob_sha256 = NULL, "
-        "updated_at = ?, hlc = ?, local_seq = ? "
+        "points_blob = NULL, updated_at = ?, hlc = ?, local_seq = ? "
         "WHERE id = ? AND document_id = ?;");
     for (const auto& id :
          require_ids(request["deleteElements"], "deleteElements")) {
@@ -1689,7 +1689,7 @@ SaveDocumentResult save_document_in_db(
     Statement del_elems(
         db,
         "UPDATE elements SET deleted_at = ?, blob_sha256 = NULL, "
-        "updated_at = ?, hlc = ?, local_seq = ? "
+        "points_blob = NULL, updated_at = ?, hlc = ?, local_seq = ? "
         "WHERE layer_id = ? AND document_id = ? "
         "AND deleted_at IS NULL;");
     Statement find_text_elems(
@@ -1744,7 +1744,7 @@ SaveDocumentResult save_document_in_db(
     Statement del_elems(
         db,
         "UPDATE elements SET deleted_at = ?, blob_sha256 = NULL, "
-        "updated_at = ?, hlc = ?, local_seq = ? "
+        "points_blob = NULL, updated_at = ?, hlc = ?, local_seq = ? "
         "WHERE page_id = ? AND document_id = ? "
         "AND deleted_at IS NULL;");
     Statement del_layers(
@@ -2059,6 +2059,10 @@ SaveDocumentResult save_document_in_db(
         upsert_elem.step_done();
 
         // Incremental derived index maintenance (only for non-strokes!).
+        if (prev_kind == "text" && type != "text") {
+          delete_wikilinks_for_source(db, "element_text", id);
+          delete_embedded_tasks_for_source(db, "element_text", id);
+        }
         if (type == "text" || type == "attachment") {
           upsert_fts_row(db, "element_text", id, document_id, linfo.page_index,
                          plain_text);
@@ -2070,8 +2074,6 @@ SaveDocumentResult save_document_in_db(
           }
         } else if (prev_kind == "text" || prev_kind == "attachment") {
           delete_fts_row(db, "element_text", id);
-          delete_wikilinks_for_source(db, "element_text", id);
-          delete_embedded_tasks_for_source(db, "element_text", id);
         }
       }
 

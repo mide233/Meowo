@@ -717,3 +717,67 @@ TEST(DocumentStore, InfiniteSheetTitleRoundTripsAndMigratesLegacyV4) {
     EXPECT_EQ(reopened["pages"][0]["title"], "Migrated Sheet");
   }
 }
+
+TEST(DocumentStore, ClearsStrokePointsOnSoftDeleteAndStaleIndexesOnTypeChange) {
+  TempDir dir;
+  Core core(dir.path);
+  const json target = create_paged(core, "Target Doc");
+  const std::string target_id = target["document"]["id"];
+  const json created = create_paged(core, "Source Doc");
+  const std::string id = created["document"]["id"];
+  const std::string page_id = created["pages"][0]["id"];
+  const json page = core.call({{"op", "get_page"}, {"documentId", id}, {"pageId", page_id}});
+  const std::string layer = page["layers"][0]["id"];
+
+  core.call({{"op", "save_document"},
+             {"documentId", id},
+             {"upsertElements", json::array({
+                 json{{"id", "stroke-del"}, {"layerId", layer}, {"index", 0},
+                      {"data", {{"id", "stroke-del"}, {"type", "stroke"}, {"color", "#111111"},
+                                {"width", 2.0}, {"highlighter", false}, {"opacity", 1.0},
+                                {"points", json::array({json::array({1.0, 2.0, 0.5}),
+                                                        json::array({3.0, 4.0, 1.0})})}}}},
+                 json{{"id", "text-keep"}, {"layerId", layer}, {"index", 1},
+                      {"data", {{"id", "text-keep"}, {"type", "text"}, {"x", 10.0}, {"y", 30.0},
+                                {"w", 200.0}, {"h", 80.0},
+                                {"markdown", "[[Target Doc]]\n- [ ] Task to clear"}}}},
+             })}});
+
+  // Type change text -> attachment should remove stale backlinks and embedded tasks.
+  const json bl_before = core.call({{"op", "list_document_backlinks"}, {"documentId", target_id}});
+  ASSERT_EQ(bl_before["mentioningDocuments"].size(), 1u);
+  ASSERT_EQ(core.call({{"op", "harvest_embedded_tasks"}})["items"].size(), 1u);
+  core.call({{"op", "save_document"},
+             {"documentId", id},
+             {"upsertElements", json::array({json{
+                  {"id", "text-keep"}, {"layerId", layer}, {"index", 1},
+                  {"data", {{"id", "text-keep"}, {"type", "attachment"}, {"name", "file.bin"},
+                            {"mime", "application/octet-stream"}, {"size", 0}, {"x", 10.0},
+                            {"y", 30.0}, {"w", 200.0}, {"h", 80.0}}}}})}});
+  const json bl_after = core.call({{"op", "list_document_backlinks"}, {"documentId", target_id}});
+  EXPECT_EQ(bl_after["mentioningDocuments"].size(), 0u);
+  EXPECT_EQ(core.call({{"op", "harvest_embedded_tasks"}})["items"].size(), 0u);
+
+  // Soft-deleting an element clears points_blob to avoid retaining stroke data.
+  const fs::path ws_path = dir.path / "workspace.sqlite";
+  sqlite3* db = nullptr;
+  ASSERT_EQ(sqlite3_open_v2(ws_path.string().c_str(), &db, SQLITE_OPEN_READONLY, nullptr), SQLITE_OK);
+  auto points_type = [&](const char* element_id) -> int {
+    sqlite3_stmt* st = nullptr;
+    EXPECT_EQ(sqlite3_prepare_v2(db, "SELECT points_blob FROM elements WHERE id=?;", -1, &st, nullptr),
+              SQLITE_OK);
+    sqlite3_bind_text(st, 1, element_id, -1, SQLITE_TRANSIENT);
+    EXPECT_EQ(sqlite3_step(st), SQLITE_ROW);
+    const int type = sqlite3_column_type(st, 0);
+    sqlite3_finalize(st);
+    return type;
+  };
+  EXPECT_EQ(points_type("stroke-del"), SQLITE_BLOB);
+  core.call({{"op", "save_document"},
+             {"documentId", id},
+             {"deleteElements", json::array({"stroke-del"})},
+             {"elementOrder", json::array({json{{"layerId", layer},
+                                                 {"ids", json::array({"text-keep"})}}})}});
+  EXPECT_EQ(points_type("stroke-del"), SQLITE_NULL);
+  sqlite3_close(db);
+}
