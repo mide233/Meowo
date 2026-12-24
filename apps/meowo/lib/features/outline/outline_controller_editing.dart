@@ -370,6 +370,7 @@ extension OutlineControllerEditing on OutlineController {
       _pendingFocusOffset = cleaned.length;
     }
     _bufferVersion++;
+    _onBlockContentChanged();
     _markDirty();
     _notify();
   }
@@ -390,6 +391,7 @@ extension OutlineControllerEditing on OutlineController {
     _focusedBlockId = cur.id;
     _pendingFocusOffset = before.length + insert.length;
     _bufferVersion++;
+    _onBlockContentChanged();
     _markDirty();
     _notify();
   }
@@ -400,6 +402,7 @@ extension OutlineControllerEditing on OutlineController {
     if (cur.secondaryText == body) return;
     _pushUndo('toggle-${cur.id}');
     _blocks[index] = cur.copyWith(secondaryText: body);
+    _onBlockContentChanged(headings: false);
     _markDirty();
     _notify();
   }
@@ -455,6 +458,7 @@ extension OutlineControllerEditing on OutlineController {
       imageAlign: align ?? cur.imageAlign,
       text: caption ?? cur.text,
     );
+    _onBlockContentChanged(headings: false);
     _markDirty();
     _notify();
   }
@@ -481,6 +485,7 @@ extension OutlineControllerEditing on OutlineController {
       );
     }
     _bufferVersion++;
+    _onBlockContentChanged();
     _markDirty();
     _notify();
   }
@@ -515,6 +520,7 @@ extension OutlineControllerEditing on OutlineController {
       _pendingFocusOffset = text.length;
     }
     _bufferVersion++;
+    _onBlockContentChanged();
     _markDirty();
     _notify();
   }
@@ -542,6 +548,7 @@ extension OutlineControllerEditing on OutlineController {
       _focusedBlockId = cur.id;
       _pendingFocusOffset = 0;
       _bufferVersion++;
+      _onBlockContentChanged();
       _markDirty();
       _notify();
       return;
@@ -561,6 +568,7 @@ extension OutlineControllerEditing on OutlineController {
     _bufferVersion++;
     _slashTrigger = null;
     _wikiTrigger = null;
+    _onBlockContentChanged();
     _markDirty();
     _notify();
   }
@@ -589,6 +597,7 @@ extension OutlineControllerEditing on OutlineController {
     _focusedBlockId = prev.id;
     _pendingFocusOffset = joinAt;
     _bufferVersion++;
+    _onBlockContentChanged();
     _markDirty();
     _notify();
   }
@@ -606,6 +615,7 @@ extension OutlineControllerEditing on OutlineController {
       _pendingFocusOffset = _blocks[target].text.length;
     }
     _bufferVersion++;
+    _onBlockContentChanged();
     _markDirty();
     _notify();
   }
@@ -641,6 +651,7 @@ extension OutlineControllerEditing on OutlineController {
       ),
     );
     _bufferVersion++;
+    _onBlockContentChanged();
     _markDirty();
     _notify();
   }
@@ -655,6 +666,7 @@ extension OutlineControllerEditing on OutlineController {
     final item = _blocks.removeAt(oldIndex);
     _blocks.insert(target, item);
     _bufferVersion++;
+    _onBlockContentChanged();
     _markDirty();
     _notify();
   }
@@ -695,6 +707,7 @@ extension OutlineControllerEditing on OutlineController {
     final nextRows = [for (final r in cur.rows) List<String>.from(r)];
     nextRows[row][col] = value;
     _blocks[blockIndex] = cur.copyWith(rows: nextRows);
+    _onBlockContentChanged(headings: false);
     _markDirty();
     _notify();
   }
@@ -711,6 +724,7 @@ extension OutlineControllerEditing on OutlineController {
     ];
     _blocks[blockIndex] = cur.copyWith(rows: nextRows);
     _bufferVersion++;
+    _onBlockContentChanged(headings: false);
     _markDirty();
     _notify();
   }
@@ -726,6 +740,7 @@ extension OutlineControllerEditing on OutlineController {
       ..removeAt(row);
     _blocks[blockIndex] = cur.copyWith(rows: nextRows);
     _bufferVersion++;
+    _onBlockContentChanged(headings: false);
     _markDirty();
     _notify();
   }
@@ -742,6 +757,7 @@ extension OutlineControllerEditing on OutlineController {
     final nextAligns = [...cur.alignments, TableColumnAlign.left];
     _blocks[blockIndex] = cur.copyWith(rows: nextRows, alignments: nextAligns);
     _bufferVersion++;
+    _onBlockContentChanged(headings: false);
     _markDirty();
     _notify();
   }
@@ -768,6 +784,7 @@ extension OutlineControllerEditing on OutlineController {
     ];
     _blocks[blockIndex] = cur.copyWith(rows: nextRows, alignments: nextAligns);
     _bufferVersion++;
+    _onBlockContentChanged(headings: false);
     _markDirty();
     _notify();
   }
@@ -809,6 +826,7 @@ extension OutlineControllerEditing on OutlineController {
       ),
     );
     _bufferVersion++;
+    _onBlockContentChanged();
     _markDirty();
     _notify();
   }
@@ -891,6 +909,7 @@ extension OutlineControllerEditing on OutlineController {
       text: '${b.text.substring(0, m.start)}$replacement${b.text.substring(m.end)}',
     );
     _bufferVersion++;
+    _onBlockContentChanged();
     _recomputeFindMatches();
     _markDirty();
     _notify();
@@ -916,6 +935,7 @@ extension OutlineControllerEditing on OutlineController {
     }
     if (!changed) return;
     _bufferVersion++;
+    _onBlockContentChanged();
     _recomputeFindMatches();
     _markDirty();
     _notify();

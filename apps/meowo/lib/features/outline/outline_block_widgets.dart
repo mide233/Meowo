@@ -154,6 +154,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
       widget.controller.focusBlock(widget.block.id);
     } else if (widget.controller.focusedBlockId == widget.block.id) {
       widget.onActiveControllerChanged(null);
+      widget.controller.focusBlock(null);
     }
   }
 
@@ -856,8 +857,11 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
+        final lower = constraints.maxWidth < 140.0
+            ? constraints.maxWidth
+            : 140.0;
         final maxW = (constraints.maxWidth * b.imageWidth.maxFraction)
-            .clamp(140.0, constraints.maxWidth);
+            .clamp(lower, constraints.maxWidth);
         final cacheW = (maxW * dpr).round().clamp(256, 2048);
         Widget imageWidget;
         String? lightboxPath;
@@ -879,6 +883,13 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
                 });
                 return const Icon(Icons.broken_image_outlined, size: 42);
               },
+            );
+          } else if (ctrl.isBlobFileFailed(sha)) {
+            imageWidget = const SizedBox(
+              height: 140,
+              child: Center(
+                child: Icon(Icons.broken_image_outlined, size: 42),
+              ),
             );
           } else {
             WidgetsBinding.instance.addPostFrameCallback((_) {

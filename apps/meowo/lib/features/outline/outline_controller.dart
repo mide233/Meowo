@@ -142,6 +142,14 @@ class OutlineController extends ChangeNotifier {
     _cachedWordCount = null;
   }
 
+  /// Invalidates block-derived caches after a content mutation and schedules
+  /// a throttled word-count refresh.
+  void _onBlockContentChanged({bool headings = true}) {
+    _invalidateBlockCaches();
+    if (headings) _bumpHeadings();
+    _scheduleWordCountBump();
+  }
+
   void _bumpTree() {
     _invalidateTreeCaches();
     if (!_disposed) treeNotifier.value++;
@@ -157,6 +165,7 @@ class OutlineController extends ChangeNotifier {
   }
 
   void _scheduleWordCountBump() {
+    if (_disposed) return;
     _wordCountTimer?.cancel();
     _wordCountTimer = Timer(const Duration(milliseconds: 250), () {
       if (!_disposed) wordCountNotifier.value++;
@@ -570,6 +579,7 @@ class OutlineController extends ChangeNotifier {
       ),
     );
     _bufferVersion++;
+    _onBlockContentChanged();
     _markDirty();
     _notify();
     await setPageIcon(_activePage!.id, tpl.icon);
@@ -627,7 +637,11 @@ class OutlineController extends ChangeNotifier {
       if (nextMd == null) return false;
       _pushUndo(null);
       _blocks = parseOutlineMarkdown(nextMd);
+      _focusedBlockId = null;
+      _slashTrigger = null;
+      _wikiTrigger = null;
       _bufferVersion++;
+      _onBlockContentChanged();
       _markDirty();
       _notify();
       return flush();
@@ -762,12 +776,14 @@ class OutlineController extends ChangeNotifier {
 
   Future<void> trashPage(String pageId) async {
     if (readOnly) return;
-    repository.trashOutlinePage(documentId, pageId);
-    if (_activePage?.id == pageId && _dirty) {
-      _cancelTimers();
-      _dirty = false;
-      _dirtyPageId = null;
+    if (_dirty && (_dirtyPageId ?? _activePage?.id) == pageId) {
+      final flushed = await flush();
+      if (!flushed) {
+        _notify();
+        return;
+      }
     }
+    repository.trashOutlinePage(documentId, pageId);
     await _reloadPageList();
     if (_activePage?.id == pageId) {
       if (activePages.isNotEmpty) {
@@ -806,9 +822,18 @@ class OutlineController extends ChangeNotifier {
 
   String? cachedBlobFilePath(String sha256) => _blobFileCache[sha256];
 
+  bool isBlobFileFailed(String sha256) =>
+      _blobFileFailed.contains(sha256) && !_blobFileCache.containsKey(sha256);
+
   void evictCachedBlob(String sha256) {
-    _blobFileCache.remove(sha256);
+    final cached = _blobFileCache.remove(sha256);
     _blobFileFailed.remove(sha256);
+    if (cached != null) {
+      try {
+        final file = File(cached);
+        if (file.existsSync()) file.deleteSync();
+      } catch (_) {}
+    }
   }
 
   static String _extForBlob({String? fileName, String? mime}) {
@@ -864,6 +889,7 @@ class OutlineController extends ChangeNotifier {
         return outPath;
       } catch (_) {
         _blobFileFailed.add(sha256);
+        _notify();
         return null;
       } finally {
         _blobFileInflight.remove(sha256);
@@ -907,6 +933,8 @@ class OutlineController extends ChangeNotifier {
       idx + 1,
       OutlineBlock(kind: OutlineBlockKind.paragraph),
     );
+    _bufferVersion++;
+    _onBlockContentChanged();
     _markDirty();
     _notify();
     return block;
@@ -938,6 +966,8 @@ class OutlineController extends ChangeNotifier {
         ? _blocks.length
         : (afterIndex + 1).clamp(0, _blocks.length);
     _blocks.insert(idx, block);
+    _bufferVersion++;
+    _onBlockContentChanged();
     _markDirty();
     _notify();
     return block;

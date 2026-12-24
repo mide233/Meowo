@@ -620,6 +620,56 @@ final greeting = 'hello';
       );
     });
 
+    testWidgets('focus loss clears block editing before title takes focus', (
+      tester,
+    ) async {
+      final opened = repo.createDocument(
+        title: 'Focus Wiki',
+        kind: DocumentKind.outline,
+      );
+      final editorCtrl = EditorController(
+        repository: repo,
+        opened: opened,
+        readOnly: false,
+      );
+      final ctrl = editorCtrl.outlineController!;
+      await tester.runAsync(() => ctrl.initialize());
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: MeowoTheme.light(),
+          locale: const Locale('zh'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: Scaffold(
+            body: OutlineScreen(
+              editorController: editorCtrl,
+              controller: ctrl,
+              workspace: workspace,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('输入 / 插入块，或直接写 Markdown...'));
+      await tester.pumpAndSettle();
+      expect(ctrl.focusedBlockId, isNotNull);
+
+      final titleField = find.byType(TextField).first;
+      await tester.tap(titleField);
+      await tester.pump();
+      expect(ctrl.focusedBlockId, isNull);
+
+      await tester.enterText(titleField, 'Renamed');
+      await tester.pump();
+      expect(ctrl.focusedBlockId, isNull);
+      expect(ctrl.title, 'Renamed');
+
+      await tester.runAsync(() => ctrl.flush());
+      editorCtrl.dispose();
+    });
+
     testWidgets('inline leadingTabsSlot shares 48dp top bar and readOnly banner renders', (
       tester,
     ) async {
@@ -678,6 +728,78 @@ final greeting = 'hello';
       expect(find.byIcon(Icons.lock_outline), findsOneWidget);
       expect(tester.takeException(), isNull);
       editorCtrl.dispose();
+    });
+
+    test('block-derived caches stay fresh after structural and find/replace mutations', () async {
+      final opened = repo.createDocument(
+        title: 'Cache Wiki',
+        kind: DocumentKind.outline,
+      );
+      final ctrl = OutlineController(
+        repository: repo,
+        meta: opened.document,
+        readOnly: false,
+      );
+      await ctrl.initialize();
+
+      ctrl.updateBlockText(0, '# ');
+      expect(ctrl.blocks.first.kind, OutlineBlockKind.heading1);
+      ctrl.updateBlockText(0, 'Heading');
+      expect(ctrl.headings.map((h) => h.text), ['Heading']);
+
+      ctrl.convertBlockKind(0, OutlineBlockKind.paragraph);
+      expect(ctrl.headings, isEmpty);
+
+      ctrl.insertBlockAfter(
+        0,
+        kind: OutlineBlockKind.heading2,
+        text: 'Inserted',
+      );
+      expect(ctrl.headings.map((h) => h.text), ['Inserted']);
+
+      final beforeWords = ctrl.wordCountNotifier.value;
+      final wordCountBefore = ctrl.wordCount;
+      ctrl.insertBlockAfter(1, text: 'one two three');
+      expect(ctrl.wordCount, greaterThan(wordCountBefore));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(ctrl.wordCountNotifier.value, greaterThan(beforeWords));
+
+      final wordCountAfterInsert = ctrl.wordCount;
+      ctrl.setFindOpen(true);
+      ctrl.setFindQuery('one');
+      ctrl.replaceAllMatches('one two');
+      expect(ctrl.wordCount, greaterThan(wordCountAfterInsert));
+
+      ctrl.dispose();
+    });
+
+    test('trashing dirty active page flushes edits so restore keeps them', () async {
+      final opened = repo.createDocument(
+        title: 'Trash Wiki',
+        kind: DocumentKind.outline,
+      );
+      final ctrl = OutlineController(
+        repository: repo,
+        meta: opened.document,
+        readOnly: false,
+      );
+      await ctrl.initialize();
+      final page = ctrl.activePage!;
+
+      ctrl.updateBlockText(0, 'unsaved edit before trash');
+      expect(ctrl.hasUnsavedChanges, isTrue);
+      await ctrl.trashPage(page.id);
+      expect(
+        repo.getOutlinePage(opened.document.id, page.id).contentMarkdown,
+        contains('unsaved edit before trash'),
+      );
+
+      await ctrl.restorePage(page.id);
+      expect(
+        repo.getOutlinePage(opened.document.id, page.id).contentMarkdown,
+        contains('unsaved edit before trash'),
+      );
+      ctrl.dispose();
     });
 
     test('plain typing skips redundant full-tree notifications and async flush preserves mid-flight edits', () async {

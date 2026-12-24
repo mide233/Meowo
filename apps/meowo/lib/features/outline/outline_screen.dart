@@ -313,70 +313,90 @@ class OutlineScreenState extends State<OutlineScreen> {
   }
 
   Future<void> _pickAndInsertImage({int? afterIndex}) async {
-    final file = await openFile(
-      acceptedTypeGroups: const [
-        XTypeGroup(
-          label: 'Images',
-          extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'],
-        ),
-      ],
-    );
-    if (file == null) return;
-    final ext = file.name.split('.').last.toLowerCase();
-    final mime = switch (ext) {
-      'jpg' || 'jpeg' => 'image/jpeg',
-      'webp' => 'image/webp',
-      'gif' => 'image/gif',
-      _ => 'image/png',
-    };
-    await ctrl.insertImageFromFile(
-      file.path,
-      name: file.name,
-      mime: mime,
-      afterIndex: afterIndex,
-    );
+    final l10n = context.l10n;
+    try {
+      final file = await openFile(
+        acceptedTypeGroups: const [
+          XTypeGroup(
+            label: 'Images',
+            extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'],
+          ),
+        ],
+      );
+      if (file == null || !mounted) return;
+      final ext = file.name.split('.').last.toLowerCase();
+      final mime = switch (ext) {
+        'jpg' || 'jpeg' => 'image/jpeg',
+        'webp' => 'image/webp',
+        'gif' => 'image/gif',
+        _ => 'image/png',
+      };
+      await ctrl.insertImageFromFile(
+        file.path,
+        name: file.name,
+        mime: mime,
+        afterIndex: afterIndex,
+      );
+    } catch (e) {
+      if (mounted) showErrorSnackBar(context, describeError(l10n, e));
+    }
   }
 
   Future<void> _pickAndInsertAttachment({int? afterIndex}) async {
-    final file = await openFile();
-    if (file == null) return;
-    await ctrl.insertAttachmentFromFile(
-      file.path,
-      name: file.name,
-      mime: file.mimeType ?? 'application/octet-stream',
-      afterIndex: afterIndex,
-    );
+    final l10n = context.l10n;
+    try {
+      final file = await openFile();
+      if (file == null || !mounted) return;
+      await ctrl.insertAttachmentFromFile(
+        file.path,
+        name: file.name,
+        mime: file.mimeType ?? 'application/octet-stream',
+        afterIndex: afterIndex,
+      );
+    } catch (e) {
+      if (mounted) showErrorSnackBar(context, describeError(l10n, e));
+    }
   }
 
   Future<void> _pickCoverImage() async {
-    final file = await openFile(
-      acceptedTypeGroups: const [
-        XTypeGroup(
-          label: 'Images',
-          extensions: ['png', 'jpg', 'jpeg', 'webp'],
-        ),
-      ],
-    );
-    if (file == null) return;
-    final ext = file.name.split('.').last.toLowerCase();
-    final mime = switch (ext) {
-      'jpg' || 'jpeg' => 'image/jpeg',
-      'webp' => 'image/webp',
-      _ => 'image/png',
-    };
-    await ctrl.setCoverFromFile(file.path, mime);
+    final l10n = context.l10n;
+    try {
+      final file = await openFile(
+        acceptedTypeGroups: const [
+          XTypeGroup(
+            label: 'Images',
+            extensions: ['png', 'jpg', 'jpeg', 'webp'],
+          ),
+        ],
+      );
+      if (file == null || !mounted) return;
+      final ext = file.name.split('.').last.toLowerCase();
+      final mime = switch (ext) {
+        'jpg' || 'jpeg' => 'image/jpeg',
+        'webp' => 'image/webp',
+        _ => 'image/png',
+      };
+      await ctrl.setCoverFromFile(file.path, mime);
+    } catch (e) {
+      if (mounted) showErrorSnackBar(context, describeError(l10n, e));
+    }
   }
 
   Future<void> _openAttachment(String url, String name, String mime) async {
     if (!url.startsWith('meowo-blob://')) return;
+    final l10n = context.l10n;
     final sha = url.substring('meowo-blob://'.length);
-    final path = await ctrl.resolveBlobFilePath(
-      sha,
-      mime: mime,
-      fileName: name,
-    );
-    if (path == null || !mounted) return;
-    await openFileWithSystem(path: path, mime: mime);
+    try {
+      final path = await ctrl.resolveBlobFilePath(
+        sha,
+        mime: mime,
+        fileName: name,
+      );
+      if (path == null || !mounted) return;
+      await openFileWithSystem(path: path, mime: mime);
+    } catch (e) {
+      if (mounted) showErrorSnackBar(context, describeError(l10n, e));
+    }
   }
 
   Future<void> _handleWikiLinkTap(String target) async {
