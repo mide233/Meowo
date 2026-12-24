@@ -96,6 +96,7 @@ class _MeowoAnchoredMenuButtonState<T>
           constraints: widget.constraints,
           placement: widget.placement,
           barrierLabel: barrierLabel,
+          reduced: MeowoMotion.reduce(context),
         ),
       );
     } finally {
@@ -146,12 +147,14 @@ class MeowoAnchoredMenuRoute<T> extends PopupRoute<T> {
     required this.constraints,
     required this.placement,
     required this.barrierLabel,
+    this.reduced = false,
   });
 
   final Rect anchor;
   final List<PopupMenuEntry<T>> items;
   final BoxConstraints constraints;
   final MeowoMenuPlacement placement;
+  final bool reduced;
 
   @override
   final String? barrierLabel;
@@ -163,10 +166,12 @@ class MeowoAnchoredMenuRoute<T> extends PopupRoute<T> {
   bool get barrierDismissible => true;
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 220);
+  Duration get transitionDuration =>
+      reduced ? Duration.zero : const Duration(milliseconds: 220);
 
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 130);
+  Duration get reverseTransitionDuration =>
+      reduced ? Duration.zero : const Duration(milliseconds: 130);
 
   // Crisp critically-near-damped spring: snappy arrival without 20+ frames of
   // sub-pixel settling tail on 60Hz OpenGLES GPUs.
