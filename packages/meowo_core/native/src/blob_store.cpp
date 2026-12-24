@@ -32,6 +32,21 @@ bool ends_with(std::string_view s, std::string_view suffix) {
          s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
+bool file_matches_sha256(const fs::path& path, int64_t expected_size,
+                         std::string_view expected_sha) {
+  if (expected_size < 0) return false;
+  int64_t existing_size = 0;
+  std::string err;
+  if (!regular_file_size(path, existing_size, err) ||
+      existing_size != expected_size) {
+    return false;
+  }
+  std::string actual_sha;
+  int64_t hashed_size = 0;
+  if (!Sha256::hash_file(path, actual_sha, hashed_size, err)) return false;
+  return hashed_size == expected_size && actual_sha == expected_sha;
+}
+
 }  // namespace
 
 BlobStore::BlobStore(fs::path root) : root_(std::move(root)) {}
@@ -190,11 +205,10 @@ BlobRecord BlobStore::put_bytes(Database& db, const void* data, size_t size,
   const std::string sha256 = Sha256::hash_hex(data, size);
   const fs::path final_path = path_for(sha256);
 
-  // O(1) dedup fast path before touching tmp/.
-  int64_t existing_size = 0;
+  // Dedup only when the existing content-addressed file still matches the
+  // expected hash, so a corrupted same-size file gets replaced safely.
   std::string err;
-  if (regular_file_size(final_path, existing_size, err) &&
-      existing_size == static_cast<int64_t>(size)) {
+  if (file_matches_sha256(final_path, static_cast<int64_t>(size), sha256)) {
     return upsert_blob_row(db, sha256, static_cast<int64_t>(size), mime, kind,
                            pinned, true);
   }
@@ -238,10 +252,7 @@ BlobRecord BlobStore::register_local_blob(Database& db,
     throw CoreError("bad_request", "Invalid blob size");
   }
   const fs::path target = path_for(sha256);
-  int64_t existing_size = 0;
-  std::string err;
-  if (!regular_file_size(target, existing_size, err) ||
-      existing_size != size) {
+  if (!file_matches_sha256(target, size, sha256)) {
     throw CoreError("storage_failed",
                     "Existing local blob does not match package metadata");
   }
@@ -262,23 +273,21 @@ BlobRecord BlobStore::adopt_temp_file(Database& db, const fs::path& temp_file,
   if (temp_file == target) {
     return register_local_blob(db, sha256, size, mime, kind, pinned);
   }
-  int64_t existing_size = 0;
   std::string err;
   bool deduplicated = false;
 
-  if (regular_file_size(target, existing_size, err) && existing_size == size) {
+  if (file_matches_sha256(target, size, sha256)) {
     remove_path_quietly(temp_file);
     deduplicated = true;
   } else {
     ensure_directory(target.parent_path(), "storage_failed");
     const PublishStatus pub = publish_temp_file(temp_file, target, false, err);
     if (pub == PublishStatus::kExists) {
-      if (regular_file_size(target, existing_size, err) &&
-          existing_size == size) {
+      if (file_matches_sha256(target, size, sha256)) {
         remove_path_quietly(temp_file);
         deduplicated = true;
       } else {
-        // Corrupt existing target with wrong size: overwrite safely.
+        // Corrupt existing target: overwrite safely.
         const PublishStatus pub2 =
             publish_temp_file(temp_file, target, true, err);
         if (pub2 != PublishStatus::kOk) {

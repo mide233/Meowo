@@ -115,6 +115,33 @@ TEST(AssetStore, StreamsLargeAssetAndExtractsByteForByte) {
                     "asset_not_found");
 }
 
+TEST(AssetStore, ReplacesCorruptSameSizeBlobInsteadOfTrustingSize) {
+  TempDir temp;
+  Core core(temp.path);
+  const std::string id = create_doc(core);
+  const fs::path source = temp.path / "good.txt";
+  write_binary_file(source, "good");
+  const json first = core.call({{"op", "add_asset_file"},
+                                {"documentId", id},
+                                {"sourcePath", source.string()},
+                                {"name", "good.txt"},
+                                {"mime", "text/plain"}});
+  const std::string asset_id = first["id"];
+  const fs::path blob_path =
+      temp.path / "blobs" / asset_id.substr(0, 2) / asset_id;
+  ASSERT_TRUE(fs::exists(blob_path));
+  write_binary_file(blob_path, "evil");
+
+  const json repaired = core.call({{"op", "add_asset_file"},
+                                   {"documentId", id},
+                                   {"sourcePath", source.string()},
+                                   {"name", "good-copy.txt"},
+                                   {"mime", "text/plain"}});
+  EXPECT_EQ(repaired["id"], asset_id);
+  EXPECT_EQ(repaired["deduplicated"], false);
+  expect_blob_matches_file(temp.path, asset_id, source);
+}
+
 TEST(AssetStore, ProtectsReferencedAssetsAcrossElementsAndMemos) {
   TempDir temp;
   Core core(temp.path);
