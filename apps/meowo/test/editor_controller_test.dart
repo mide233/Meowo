@@ -156,6 +156,7 @@ void main() {
 
     controller.selectAt(text.bounds.center);
     expect(controller.selectedIds, {text.id});
+    expect(controller.setSelectedCardTint(CardTint.paper), 1);
     controller.beginSelectionTransform();
     controller.updateSelectionTranslation(const Offset(20, 30));
     controller.endSelectionTransform();
@@ -174,6 +175,7 @@ void main() {
     final pasted = controller.page!.layers.first.elements.last as TextElement;
     expect(pasted.id, isNot(text.id));
     expect(pasted.x, text.x + 12);
+    expect(pasted.cardTint, CardTint.paper);
     expect(controller.selectedIds, {pasted.id});
 
     controller.deleteSelection();
