@@ -70,6 +70,8 @@ extension _WorkspaceControllerIo on WorkspaceController {
       selectedFolderId = null;
       await refresh(reloadFolders: false, reloadReadingProgress: false);
     }
+    await _refreshCatalogSummaryCounts();
+    if (_disposed) return result;
     if (_todoController != null) {
       _todoController!.refresh();
     }

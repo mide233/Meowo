@@ -405,6 +405,24 @@ extension _WorkspaceControllerCatalog on WorkspaceController {
     return true;
   }
 
+  Future<void> _refreshCatalogSummaryCounts() async {
+    if (_disposed) return;
+    try {
+      final results = await Future.wait<List<DocumentSummary>>([
+        repository.listDocumentsAsync(),
+        repository.listDocumentsAsync(trash: true),
+      ]);
+      if (_disposed) return;
+      _knownActiveDocs
+        ..clear()
+        ..addEntries(results[0].map((doc) => MapEntry(doc.id, doc)));
+      _trashDocumentCount = results[1].length;
+      _recomputeActiveCountsFromCache();
+    } catch (_) {
+      // Preserve existing counts when a summary refresh cannot complete.
+    }
+  }
+
   void _recomputeActiveCountsFromCache() {
     _allDocumentCount = _knownActiveDocs.length;
     var favCount = 0;
