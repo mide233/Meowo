@@ -1698,6 +1698,19 @@ json Workspace::export_pdf(const json& request) {
   if (export_req.pages.empty()) {
     throw CoreError("bad_request", "No pages selected for PDF export");
   }
+  if (book_meta && book_meta->encrypted && book_meta->password.empty()) {
+    bool needs_source = false;
+    for (const auto& page : export_req.pages) {
+      if (!page.notePage && page.sourceIndex >= 0) {
+        needs_source = true;
+        break;
+      }
+    }
+    if (needs_source) {
+      throw CoreError("book_password_required",
+                      "PDF requires a password to export");
+    }
+  }
 
   const fs::path temp_pdf =
       parent / (target_path.filename().string() + ".tmp-" + new_uuidv7());

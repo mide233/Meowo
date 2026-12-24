@@ -399,15 +399,15 @@ TEST(BookImport, EncryptedPdfRequiresPasswordSkipsFtsAndSupportsSessionUnlock) {
   EXPECT_EQ(locked_info["unlocked"], false);
   EXPECT_EQ(render_rgba_error_code(core, id, 0, 1.0), "book_password_required");
 
-  // Exporting while locked cannot decrypt source and reports fallback pages.
+  // Exporting while locked must fail honestly instead of publishing a blank
+  // overlay-only PDF without the encrypted source pages.
   const fs::path locked_target = temp.path / "encrypted-locked-out.pdf";
-  const json locked_export =
+  EXPECT_CORE_ERROR(
       core.call({{"op", "export_pdf"},
                  {"documentId", id},
-                 {"targetPath", locked_target.string()}});
-  EXPECT_TRUE(fs::exists(locked_target));
-  EXPECT_TRUE(locked_export["vectorPages"].empty());
-  EXPECT_EQ(locked_export["fallbackPages"].size(), 2u);
+                 {"targetPath", locked_target.string()}}),
+      "book_password_required");
+  EXPECT_FALSE(fs::exists(locked_target));
 
   // Unlocking with the wrong password fails; unlocking with the right password restores access.
   EXPECT_CORE_ERROR(core.call({{"op", "unlock_book_session"},
