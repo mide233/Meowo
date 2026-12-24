@@ -7,7 +7,6 @@ import 'package:flutter/services.dart';
 import '../../app/workspace_controller.dart';
 import '../../core/models.dart';
 import '../../l10n/count_text.dart';
-import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
 import '../../ui/anchored_menu.dart';
 import '../../ui/controls.dart';
@@ -218,11 +217,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
       task: task,
     );
     if (!ok && mounted) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text(context.l10n.sourceLinkOpenFailed)),
-        );
+      showPlainSnackBar(context, context.l10n.sourceLinkOpenFailed);
     }
   }
 
@@ -598,11 +593,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
   Future<void> _openSourceRef(SourceRef ref) async {
     final ok = await widget.workspace.openSourceRef(ref);
     if (!ok && mounted) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text(context.l10n.sourceLinkOpenFailed)),
-        );
+      showPlainSnackBar(context, context.l10n.sourceLinkOpenFailed);
     }
   }
 
@@ -1187,14 +1178,9 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                     textInputAction: TextInputAction.done,
                     onSubmitted: (_) => _submitQuickAdd(),
                     style: MeowoType.bodyStyle(scheme.onSurface),
-                    decoration: InputDecoration(
+                    decoration: MeowoSurface.borderlessInputDecoration(
                       hintText: l10n.todoAddTaskHint,
                       hintStyle: MeowoType.bodyStyle(scheme.onSurfaceVariant),
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      filled: false,
-                      isDense: true,
                       contentPadding: const EdgeInsets.symmetric(vertical: 8),
                     ),
                   ),
@@ -2404,22 +2390,9 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                             left: 0,
                             right: 0,
                             bottom: 0,
-                            height: effectiveBottomInset + 20.0,
-                            child: IgnorePointer(
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    begin: Alignment.topCenter,
-                                    end: Alignment.bottomCenter,
-                                    colors: [
-                                      pageColor.withValues(alpha: 0.0),
-                                      pageColor.withValues(alpha: 0.58),
-                                      pageColor.withValues(alpha: 0.90),
-                                    ],
-                                    stops: const [0.0, 0.55, 1.0],
-                                  ),
-                                ),
-                              ),
+                            child: MeowoBottomScrim(
+                              color: pageColor,
+                              height: effectiveBottomInset + 20.0,
                             ),
                           ),
                           Positioned(
@@ -3026,11 +2999,7 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
       fn();
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text(describeError(context.l10n, error))),
-        );
+      showPlainErrorSnackBar(context, error);
     }
   }
 
@@ -3071,11 +3040,7 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
       }
     } catch (error) {
       if (!fromDispose && mounted) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(content: Text(describeError(context.l10n, error))),
-          );
+        showPlainErrorSnackBar(context, error);
       }
     }
   }
@@ -3230,13 +3195,8 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                                   onChanged: (_) => _scheduleSave(),
                                   onSubmitted: (_) =>
                                       _flushTitleAndNote(fromDispose: false),
-                                  decoration: const InputDecoration(
-                                    border: InputBorder.none,
-                                    enabledBorder: InputBorder.none,
-                                    focusedBorder: InputBorder.none,
-                                    filled: false,
-                                    isDense: true,
-                                  ),
+                                  decoration:
+                                      MeowoSurface.borderlessInputDecoration(),
                                 ),
                               ),
                               IconButton(
@@ -3343,17 +3303,13 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                                     style: MeowoType.bodyStyle(
                                       scheme.onSurface,
                                     ),
-                                    decoration: InputDecoration(
-                                      hintText: l10n.todoAddStepHint,
-                                      hintStyle: MeowoType.bodyStyle(
-                                        scheme.onSurfaceVariant,
-                                      ),
-                                      isDense: true,
-                                      border: InputBorder.none,
-                                      enabledBorder: InputBorder.none,
-                                      focusedBorder: InputBorder.none,
-                                      filled: false,
-                                    ),
+                                    decoration:
+                                        MeowoSurface.borderlessInputDecoration(
+                                          hintText: l10n.todoAddStepHint,
+                                          hintStyle: MeowoType.bodyStyle(
+                                            scheme.onSurfaceVariant,
+                                          ),
+                                        ),
                                   ),
                                 ),
                                 ValueListenableBuilder<TextEditingValue>(
@@ -3701,16 +3657,11 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                         maxLines: 10,
                         onChanged: (_) => _scheduleSave(),
                         style: MeowoType.bodyStyle(scheme.onSurface),
-                        decoration: InputDecoration(
+                        decoration: MeowoSurface.borderlessInputDecoration(
                           hintText: l10n.todoNoteHint,
                           hintStyle: MeowoType.bodyStyle(
                             scheme.onSurfaceVariant,
                           ),
-                          border: InputBorder.none,
-                          enabledBorder: InputBorder.none,
-                          focusedBorder: InputBorder.none,
-                          filled: false,
-                          isDense: true,
                           contentPadding: EdgeInsets.zero,
                         ),
                       ),

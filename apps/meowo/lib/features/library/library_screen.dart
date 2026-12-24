@@ -2114,9 +2114,7 @@ class LibraryScreenState extends State<LibraryScreen> {
                 succeeded + failed,
                 failed,
               );
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text(message)));
+        showPlainSnackBar(context, message);
       }
     } finally {
       workspace.endImportBatch();

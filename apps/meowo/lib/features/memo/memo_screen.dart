@@ -494,11 +494,7 @@ class MemoScreenState extends State<MemoScreen> {
                         unawaited(
                           Clipboard.setData(ClipboardData(text: combined)),
                         );
-                        ScaffoldMessenger.of(context)
-                          ..hideCurrentSnackBar()
-                          ..showSnackBar(
-                            SnackBar(content: Text(l10n.copied)),
-                          );
+                        showPlainSnackBar(context, l10n.copied);
                         _exitSelectionMode();
                       },
               ),
@@ -574,9 +570,7 @@ class MemoScreenState extends State<MemoScreen> {
       memoController.promoteMemoToNote(memo.id);
       await widget.workspace.refresh(reloadReadingProgress: false, silent: true);
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(l10n.memoPromotedSuccess)));
+      showPlainSnackBar(context, l10n.memoPromotedSuccess);
     });
   }
 
@@ -589,20 +583,14 @@ class MemoScreenState extends State<MemoScreen> {
       );
       if (!mounted) return;
       unawaited(HapticFeedback.lightImpact());
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(l10n.memoCreatedTodoNotice)));
+      showPlainSnackBar(context, l10n.memoCreatedTodoNotice);
     });
   }
 
   Future<void> _openSourceRef(SourceRef ref) async {
     final ok = await widget.workspace.openSourceRef(ref);
     if (!ok && mounted) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text(context.l10n.sourceLinkOpenFailed)),
-        );
+      showPlainSnackBar(context, context.l10n.sourceLinkOpenFailed);
     }
   }
 
@@ -999,15 +987,10 @@ class MemoScreenState extends State<MemoScreen> {
                       maxLines: shortViewport ? 3 : 5,
                       keyboardType: TextInputType.multiline,
                       style: MeowoType.bodyStyle(scheme.onSurface),
-                      decoration: InputDecoration(
+                      decoration: MeowoSurface.borderlessInputDecoration(
                         hintText: l10n.memoComposerHint,
                         hintMaxLines: 1,
                         hintStyle: MeowoType.bodyStyle(scheme.onSurfaceVariant),
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        filled: false,
-                        isDense: true,
                         contentPadding: EdgeInsets.symmetric(
                           vertical: shortViewport ? 7 : 10,
                         ),
@@ -1432,9 +1415,7 @@ class MemoScreenState extends State<MemoScreen> {
                       unawaited(
                         Clipboard.setData(ClipboardData(text: combined)),
                       );
-                      ScaffoldMessenger.of(context)
-                        ..hideCurrentSnackBar()
-                        ..showSnackBar(SnackBar(content: Text(l10n.copied)));
+                      showPlainSnackBar(context, l10n.copied);
                     },
                     onCreateTodo: () => _createTodoFromMemo(memo),
                     onTapTag: (tag) => memoController.setTag(
@@ -1643,25 +1624,12 @@ class MemoScreenState extends State<MemoScreen> {
                               left: 0,
                               right: 0,
                               bottom: 0,
-                              height:
-                                  _portraitBottomBarHeight +
-                                  widget.bottomContentInset +
-                                  20.0,
-                              child: IgnorePointer(
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topCenter,
-                                      end: Alignment.bottomCenter,
-                                      colors: [
-                                        pageColor.withValues(alpha: 0.0),
-                                        pageColor.withValues(alpha: 0.58),
-                                        pageColor.withValues(alpha: 0.90),
-                                      ],
-                                      stops: const [0.0, 0.55, 1.0],
-                                    ),
-                                  ),
-                                ),
+                              child: MeowoBottomScrim(
+                                color: pageColor,
+                                height:
+                                    _portraitBottomBarHeight +
+                                    widget.bottomContentInset +
+                                    20.0,
                               ),
                             ),
                             Positioned(
@@ -1969,15 +1937,7 @@ class _MemoBubbleCard extends StatelessWidget {
                                     );
                                   } catch (error) {
                                     if (!context.mounted) return;
-                                    ScaffoldMessenger.of(context)
-                                      ..hideCurrentSnackBar()
-                                      ..showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                            describeError(context.l10n, error),
-                                          ),
-                                        ),
-                                      );
+                                    showPlainSnackBar(context, describeError(context.l10n, error),);
                                   }
                                 },
                               ),
@@ -2243,11 +2203,7 @@ class MemoImageThumbTile extends StatelessWidget {
       );
     } catch (error) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text(describeError(context.l10n, error))),
-        );
+      showPlainErrorSnackBar(context, error);
     }
   }
 

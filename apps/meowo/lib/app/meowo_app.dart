@@ -20,6 +20,7 @@ import '../platform/dynamic_color.dart';
 import '../platform/open_temp_cleanup.dart';
 import '../ui/anchored_menu.dart';
 import '../ui/controls.dart';
+import '../ui/error_feedback.dart';
 import '../ui/home_chrome.dart';
 import '../ui/home_unified_sidebar.dart';
 import '../ui/motion.dart';
@@ -123,24 +124,7 @@ class _MeowoAppState extends State<MeowoApp> {
         darkTheme: _cachedDarkTheme,
         themeMode: widget.workspace.themeMode,
         themeAnimationDuration: Duration.zero,
-        builder: (context, child) {
-          final brightness = Theme.of(context).brightness;
-          final overlay = brightness == Brightness.dark
-              ? SystemUiOverlayStyle.light.copyWith(
-                  statusBarColor: Colors.transparent,
-                  systemNavigationBarColor: Colors.transparent,
-                  systemNavigationBarDividerColor: Colors.transparent,
-                )
-              : SystemUiOverlayStyle.dark.copyWith(
-                  statusBarColor: Colors.transparent,
-                  systemNavigationBarColor: Colors.transparent,
-                  systemNavigationBarDividerColor: Colors.transparent,
-                );
-          return AnnotatedRegion<SystemUiOverlayStyle>(
-            value: overlay,
-            child: child ?? const SizedBox.shrink(),
-          );
-        },
+        builder: buildSystemUiRegion,
         home: MeowoShell(
           workspace: widget.workspace,
           openTempSweep: widget.openTempSweep,
@@ -356,11 +340,7 @@ class _MeowoShellState extends State<MeowoShell>
         final saved = await workspace.flushAllTabs();
         if (!saved && mounted) {
           final l10n = context.l10n;
-          ScaffoldMessenger.of(context)
-            ..hideCurrentSnackBar()
-            ..showSnackBar(
-              SnackBar(content: Text(errorCodeText(l10n, 'save_failed'))),
-            );
+          showPlainSnackBar(context, errorCodeText(l10n, 'save_failed'));
         }
         return saved ? ui.AppExitResponse.exit : ui.AppExitResponse.cancel;
       },
@@ -537,10 +517,7 @@ class _MeowoShellState extends State<MeowoShell>
       await action();
     } catch (error) {
       if (!mounted) return;
-      final l10n = context.l10n;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(describeError(l10n, error))));
+      showPlainErrorSnackBar(context, error);
     }
   }
 
@@ -3249,22 +3226,10 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
                       left: 0,
                       right: 0,
                       bottom: 0,
-                      height: bottomSafeInset + 36.0,
-                      child: IgnorePointer(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                pageColor.withValues(alpha: 0.0),
-                                pageColor.withValues(alpha: 0.62),
-                                pageColor.withValues(alpha: 0.90),
-                              ],
-                              stops: const [0.0, 0.55, 1.0],
-                            ),
-                          ),
-                        ),
+                      child: MeowoBottomScrim(
+                        color: pageColor,
+                        height: bottomSafeInset + 36.0,
+                        midAlpha: 0.62,
                       ),
                     ),
                   if (!widget.keyboardOpen)

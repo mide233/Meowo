@@ -12,8 +12,9 @@ import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
 import '../../platform/export_target.dart';
 import '../../ui/anchored_menu.dart';
-import '../../ui/controls.dart';
 import '../../ui/confirm_dialog.dart';
+import '../../ui/controls.dart';
+import '../../ui/error_feedback.dart';
 import '../../ui/motion.dart';
 import '../../ui/rich_markdown_view.dart';
 import '../../ui/source_ref_chip.dart';
@@ -263,9 +264,7 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
       _saveFailed = true;
       if (mounted) {
         final msg = describeError(context.l10n, error);
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text(msg)));
+        showPlainSnackBar(context, msg);
       }
     } finally {
       _saveInFlight = false;
@@ -302,9 +301,7 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
       if (mounted) {
         setState(() => _saving = false);
         final msg = describeError(context.l10n, error);
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text(msg)));
+        showPlainSnackBar(context, msg);
       }
       return false;
     }
@@ -354,11 +351,7 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
       setState(() => _memo = updated);
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text(describeError(context.l10n, error))),
-        );
+      showPlainErrorSnackBar(context, error);
     } finally {
       if (picked != null) await discardPickedFile(picked);
     }
@@ -379,11 +372,7 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
       setState(() => _memo = updated);
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text(describeError(context.l10n, error))),
-        );
+      showPlainErrorSnackBar(context, error);
     }
   }
 
@@ -422,18 +411,10 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
       await commitExportDestination(dest);
       committed = true;
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(l10n.exportMeowoSuccess(dest.userVisiblePath)),
-          ),
-        );
+      showPlainSnackBar(context, l10n.exportMeowoSuccess(dest.userVisiblePath));
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(describeError(l10n, error))));
+      showPlainErrorSnackBar(context, error);
     } finally {
       if (dest != null && !committed) {
         await discardExportDestination(dest);
@@ -450,15 +431,11 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
       memoController.promoteMemoToNote(current.id);
       await widget.workspace.refresh(reloadReadingProgress: false, silent: true);
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(l10n.memoPromotedSuccess)));
+      showPlainSnackBar(context, l10n.memoPromotedSuccess);
       Navigator.of(context).pop();
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(describeError(l10n, error))));
+      showPlainErrorSnackBar(context, error);
     }
   }
 
@@ -485,11 +462,7 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
       if (mounted) Navigator.of(context).pop();
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text(describeError(context.l10n, error))),
-        );
+      showPlainErrorSnackBar(context, error);
     }
   }
 
@@ -684,13 +657,7 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                       await memoController.openMemoAsset(documentId, file);
                     } catch (error) {
                       if (!context.mounted) return;
-                      ScaffoldMessenger.of(context)
-                        ..hideCurrentSnackBar()
-                        ..showSnackBar(
-                          SnackBar(
-                            content: Text(describeError(context.l10n, error)),
-                          ),
-                        );
+                      showPlainErrorSnackBar(context, error);
                     }
                   },
                   onDeleted: _readOnly
@@ -750,14 +717,9 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                 style: MeowoType.bodyStyle(
                   scheme.onSurface,
                 ).copyWith(height: lineHeight),
-                decoration: InputDecoration(
+                decoration: MeowoSurface.borderlessInputDecoration(
                   hintText: hintText,
                   hintStyle: MeowoType.bodyStyle(scheme.onSurfaceVariant),
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  filled: false,
-                  isDense: true,
                   contentPadding: EdgeInsets.zero,
                 ),
               ),
@@ -979,11 +941,7 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                             unawaited(
                               Clipboard.setData(ClipboardData(text: combined)),
                             );
-                            ScaffoldMessenger.of(context)
-                              ..hideCurrentSnackBar()
-                              ..showSnackBar(
-                                SnackBar(content: Text(l10n.copied)),
-                              );
+                            showPlainSnackBar(context, l10n.copied);
                           case 'exportMd':
                             unawaited(_exportMarkdown());
                           case 'todo':
@@ -996,25 +954,9 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                                         current,
                                         fallbackTitle: l10n.navMemo,
                                       );
-                                  ScaffoldMessenger.of(context)
-                                    ..hideCurrentSnackBar()
-                                    ..showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          l10n.memoCreatedTodoNotice,
-                                        ),
-                                      ),
-                                    );
+                                  showPlainSnackBar(context, l10n.memoCreatedTodoNotice,);
                                 } catch (error) {
-                                  ScaffoldMessenger.of(context)
-                                    ..hideCurrentSnackBar()
-                                    ..showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          describeError(l10n, error),
-                                        ),
-                                      ),
-                                    );
+                                  showPlainSnackBar(context, describeError(l10n, error),);
                                 }
                               }
                             }
