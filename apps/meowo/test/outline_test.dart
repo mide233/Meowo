@@ -802,6 +802,114 @@ final greeting = 'hello';
       ctrl.dispose();
     });
 
+    test('evicting a source-path image cache never deletes the original file', () async {
+      final opened = repo.createDocument(
+        title: 'Blob Safety',
+        kind: DocumentKind.outline,
+      );
+      final ctrl = OutlineController(
+        repository: repo,
+        meta: opened.document,
+        readOnly: false,
+      );
+      await ctrl.initialize();
+      final source = File('${harness.dir.path}/original_img.png')
+        ..writeAsBytesSync([137, 80, 78, 71]);
+      final block = await ctrl.insertImageFromFile(
+        source.path,
+        name: 'original_img.png',
+        mime: 'image/png',
+      );
+      expect(block, isNotNull);
+      final sha = block!.url.substring('meowo-blob://'.length);
+      expect(ctrl.cachedBlobFilePath(sha), source.path);
+      ctrl.evictCachedBlob(sha);
+      expect(source.existsSync(), isTrue);
+      ctrl.dispose();
+    });
+
+    test('structural edits refresh find matches and replacements stay in bounds', () async {
+      final opened = repo.createDocument(
+        title: 'Find Safety',
+        kind: DocumentKind.outline,
+      );
+      final ctrl = OutlineController(
+        repository: repo,
+        meta: opened.document,
+        readOnly: false,
+      );
+      await ctrl.initialize();
+      ctrl.updateBlockText(0, 'alpha one');
+      ctrl.insertBlockAfter(0, text: 'alpha two');
+      ctrl.setFindOpen(true);
+      ctrl.setFindQuery('alpha');
+      expect(ctrl.findMatches.length, 2);
+      ctrl.deleteBlock(1);
+      expect(ctrl.findMatches.length, 1);
+      expect(ctrl.findMatches.first.blockIndex, 0);
+      ctrl.replaceActiveMatch('beta');
+      expect(ctrl.blocks[0].text, 'beta one');
+      ctrl.dispose();
+    });
+
+    test('consuming a slash trigger removes command text before special actions', () async {
+      final opened = repo.createDocument(
+        title: 'Slash Safety',
+        kind: DocumentKind.outline,
+      );
+      final ctrl = OutlineController(
+        repository: repo,
+        meta: opened.document,
+        readOnly: false,
+      );
+      await ctrl.initialize();
+      ctrl.updateBlockText(0, 'Hello /image', cursorOffset: 12);
+      expect(ctrl.slashTrigger, isNotNull);
+      ctrl.consumeSlashTrigger();
+      expect(ctrl.slashTrigger, isNull);
+      expect(ctrl.blocks.first.text, 'Hello ');
+      ctrl.dispose();
+    });
+
+    test('moving the active page updates its summary parent and sort key', () async {
+      final opened = repo.createDocument(
+        title: 'Move Safety',
+        kind: DocumentKind.outline,
+      );
+      final ctrl = OutlineController(
+        repository: repo,
+        meta: opened.document,
+        readOnly: false,
+      );
+      await ctrl.initialize();
+      final root = ctrl.activePage!;
+      final child = await ctrl.createPage(parentId: root.id, title: 'Child');
+      await ctrl.selectPage(child!.id);
+      expect(ctrl.activePage!.parentId, root.id);
+      expect(await ctrl.movePage(child.id, newParentId: null), isTrue);
+      expect(ctrl.activePage!.parentId, isNull);
+      final listed = ctrl.allPages.firstWhere((p) => p.id == child.id);
+      expect(listed.parentId, isNull);
+      ctrl.dispose();
+    });
+
+    test('isEmptyPage only treats a blank paragraph page as empty', () async {
+      final opened = repo.createDocument(
+        title: 'Empty Safety',
+        kind: DocumentKind.outline,
+      );
+      final ctrl = OutlineController(
+        repository: repo,
+        meta: opened.document,
+        readOnly: false,
+      );
+      await ctrl.initialize();
+      expect(ctrl.isEmptyPage, isTrue);
+      ctrl.convertBlockKind(0, OutlineBlockKind.table);
+      expect(ctrl.isEmptyPage, isFalse);
+      ctrl.dispose();
+    });
+
     test('plain typing skips redundant full-tree notifications and async flush preserves mid-flight edits', () async {
       final opened = repo.createDocument(
         title: 'Perf Wiki',

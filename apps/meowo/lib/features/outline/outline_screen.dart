@@ -290,7 +290,7 @@ class OutlineScreenState extends State<OutlineScreen> {
     final trig = ctrl.slashTrigger;
     final afterIdx = trig?.blockIndex ?? ctrl.blocks.length - 1;
     if (item.isSpecialAction) {
-      ctrl.dismissOverlays();
+      ctrl.consumeSlashTrigger();
       switch (item.specialId) {
         case 'image':
           await _pickAndInsertImage(afterIndex: afterIdx);
@@ -796,7 +796,8 @@ class OutlineScreenState extends State<OutlineScreen> {
                     alignment: Alignment.bottomCenter,
                     enterDuration: MeowoMotion.enterFast,
                     exitDuration: MeowoMotion.exitFast,
-                    child: OutlineFormatToolbar(
+                    child: TextFieldTapRegion(
+                      child: OutlineFormatToolbar(
                       canUndo: ctrl.canUndo,
                       canRedo: ctrl.canRedo,
                       onUndo: ctrl.undo,
@@ -893,6 +894,7 @@ class OutlineScreenState extends State<OutlineScreen> {
                         }
                       },
                     ),
+                      ),
                   ),
                 ],
               ),
@@ -1475,8 +1477,7 @@ class OutlineScreenState extends State<OutlineScreen> {
             ? ctrl.findMatches[ctrl.findActiveIndex].blockIndex
             : -1;
     final maxW = ctrl.fullWidth ? double.infinity : 780.0;
-    final isEmptyPage = blocks.isEmpty ||
-        (blocks.length == 1 && blocks.first.text.isEmpty);
+    final isEmptyPage = ctrl.isEmptyPage;
 
     return Stack(
       children: [
@@ -1588,10 +1589,12 @@ class OutlineScreenState extends State<OutlineScreen> {
             exitDuration: MeowoMotion.exitFast,
             slideOffset: const Offset(0, 0.08),
             alignment: AlignmentDirectional.bottomStart,
-            child: OutlineSlashPalette(
-              query: ctrl.slashTrigger?.query ?? '',
-              onSelect: (item) => unawaited(_handleSlashSelect(item)),
-              onDismiss: ctrl.dismissOverlays,
+            child: TextFieldTapRegion(
+              child: OutlineSlashPalette(
+                query: ctrl.slashTrigger?.query ?? '',
+                onSelect: (item) => unawaited(_handleSlashSelect(item)),
+                onDismiss: ctrl.dismissOverlays,
+              ),
             ),
           ),
         ),
@@ -1604,20 +1607,22 @@ class OutlineScreenState extends State<OutlineScreen> {
             exitDuration: MeowoMotion.exitFast,
             slideOffset: const Offset(0, 0.08),
             alignment: AlignmentDirectional.bottomStart,
-            child: OutlineWikiPopup(
-              query: ctrl.wikiTrigger?.query ?? '',
-              pages: ctrl.activePages,
-              onSelect: ctrl.applyWikiSuggestion,
-              onCreate: (title) async {
-                final created = await ctrl.createPage(
-                  parentId: page.id,
-                  title: title,
-                  openAfter: false,
-                );
-                if (created != null) {
-                  ctrl.applyWikiSuggestion(created.title);
-                }
-              },
+            child: TextFieldTapRegion(
+              child: OutlineWikiPopup(
+                query: ctrl.wikiTrigger?.query ?? '',
+                pages: ctrl.activePages,
+                onSelect: ctrl.applyWikiSuggestion,
+                onCreate: (title) async {
+                  final created = await ctrl.createPage(
+                    parentId: page.id,
+                    title: title,
+                    openAfter: false,
+                  );
+                  if (created != null) {
+                    ctrl.applyWikiSuggestion(created.title);
+                  }
+                },
+              ),
             ),
           ),
         ),

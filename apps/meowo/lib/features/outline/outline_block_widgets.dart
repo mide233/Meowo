@@ -211,6 +211,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
 
   @override
   void dispose() {
+    if (widget.isFocused) widget.onActiveControllerChanged(null);
     _focusNode.removeListener(_onFocusChanged);
     _focusNode.dispose();
     _textCtrl.dispose();
@@ -1112,9 +1113,12 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
   }
 
   Widget _buildInlineToc(BuildContext context, ColorScheme scheme) {
-    final headings = widget.controller.headings;
     final l10n = context.l10n;
-    return Container(
+    return ValueListenableBuilder<int>(
+      valueListenable: widget.controller.headingsNotifier,
+      builder: (context, _, _) {
+        final headings = widget.controller.headings;
+        return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: MeowoSurface.blockColor(scheme),
@@ -1166,6 +1170,8 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
               ),
         ],
       ),
+    );
+      },
     );
   }
 

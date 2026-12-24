@@ -147,8 +147,17 @@ class OutlineController extends ChangeNotifier {
   void _onBlockContentChanged({bool headings = true}) {
     _invalidateBlockCaches();
     if (headings) _bumpHeadings();
+    _slashTrigger = null;
+    _wikiTrigger = null;
+    if (_findOpen) _recomputeFindMatches();
     _scheduleWordCountBump();
   }
+
+  bool get isEmptyPage =>
+      _blocks.isEmpty ||
+      (_blocks.length == 1 &&
+          _blocks.first.kind == OutlineBlockKind.paragraph &&
+          _blocks.first.text.trim().isEmpty);
 
   void _bumpTree() {
     _invalidateTreeCaches();
@@ -297,6 +306,8 @@ class OutlineController extends ChangeNotifier {
   final Map<String, String> _blobFileCache = {};
   final Map<String, Future<String?>> _blobFileInflight = {};
   final Set<String> _blobFileFailed = {};
+  // Only temp files we extracted under meowo-outline-blobs may be deleted.
+  final Set<String> _ownedBlobShas = {};
 
   void _notify() {
     if (!_disposed) notifyListeners();
@@ -419,6 +430,7 @@ class OutlineController extends ChangeNotifier {
   }
 
   void _applyLoadedPage(OutlinePage page) {
+    if (_disposed) return;
     _cancelTimers();
     _activePage = page;
     _title = page.title;
@@ -541,6 +553,7 @@ class OutlineController extends ChangeNotifier {
       isTemplate: isTemplate,
     );
     await _reloadPageList();
+    if (_disposed) return null;
     if (openAfter) {
       _applyLoadedPage(created);
       if (_blocks.isNotEmpty) _focusedBlockId = _blocks.first.id;
@@ -732,13 +745,22 @@ class OutlineController extends ChangeNotifier {
   }) async {
     if (readOnly) return false;
     try {
-      repository.moveOutlinePage(
+      final moved = repository.moveOutlinePage(
         documentId,
         pageId,
         newParentId: newParentId,
         beforePageId: beforePageId,
         afterPageId: afterPageId,
       );
+      if (_activePage?.id == pageId) {
+        _activePage = _activePage!.copyWith(
+          summary: _activePage!.summary.copyWith(
+            parentId: moved.parentId,
+            sortKey: moved.sortKey,
+            updatedAt: moved.updatedAt,
+          ),
+        );
+      }
       await _reloadPageList();
       _notify();
       return true;
@@ -827,8 +849,9 @@ class OutlineController extends ChangeNotifier {
 
   void evictCachedBlob(String sha256) {
     final cached = _blobFileCache.remove(sha256);
+    final owned = _ownedBlobShas.remove(sha256);
     _blobFileFailed.remove(sha256);
-    if (cached != null) {
+    if (cached != null && owned) {
       try {
         final file = File(cached);
         if (file.existsSync()) file.deleteSync();
@@ -885,6 +908,7 @@ class OutlineController extends ChangeNotifier {
         if (_disposed) return null;
         _blobFileFailed.remove(sha256);
         _blobFileCache[sha256] = outPath;
+        _ownedBlobShas.add(sha256);
         _notify();
         return outPath;
       } catch (_) {
@@ -913,7 +937,9 @@ class OutlineController extends ChangeNotifier {
       mime: mime,
       kind: 'image',
     );
+    if (_disposed) return null;
     _blobFileCache[asset.id] = path;
+    _ownedBlobShas.remove(asset.id);
     final block = OutlineBlock(
       kind: OutlineBlockKind.image,
       text: '',
@@ -954,6 +980,7 @@ class OutlineController extends ChangeNotifier {
       mime: mime,
       kind: 'attachment',
     );
+    if (_disposed) return null;
     final block = OutlineBlock(
       kind: OutlineBlockKind.attachment,
       url: 'meowo-blob://${asset.id}',
@@ -982,7 +1009,9 @@ class OutlineController extends ChangeNotifier {
       mime: mime,
       kind: 'image',
     );
+    if (_disposed) return;
     _blobFileCache[asset.id] = path;
+    _ownedBlobShas.remove(asset.id);
     await setPageCover(
       _activePage!.id,
       OutlineCover(type: OutlineCoverType.blob, value: asset.id),
@@ -1001,7 +1030,7 @@ class OutlineController extends ChangeNotifier {
   }
 
   void _markDirty() {
-    if (readOnly || _activePage == null) return;
+    if (_disposed || readOnly || _activePage == null) return;
     _dirty = true;
     _dirtyVersion++;
     _dirtyPageId = _activePage!.id;

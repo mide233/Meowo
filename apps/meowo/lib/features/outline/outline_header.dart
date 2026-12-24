@@ -77,8 +77,7 @@ class _OutlinePageHeaderState extends State<OutlinePageHeader> {
     final l10n = context.l10n;
     final cover = page.cover;
     final readOnly = ctrl.readOnly || ctrl.readMode;
-    final isEmptyPage = ctrl.blocks.isEmpty ||
-        (ctrl.blocks.length == 1 && ctrl.blocks.first.text.isEmpty);
+    final isEmptyPage = ctrl.isEmptyPage;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

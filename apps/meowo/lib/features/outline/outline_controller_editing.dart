@@ -317,6 +317,36 @@ extension OutlineControllerEditing on OutlineController {
     _notify();
   }
 
+  /// Removes the active slash-command text span before a special action runs.
+  void consumeSlashTrigger() {
+    final trig = _slashTrigger;
+    _slashTrigger = null;
+    if (trig == null ||
+        trig.blockIndex < 0 ||
+        trig.blockIndex >= _blocks.length) {
+      _notify();
+      return;
+    }
+    final idx = trig.blockIndex;
+    final cur = _blocks[idx];
+    if (trig.slashStartOffset < 0 ||
+        trig.cursorOffset < trig.slashStartOffset ||
+        trig.cursorOffset > cur.text.length) {
+      _notify();
+      return;
+    }
+    final cleaned =
+        '${cur.text.substring(0, trig.slashStartOffset)}${cur.text.substring(trig.cursorOffset)}';
+    _pushUndo(null);
+    _blocks[idx] = cur.copyWith(text: cleaned);
+    _focusedBlockId = cur.id;
+    _pendingFocusOffset = trig.slashStartOffset;
+    _bufferVersion++;
+    _onBlockContentChanged(headings: false);
+    _markDirty();
+    _notify();
+  }
+
   void applySlashCommand(
     OutlineBlockKind kind, {
     CalloutVariant? calloutVariant,
@@ -328,6 +358,12 @@ extension OutlineControllerEditing on OutlineController {
     }
     final idx = trig.blockIndex;
     final cur = _blocks[idx];
+    if (trig.slashStartOffset < 0 ||
+        trig.cursorOffset < trig.slashStartOffset ||
+        trig.cursorOffset > cur.text.length) {
+      _notify();
+      return;
+    }
     final cleaned =
         '${cur.text.substring(0, trig.slashStartOffset)}${cur.text.substring(trig.cursorOffset)}'
             .trimLeft();
@@ -383,6 +419,12 @@ extension OutlineControllerEditing on OutlineController {
     }
     final idx = trig.blockIndex;
     final cur = _blocks[idx];
+    if (trig.triggerStartOffset < 0 ||
+        trig.cursorOffset < trig.triggerStartOffset ||
+        trig.cursorOffset > cur.text.length) {
+      _notify();
+      return;
+    }
     final before = cur.text.substring(0, trig.triggerStartOffset);
     final after = cur.text.substring(trig.cursorOffset);
     final insert = '[[$targetTitle]]';
@@ -611,8 +653,9 @@ extension OutlineControllerEditing on OutlineController {
     } else {
       _blocks.removeAt(index);
       final target = (index - 1).clamp(0, _blocks.length - 1);
-      _focusedBlockId = _blocks[target].id;
-      _pendingFocusOffset = _blocks[target].text.length;
+      final targetBlock = _blocks[target];
+      _focusedBlockId = targetBlock.isTextual ? targetBlock.id : null;
+      _pendingFocusOffset = targetBlock.isTextual ? targetBlock.text.length : -1;
     }
     _bufferVersion++;
     _onBlockContentChanged();
@@ -901,9 +944,11 @@ extension OutlineControllerEditing on OutlineController {
 
   void replaceActiveMatch(String replacement) {
     if (readOnly || _findMatches.isEmpty) return;
+    if (_findActiveIndex < 0 || _findActiveIndex >= _findMatches.length) return;
     final m = _findMatches[_findActiveIndex];
+    if (m.blockIndex < 0 || m.blockIndex >= _blocks.length) return;
     final b = _blocks[m.blockIndex];
-    if (m.end > b.text.length) return;
+    if (m.start < 0 || m.end < m.start || m.end > b.text.length) return;
     _pushUndo(null);
     _blocks[m.blockIndex] = b.copyWith(
       text: '${b.text.substring(0, m.start)}$replacement${b.text.substring(m.end)}',
