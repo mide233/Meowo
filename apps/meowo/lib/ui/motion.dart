@@ -1,49 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 
-class MeowoScaleSwitcher extends StatelessWidget {
-  const MeowoScaleSwitcher({
-    super.key,
-    required this.child,
-    required this.scaleBegin,
-    this.sizeDuration = MeowoMotion.enterFast,
-    this.sizeReverseDuration,
-  });
-
-  final Widget child;
-  final double scaleBegin;
-  final Duration sizeDuration;
-  final Duration? sizeReverseDuration;
-
-  @override
-  Widget build(BuildContext context) {
-    final reduced = MeowoMotion.reduce(context);
-    final reverse = sizeReverseDuration;
-    return AnimatedSize(
-      duration: reduced ? Duration.zero : sizeDuration,
-      reverseDuration: reverse == null
-          ? null
-          : (reduced ? Duration.zero : reverse),
-      curve: MeowoMotion.standard,
-      alignment: AlignmentDirectional.centerEnd,
-      child: AnimatedSwitcher(
-        duration: reduced ? Duration.zero : MeowoMotion.enterFast,
-        reverseDuration: reduced ? Duration.zero : MeowoMotion.exitFast,
-        switchInCurve: MeowoMotion.standard,
-        switchOutCurve: MeowoMotion.exit,
-        transitionBuilder: (child, anim) => FadeTransition(
-          opacity: anim,
-          child: ScaleTransition(
-            scale: Tween<double>(begin: scaleBegin, end: 1.0).animate(anim),
-            child: child,
-          ),
-        ),
-        child: child,
-      ),
-    );
-  }
-}
-
 /// Shared motion tokens, spring curves, and reusable primitives calibrated for
 /// responsive, physically grounded interaction that honors system
 /// reduced-motion settings.
@@ -641,6 +598,52 @@ class _MeowoDialogRoute<T> extends PopupRoute<T> {
           end: Offset.zero,
         ).animate(curved),
         child: guarded,
+      ),
+    );
+  }
+}
+
+/// Compact size + fade + scale switcher intended **only** for small toolbar
+/// icon controls (never for large dialogs or CJK text surfaces, to avoid
+/// Impeller glyph-atlas jitter).
+class MeowoScaleSwitcher extends StatelessWidget {
+  const MeowoScaleSwitcher({
+    super.key,
+    required this.child,
+    required this.scaleBegin,
+    this.sizeDuration = MeowoMotion.enterFast,
+    this.sizeReverseDuration,
+  });
+
+  final Widget child;
+  final double scaleBegin;
+  final Duration sizeDuration;
+  final Duration? sizeReverseDuration;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduced = MeowoMotion.reduce(context);
+    final reverse = sizeReverseDuration;
+    return AnimatedSize(
+      duration: reduced ? Duration.zero : sizeDuration,
+      reverseDuration: reverse == null
+          ? null
+          : (reduced ? Duration.zero : reverse),
+      curve: MeowoMotion.standard,
+      alignment: AlignmentDirectional.centerEnd,
+      child: AnimatedSwitcher(
+        duration: reduced ? Duration.zero : MeowoMotion.enterFast,
+        reverseDuration: reduced ? Duration.zero : MeowoMotion.exitFast,
+        switchInCurve: MeowoMotion.standard,
+        switchOutCurve: MeowoMotion.exit,
+        transitionBuilder: (child, anim) => FadeTransition(
+          opacity: anim,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: scaleBegin, end: 1.0).animate(anim),
+            child: child,
+          ),
+        ),
+        child: child,
       ),
     );
   }

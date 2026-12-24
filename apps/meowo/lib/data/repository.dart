@@ -299,12 +299,6 @@ int? _optionalAssetNonNegativeInt(
   return value;
 }
 
-/// Typed application-facing API over [MeowoCore].
-///
-/// Fast local operations run synchronously so page edits remain simple and
-/// ordered. Slow file-heavy work (import, PDF export, snapshot export, large
-/// asset writes) runs in a short-lived isolate that opens the same library
-/// without taking the workspace lock.
 Map<String, dynamic> _updateMemoArgs({
   required String id,
   required String? basicMarkdown,
@@ -332,6 +326,12 @@ Map<String, dynamic> _updateMemoArgs({
 MemoItemModel _parseMemoResult(Map<String, dynamic> result) =>
     MemoItemModel.fromJson(asMap(result['memo']));
 
+/// Typed application-facing API over [MeowoCore].
+///
+/// Fast local operations run synchronously so page edits remain simple and
+/// ordered. Slow file-heavy work (import, PDF export, snapshot export, large
+/// asset writes) runs in a short-lived isolate that opens the same library
+/// without taking the workspace lock.
 class MeowoRepository {
   MeowoRepository({required this.core, required this.libraryRoot});
 

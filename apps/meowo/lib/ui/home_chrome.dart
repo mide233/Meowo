@@ -299,11 +299,6 @@ class MeowoMenuRow extends StatelessWidget {
   }
 }
 
-/// FlClash / Prism UI inspired adaptive sheet:
-/// - On phones (`width < 680`): presents a smooth draggable bottom sheet with
-///   24dp top corners and [MeowoSheetHandle].
-/// - On tablets/desktop (`width >= 680`): presents a centered elevated
-///   FormSheet dialog card (`maxWidth: 520`, 24dp radius).
 /// Adaptive sheet preset used by list/location/documentation pickers.
 Future<T?> showMeowoListSheet<T>({
   required BuildContext context,
@@ -323,6 +318,11 @@ Future<T?> showMeowoListSheet<T>({
   );
 }
 
+/// FlClash / Prism UI inspired adaptive sheet:
+/// - On phones (`width < 680`): presents a smooth draggable bottom sheet with
+///   24dp top corners and [MeowoSheetHandle].
+/// - On tablets/desktop (`width >= 680`): presents a centered elevated
+///   FormSheet dialog card (`maxWidth: 520`, 24dp radius).
 Future<T?> showMeowoAdaptiveSheet<T>({
   required BuildContext context,
   required Widget Function(
@@ -415,12 +415,6 @@ class _NavRepaint extends ChangeNotifier {
   void notify() => notifyListeners();
 }
 
-/// FlClash / Prism UI inspired floating pill bottom navigation bar with a
-/// physics-spring sliding thumb indicator, direct horizontal drag-to-switch
-/// with velocity-coupled stretch, and haptic segment ticks — built with zero
-/// offscreen BackdropFilter FBOs for steady 60fps on every GPU.
-/// Wide-layout sidebar shell shared by Library, To Do, and Memos: brand
-/// header, scrollable navigation body, and pinned settings entry.
 double paneHorizontalPadding(BuildContext context, {required bool wide}) {
   if (!wide) return 14;
   return MediaQuery.sizeOf(context).width < 960 ? 16 : 28;
@@ -470,6 +464,8 @@ class MeowoSheetHeader extends StatelessWidget {
   }
 }
 
+/// Wide-layout sidebar shell shared by Library, To Do, and Memos: brand
+/// header, scrollable navigation body, and pinned settings entry.
 class MeowoWideSidebar extends StatelessWidget {
   const MeowoWideSidebar({
     super.key,
@@ -538,6 +534,10 @@ class MeowoWideSidebar extends StatelessWidget {
   }
 }
 
+/// FlClash / Prism UI inspired floating pill bottom navigation bar with a
+/// physics-spring sliding thumb indicator, direct horizontal drag-to-switch
+/// with velocity-coupled stretch, and haptic segment ticks — built with zero
+/// offscreen BackdropFilter FBOs for steady 60fps on every GPU.
 class MeowoFloatingNavBar extends StatefulWidget {
   const MeowoFloatingNavBar({
     super.key,

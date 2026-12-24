@@ -873,8 +873,6 @@ double normalizeElementRotation(double degrees) {
 }
 
 ({
-  double sx,
-  double sy,
   double newW,
   double newH,
   Offset center,
@@ -919,8 +917,6 @@ double normalizeElementRotation(double degrees) {
     newH = h * uniform;
   }
   return (
-    sx: sx,
-    sy: sy,
     newW: newW,
     newH: newH,
     center: center,

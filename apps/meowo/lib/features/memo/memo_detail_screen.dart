@@ -706,7 +706,6 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
 
   Widget _buildSectionEditor(
     BuildContext context, {
-    required AppLocalizations l10n,
     required ColorScheme scheme,
     required MarkdownStyleSheet previewSheet,
     required TextEditingController controller,
@@ -1100,7 +1099,6 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                           const SizedBox(height: 6),
                           _buildSectionEditor(
                             context,
-                            l10n: l10n,
                             scheme: scheme,
                             previewSheet: previewSheet,
                             controller: _basic,
@@ -1142,7 +1140,6 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                           const SizedBox(height: 8),
                           _buildSectionEditor(
                             context,
-                            l10n: l10n,
                             scheme: scheme,
                             previewSheet: previewSheet,
                             controller: _detail,

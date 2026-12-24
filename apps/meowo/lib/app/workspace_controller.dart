@@ -356,8 +356,6 @@ class WorkspaceController extends ChangeNotifier {
     _notifyShell();
   }
 
-  /// Opens (or focuses an already-open tab for) [documentId] directly into the
-  /// secondary (right) split pane without disrupting the primary (left) pane.
   Future<bool> _initializeSecondaryController(
     EditorController controller,
   ) async {
@@ -388,6 +386,8 @@ class WorkspaceController extends ChangeNotifier {
     }
   }
 
+  /// Opens (or focuses an already-open tab for) [documentId] directly into the
+  /// secondary (right) split pane without disrupting the primary (left) pane.
   Future<void> openDocumentInSecondaryPane(String documentId) async {
     if (_disposed || activeTab == null) return;
     if (activeTab!.documentId == documentId) return;
@@ -2206,9 +2206,6 @@ class WorkspaceController extends ChangeNotifier {
     _backgroundFlushHooks.remove(hook);
   }
 
-  /// Synchronously flushes every registered background hook and every open tab.
-  /// Used on `AppLifecycleState.paused` / `hidden` so abrupt process suspension
-  /// cannot drop pending debounced edits.
   bool _flushBackgroundHooks() {
     var allSaved = true;
     for (final hook in List<VoidCallback>.of(_backgroundFlushHooks)) {
@@ -2221,6 +2218,9 @@ class WorkspaceController extends ChangeNotifier {
     return allSaved;
   }
 
+  /// Synchronously flushes every registered background hook and every open tab.
+  /// Used on `AppLifecycleState.paused` / `hidden` so abrupt process suspension
+  /// cannot drop pending debounced edits.
   bool flushAllTabsSync() {
     if (_disposed) return true;
     var allSaved = _flushBackgroundHooks();

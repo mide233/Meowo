@@ -60,7 +60,6 @@ void _handlePageMoreMenuAction(String value, EditorScreenActions actions) {
 List<PopupMenuEntry<String>> _buildPageMoreMenuItems(
   BuildContext context,
   EditorController controller,
-  EditorScreenActions actions,
 ) {
   final l10n = context.l10n;
   return [
@@ -1808,7 +1807,7 @@ class EditorBottomBar extends StatelessWidget {
         padding: EdgeInsets.zero,
         iconConstraints: const BoxConstraints(minWidth: 34, minHeight: 34),
         onSelected: (value) => _handlePageMoreMenuAction(value, actions),
-        itemBuilder: (context) => _buildPageMoreMenuItems(context, controller, actions),
+        itemBuilder: (context) => _buildPageMoreMenuItems(context, controller),
       );
     }
 
@@ -3685,7 +3684,7 @@ class EditorFloatingCornerPills extends StatelessWidget {
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(minWidth: 176, maxWidth: 240),
               onSelected: (value) => _handlePageMoreMenuAction(value, actions),
-              itemBuilder: (context) => _buildPageMoreMenuItems(context, controller, actions),
+              itemBuilder: (context) => _buildPageMoreMenuItems(context, controller),
             ),
             _buildCompactEditorIcon(
               tooltip: l10n.fitPage,

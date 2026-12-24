@@ -124,9 +124,6 @@ abstract final class MeowoTheme {
     return _base(scheme, AppColors.darkBackground);
   }
 
-  /// Material You (Monet) light theme: keeps wallpaper-derived accents vivid
-  /// while calibrating neutral surfaces to crisp paper-gray lightness steps so
-  /// structure reads through surface fills rather than wireframe borders.
   static ({ColorScheme? secondary, ColorScheme? tertiary}) _accentSchemes(
     DynamicPalette palette,
     Brightness brightness,
@@ -169,6 +166,9 @@ abstract final class MeowoTheme {
     );
   }
 
+  /// Material You (Monet) light theme: keeps wallpaper-derived accents vivid
+  /// while calibrating neutral surfaces to crisp paper-gray lightness steps so
+  /// structure reads through surface fills rather than wireframe borders.
   static ThemeData _dynamicLight(DynamicPalette palette) {
     final base = ColorScheme.fromSeed(
       seedColor: palette.accent1,
