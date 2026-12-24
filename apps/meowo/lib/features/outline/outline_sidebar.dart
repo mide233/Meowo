@@ -444,7 +444,9 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
           children: [
             AnimatedRotation(
               turns: open ? 0.25 : 0.0,
-              duration: MeowoMotion.enterFast,
+              duration: MeowoMotion.reduce(context)
+                  ? Duration.zero
+                  : MeowoMotion.enterFast,
               child: Icon(
                 Icons.chevron_right_rounded,
                 size: MeowoIconSize.xs,
@@ -560,7 +562,9 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
                         }),
                         child: AnimatedRotation(
                           turns: expanded ? 0.25 : 0.0,
-                          duration: MeowoMotion.enterFast,
+                          duration: MeowoMotion.reduce(context)
+                              ? Duration.zero
+                              : MeowoMotion.enterFast,
                           child: Icon(
                             Icons.chevron_right_rounded,
                             size: MeowoIconSize.xs,

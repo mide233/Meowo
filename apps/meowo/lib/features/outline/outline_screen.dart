@@ -1389,7 +1389,9 @@ class OutlineScreenState extends State<OutlineScreen> {
                   tooltip: l10n.outlineToggleReplace,
                   icon: AnimatedRotation(
                     turns: _showReplace ? 0.25 : 0.0,
-                    duration: MeowoMotion.enterFast,
+                    duration: MeowoMotion.reduce(context)
+                        ? Duration.zero
+                        : MeowoMotion.enterFast,
                     child: const Icon(Icons.chevron_right_rounded),
                   ),
                   onPressed: () => setState(() => _showReplace = !_showReplace),

@@ -840,7 +840,9 @@ extension _TodoScreenSections on TodoScreenState {
                       children: [
                         AnimatedRotation(
                           turns: todo.showCompleted ? 0.25 : 0.0,
-                          duration: MeowoMotion.exitFast,
+                          duration: MeowoMotion.reduce(context)
+                              ? Duration.zero
+                              : MeowoMotion.exitFast,
                           child: Icon(
                             Icons.chevron_right,
                             size: MeowoIconSize.xs,

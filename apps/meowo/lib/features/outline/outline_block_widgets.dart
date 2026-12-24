@@ -745,7 +745,9 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
                       height: 36,
                       child: AnimatedRotation(
                         turns: b.collapsed ? 0.0 : 0.25,
-                        duration: MeowoMotion.enterFast,
+                        duration: MeowoMotion.reduce(context)
+                            ? Duration.zero
+                            : MeowoMotion.enterFast,
                         child: Icon(
                           Icons.arrow_right_rounded,
                           size: MeowoIconSize.lg - 2,

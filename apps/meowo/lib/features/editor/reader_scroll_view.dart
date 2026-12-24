@@ -462,8 +462,9 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
         .clamp(0.0, metrics.maxScrollExtent)
         .toDouble();
     _programmaticScroll = true;
+    final allowAnimate = animate && !MeowoMotion.reduce(context);
     try {
-      if (animate && (offset - scrollController.position.pixels).abs() > 0.5) {
+      if (allowAnimate && (offset - scrollController.position.pixels).abs() > 0.5) {
         await scrollController.animateTo(
           offset,
           duration: const Duration(milliseconds: 220),
