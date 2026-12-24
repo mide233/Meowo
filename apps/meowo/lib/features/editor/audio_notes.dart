@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/errors.dart';
 import '../../core/ids.dart';
 import '../../data/repository.dart';
 import '../../platform/open_temp_cleanup.dart';
@@ -802,22 +803,31 @@ class AudioNoteController extends ChangeNotifier {
       }
       // Persist metadata first so a failed save never deletes the backing
       // asset while leaving a dangling session entry behind.
+      final previous = _sessions;
       final next = List<AudioNoteSession>.unmodifiable([
         for (final s in _sessions)
           if (s.id != session.id) s,
       ]);
       _saveSessionsOrThrow(next);
       _sessions = next;
-      _extractedPaths.remove(session.assetId);
       try {
         await repository.deleteAssetAsync(documentId, session.assetId);
       } catch (e) {
-        // Proceed if asset was already absent; otherwise surface error honestly.
-        if (!e.toString().contains('not_found')) {
+        // Proceed if asset was already absent; otherwise restore metadata so a
+        // retry can still remove both the session and its backing asset.
+        final alreadyAbsent =
+            e is MeowoException &&
+            (e.code == 'asset_not_found' || e.code == 'not_found');
+        if (!alreadyAbsent) {
+          try {
+            _sessions = previous;
+            _saveSessionsOrThrow(previous);
+          } catch (_) {}
           _errorCode = 'delete_failed';
           return false;
         }
       }
+      _extractedPaths.remove(session.assetId);
       return true;
     } catch (_) {
       _errorCode = 'delete_failed';

@@ -143,6 +143,24 @@ class _FailFirstAudioAssetRepository extends SyncCatalogRepository {
   }
 }
 
+class _FailDeleteAudioAssetRepository extends SyncCatalogRepository {
+  _FailDeleteAudioAssetRepository({
+    required super.core,
+    required super.libraryRoot,
+  });
+
+  bool failNext = true;
+
+  @override
+  Future<void> deleteAssetAsync(String documentId, String assetId) async {
+    if (failNext) {
+      failNext = false;
+      throw MeowoException('storage_failed', 'delete failed');
+    }
+    return super.deleteAssetAsync(documentId, assetId);
+  }
+}
+
 void main() {
   group('Sprint 34 — Offline Audio Notes & Timestamped Ink Sync', () {
     test('decodeAudioNotes / encodeAudioNotes & formatAudioTime defensive', () {
@@ -290,6 +308,37 @@ void main() {
         expect(audio.playbackSpeed, 2.0);
         await audio.cycleSpeed();
         expect(audio.playbackSpeed, 0.75);
+
+        // 4b. A failed asset deletion restores session metadata so retry can complete.
+        final failingRepository = _FailDeleteAudioAssetRepository(
+          core: harness.core,
+          libraryRoot: harness.dir.path,
+        );
+        final retryAudio = AudioNoteController(
+          repository: failingRepository,
+          documentId: docId,
+          readOnly: false,
+          bridge: bridge,
+        );
+        addTearDown(retryAudio.dispose);
+        expect(retryAudio.sessions.map((s) => s.id), contains(saved.id));
+        expect(await retryAudio.deleteSession(saved), isFalse);
+        expect(retryAudio.errorCode, 'delete_failed');
+        expect(retryAudio.sessions.map((s) => s.id), contains(saved.id));
+        final persistedAfterFailure = AudioNoteController(
+          repository: harness.repository,
+          documentId: docId,
+          readOnly: false,
+          bridge: bridge,
+        );
+        addTearDown(persistedAfterFailure.dispose);
+        expect(
+          persistedAfterFailure.sessions.map((s) => s.id),
+          contains(saved.id),
+        );
+        failingRepository.failNext = false;
+        expect(await retryAudio.deleteSession(saved), isTrue);
+        expect(retryAudio.sessions, isEmpty);
 
         // 5. Delete session removes both setting metadata & underlying asset.
         await audio.deleteSession(saved);
