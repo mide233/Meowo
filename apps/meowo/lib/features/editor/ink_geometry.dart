@@ -315,14 +315,6 @@ bool strokeTouches(StrokeElement stroke, Offset point, double radius) {
   return false;
 }
 
-double distanceBetweenSegments(Offset a, Offset b, Offset c, Offset d) {
-  if (_segmentsIntersect(a, b, c, d)) return 0.0;
-  return math.min(
-    math.min(distanceToSegment(a, c, d), distanceToSegment(b, c, d)),
-    math.min(distanceToSegment(c, a, b), distanceToSegment(d, a, b)),
-  );
-}
-
 /// Swept-capsule hit test so fast eraser drags never tunnel across thin strokes.
 bool strokeTouchesSegment(
   StrokeElement stroke,
