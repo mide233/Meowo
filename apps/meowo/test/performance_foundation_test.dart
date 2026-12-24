@@ -785,6 +785,8 @@ void main() {
     parseNullCache.retain({'a'});
     expect(await parseNullCache.load('a', () async => null), isNull);
     expect(parseNullCache.isUnavailable('a'), isTrue);
+    parseNullCache.retain({'b'});
+    expect(parseNullCache.isUnavailable('a'), isFalse);
   });
 
   test(

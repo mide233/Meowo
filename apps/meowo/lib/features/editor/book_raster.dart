@@ -240,6 +240,7 @@ class BookRasterCache {
     _desired
       ..clear()
       ..addAll(keep);
+    _unavailable.removeWhere((key) => !keep.contains(key));
     if (keep.isEmpty) {
       // Explicit empty retain (mode switch / background tab release): schedule
       // disposal for all active and retired GPU textures instead of keeping
