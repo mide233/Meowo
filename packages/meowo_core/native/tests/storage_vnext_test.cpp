@@ -967,3 +967,94 @@ TEST(StorageVNextTest, MemoMarkdownExportAndEpubAnnotationHexColorAndEmbeddedTas
   ASSERT_GE(boot["documents"].size(), 2u);
   EXPECT_EQ(boot["documents"][0]["title"], "AAA First");
 }
+
+TEST(StorageVNext, PackageImportRollbackRemovesPublishedBlobs) {
+  TempDir source_dir;
+  TempDir import_dir;
+  Core source_core(source_dir.path);
+  Core import_core(import_dir.path);
+  const json created = source_core.call(
+      {{"op", "create_document"}, {"title", "Blob Package"}, {"kind", "paged"}});
+  const std::string doc_id = created["document"]["id"];
+  const std::string page_id = created["pages"][0]["id"];
+  const json page = source_core.call(
+      {{"op", "get_page"}, {"documentId", doc_id}, {"pageId", page_id}});
+  const std::string layer_id = page["layers"][0]["id"];
+  const fs::path img = source_dir.path / "asset.png";
+  write_binary_file(img, png_top_red_bottom_blue());
+  const std::string sha = source_core.call({{"op", "add_asset_file"},
+                                            {"documentId", doc_id},
+                                            {"sourcePath", img.string()},
+                                            {"name", "asset.png"},
+                                            {"mime", "image/png"}})
+                              ["id"];
+  const json asset_element{
+      {"id", "rollback-image"},
+      {"layerId", layer_id},
+      {"index", 0},
+      {"data",
+       {{"id", "rollback-image"},
+        {"type", "image"},
+        {"x", 12.0},
+        {"y", 18.0},
+        {"w", 120.0},
+        {"h", 90.0},
+        {"assetId", sha}}}};
+  source_core.call({{"op", "save_document"},
+                    {"documentId", doc_id},
+                    {"upsertElements", json::array({asset_element})}});
+  const fs::path exported = source_dir.path / "export.meowo";
+  source_core.call({{"op", "export_document"},
+                    {"documentId", doc_id},
+                    {"targetPath", exported.string()}});
+
+  meowo::ZipReader reader;
+  reader.open(exported);
+  const meowo::ZipReadEntry* doc_entry = reader.find("document.json");
+  const meowo::ZipReadEntry* strokes_entry = reader.find("strokes.mpt1");
+  const meowo::ZipReadEntry* blob_entry = reader.find("blobs/" + sha);
+  ASSERT_NE(doc_entry, nullptr);
+  ASSERT_NE(strokes_entry, nullptr);
+  ASSERT_NE(blob_entry, nullptr);
+  json doc_json =
+      json::parse(reader.read_entry_bytes(*doc_entry, 8ull * 1024ull * 1024ull));
+  const std::string strokes_raw =
+      reader.read_entry_bytes(*strokes_entry, 64ull * 1024ull * 1024ull);
+  const std::string blob_raw =
+      reader.read_entry_bytes(*blob_entry, 64ull * 1024ull * 1024ull);
+  reader.close();
+
+  doc_json["document"]["kind"] = "invalid_kind";
+  const fs::path bad_pkg = source_dir.path / "rollback.meowo";
+  meowo::ZipWriter writer;
+  writer.open(bad_pkg, false);
+  json entries = json::array();
+  const auto record = [&](const meowo::ZipWriteEntryStats& st) {
+    entries.push_back(json{{"name", st.name},
+                           {"size", st.uncompressed_size},
+                           {"sha256", st.sha256}});
+  };
+  record(writer.write_string("document.json", doc_json.dump(),
+                             meowo::ZipCompression::kDeflate));
+  record(writer.write_string("strokes.mpt1", strokes_raw,
+                             meowo::ZipCompression::kDeflate));
+  record(writer.write_string("blobs/" + sha, blob_raw,
+                             meowo::ZipCompression::kDeflate));
+  const json manifest{{"format", "meowo-doc-zip"},
+                      {"version", 1},
+                      {"schemaVersion", meowo::kWorkspaceSchemaVNext},
+                      {"createdAt", 1},
+                      {"entries", entries}};
+  writer.write_string("manifest.json", manifest.dump(),
+                      meowo::ZipCompression::kDeflate);
+  writer.finish();
+
+  EXPECT_CORE_ERROR(
+      import_core.call(
+          {{"op", "import_document"}, {"sourcePath", bad_pkg.string()}}),
+      "invalid_document_format");
+  const fs::path import_blob = import_dir.path / "blobs" / sha.substr(0, 2) / sha;
+  EXPECT_FALSE(fs::exists(import_blob));
+}
+
+

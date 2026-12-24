@@ -36,6 +36,21 @@ inline uint32_t read_le32(const uint8_t* p) {
          (static_cast<uint32_t>(p[3]) << 24);
 }
 
+class PublishedBlobRollback {
+ public:
+  ~PublishedBlobRollback() {
+    for (const auto& path : paths_) {
+      remove_path_quietly(path);
+    }
+  }
+
+  void track(const fs::path& path) { paths_.push_back(path); }
+  void disarm() { paths_.clear(); }
+
+ private:
+  std::vector<fs::path> paths_;
+};
+
 void validate_target_for_publish(const fs::path& target, bool overwrite) {
   const fs::path parent =
       target.parent_path().empty() ? fs::path(".") : target.parent_path();
@@ -682,6 +697,7 @@ json import_document_package(
 
   // Commit everything into workspace.sqlite inside a single atomic transaction.
   Transaction tx(db);
+  PublishedBlobRollback published_blobs;
 
   for (size_t i = 0; i < staged.size(); ++i) {
     auto& sb_item = staged[i];
@@ -689,6 +705,9 @@ json import_document_package(
       blobs.register_local_blob(db, sb_item.sha256, sb_item.size, sb_item.mime,
                                 sb_item.kind, false);
     } else {
+      const fs::path target = blobs.path_for(sb_item.sha256);
+      const bool existed = fs::exists(target);
+      if (!existed) published_blobs.track(target);
       blobs.adopt_temp_file(db, sb_item.temp_path, sb_item.sha256, sb_item.size,
                             sb_item.mime, sb_item.kind, false);
     }
@@ -1167,6 +1186,7 @@ json import_document_package(
   upsert_fts_row(db, "doc_meta", new_doc_id, new_doc_id, std::nullopt, fts_meta);
 
   tx.commit();
+  published_blobs.disarm();
 
   return json{
       {"id", new_doc_id},
