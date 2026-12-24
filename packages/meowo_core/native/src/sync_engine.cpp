@@ -1882,9 +1882,15 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         ++stats.skipped_stale;
         continue;
       }
+      const std::string value = st.value("value", "");
+      if (key.rfind("audioNotes.", 0) == 0) {
+        for (const auto& sha : BlobStore::parse_audio_note_blob_refs(value)) {
+          ensure_remote_blob_placeholder(db, sha, "audio");
+        }
+      }
       ups.reset();
-      ups.bind_text_static(1, key);
-      ups.bind_text(2, st.value("value", ""));
+      ups.bind_text(1, key);
+      ups.bind_text(2, value);
       ups.bind_int64(3, st.value("updatedAt", int64_t{0}));
       ups.bind_text_static(4, rhlc);
       ups.step_done();

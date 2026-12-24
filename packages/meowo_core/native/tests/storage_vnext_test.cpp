@@ -629,6 +629,18 @@ TEST(StorageVNext, SyncEnginePacksAndAppliesBookmarksProgressAnnotationsListsSet
   dev_a.call({{"op", "set_setting"},
               {"key", "reader.fontSize"},
               {"value", "18"}});
+  const std::string audio_sha(64, 'a');
+  const std::string audio_notes_key = "audioNotes." + doc_id;
+  const json audio_notes = json{
+      {"v", 1},
+      {"sessions", json::array({{{"id", "note-1"},
+                                 {"title", "Voice note"},
+                                 {"assetId", audio_sha},
+                                 {"mime", "audio/mp4"},
+                                 {"durationMs", 4200}}})}};
+  dev_a.call({{"op", "set_setting"},
+              {"key", audio_notes_key},
+              {"value", audio_notes.dump()}});
 
   const json delta =
       dev_a.call({{"op", "sync_pack_delta"}, {"sinceLocalSeq", synced_seq}});
@@ -666,6 +678,24 @@ TEST(StorageVNext, SyncEnginePacksAndAppliesBookmarksProgressAnnotationsListsSet
   const json setting =
       dev_b.call({{"op", "get_setting"}, {"key", "reader.fontSize"}});
   EXPECT_EQ(setting["value"], "18");
+
+  sqlite3* probe = nullptr;
+  ASSERT_EQ(sqlite3_open_v2((dir_b.path / "workspace.sqlite").c_str(), &probe,
+                            SQLITE_OPEN_READONLY, nullptr),
+            SQLITE_OK);
+  sqlite3_stmt* stmt = nullptr;
+  ASSERT_EQ(sqlite3_prepare_v2(
+                probe,
+                "SELECT kind, remote_synced FROM blobs WHERE sha256 = ?;", -1,
+                &stmt, nullptr),
+            SQLITE_OK);
+  sqlite3_bind_text(stmt, 1, audio_sha.c_str(), -1, SQLITE_TRANSIENT);
+  ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+  EXPECT_EQ(std::string(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0))),
+            "audio");
+  EXPECT_EQ(sqlite3_column_int(stmt, 1), 1);
+  sqlite3_finalize(stmt);
+  sqlite3_close(probe);
 }
 
 TEST(StorageVNext, SyncEngineRejectsCrossDocumentPagesAndRegistersRemoteBlobs) {
