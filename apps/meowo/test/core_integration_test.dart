@@ -1339,4 +1339,23 @@ void main() {
     expect(sheet1.layers.first.elements, hasLength(1));
     expect(sheet2.layers.first.elements, hasLength(1));
   });
+
+  test('forceReadOnly worker opens workspace read-only and rejects writes', () async {
+    final harness = await createHarness();
+    addTearDown(harness.dispose);
+    final worker = NativeDbWorker(
+      libraryRoot: harness.dir.path,
+      readOnly: true,
+    );
+    addTearDown(worker.disposeAndWait);
+    final info = await worker.invoke('workspace_info', {});
+    expect(info['readOnly'], isTrue);
+    await expectLater(
+      worker.invoke('create_document', {
+        'title': 'Locked',
+        'kind': 'paged',
+      }),
+      throwsA(isA<MeowoException>()),
+    );
+  });
 }

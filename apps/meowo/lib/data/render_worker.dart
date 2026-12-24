@@ -42,7 +42,7 @@ class _QueuedRenderRequest {
 /// Pixel buffers are sent back via [TransferableTypedData] for zero-copy
 /// isolate handoff.
 class NativeRenderWorker {
-  NativeRenderWorker({required this.libraryRoot});
+  NativeRenderWorker({required this.libraryRoot, this.readOnly = false});
 
   static final Object _lowPriorityZoneKey = Object();
 
@@ -52,6 +52,7 @@ class NativeRenderWorker {
       runZoned(action, zoneValues: {_lowPriorityZoneKey: true});
 
   final String libraryRoot;
+  final bool readOnly;
 
   static const Duration _handshakeTimeout = Duration(seconds: 10);
 
@@ -123,6 +124,7 @@ class NativeRenderWorker {
         _workerMain,
         (
           root: libraryRoot,
+          readOnly: readOnly,
           readyPort: readyPort.sendPort,
           responsePort: responsePort.sendPort,
         ),
@@ -495,11 +497,20 @@ class NativeRenderWorker {
   }
 
   static Future<void> _workerMain(
-    ({String root, SendPort readyPort, SendPort responsePort}) init,
+    ({
+      String root,
+      bool readOnly,
+      SendPort readyPort,
+      SendPort responsePort,
+    }) init,
   ) async {
     MeowoCore? core;
     try {
-      core = await MeowoCore.open(init.root, acquireLock: false);
+      core = await MeowoCore.open(
+      init.root,
+      acquireLock: false,
+      forceReadOnly: init.readOnly,
+    );
     } on MeowoException catch (e) {
       init.readyPort.send({'ok': false, 'code': e.code, 'message': e.message});
       return;

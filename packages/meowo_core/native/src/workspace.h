@@ -26,7 +26,7 @@ namespace meowo {
 //   <root>/backups/                          -- rolling pre-restore backups (keep 3)
 class Workspace {
  public:
-  Workspace(std::filesystem::path root, bool take_lock);
+  Workspace(std::filesystem::path root, bool take_lock, bool force_read_only = false);
   ~Workspace();
   Workspace(const Workspace&) = delete;
   Workspace& operator=(const Workspace&) = delete;

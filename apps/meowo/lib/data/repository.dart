@@ -352,13 +352,22 @@ class MeowoRepository {
   bool get supportsNativeRgbaRender => true;
 
   NativeRenderWorker _ensureRenderWorker() =>
-      _renderWorker ??= NativeRenderWorker(libraryRoot: libraryRoot);
+      _renderWorker ??= NativeRenderWorker(
+      libraryRoot: libraryRoot,
+      readOnly: readOnly,
+    );
 
   NativeDbWorker _ensureDbWorker() =>
-      _dbWorker ??= NativeDbWorker(libraryRoot: libraryRoot);
+      _dbWorker ??= NativeDbWorker(
+      libraryRoot: libraryRoot,
+      readOnly: readOnly,
+    );
 
   NativeDbWorker _ensureBgDbWorker() =>
-      _bgDbWorker ??= NativeDbWorker(libraryRoot: libraryRoot);
+      _bgDbWorker ??= NativeDbWorker(
+      libraryRoot: libraryRoot,
+      readOnly: readOnly,
+    );
 
   /// Releases the persistent native render and DB worker isolates and their
   /// cached handles. Safe to call multiple times.

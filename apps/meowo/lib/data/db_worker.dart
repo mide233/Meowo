@@ -12,11 +12,12 @@ import '../core/meowo_core.dart';
 /// Eliminates the 15–50 ms per-call cold `Isolate.run` + `dlopen` + schema
 /// probe overhead while keeping the UI isolate 100% free of SQLite blocking.
 class NativeDbWorker {
-  NativeDbWorker({required this.libraryRoot});
+  NativeDbWorker({required this.libraryRoot, this.readOnly = false});
 
   static const Duration _handshakeTimeout = Duration(seconds: 10);
 
   final String libraryRoot;
+  final bool readOnly;
 
   SendPort? _sendPort;
   ReceivePort? _receivePort;
@@ -81,6 +82,7 @@ class NativeDbWorker {
         _dbWorkerMain,
         (
           root: libraryRoot,
+          readOnly: readOnly,
           readyPort: readyPort.sendPort,
           responsePort: responsePort.sendPort,
         ),
@@ -352,12 +354,21 @@ class NativeDbWorker {
 }
 
 Future<void> _dbWorkerMain(
-  ({String root, SendPort readyPort, SendPort responsePort}) config,
+  ({
+    String root,
+    bool readOnly,
+    SendPort readyPort,
+    SendPort responsePort,
+  }) config,
 ) async {
   final cmdPort = ReceivePort();
   MeowoCore? core;
   try {
-    core = await MeowoCore.open(config.root, acquireLock: false);
+    core = await MeowoCore.open(
+      config.root,
+      acquireLock: false,
+      forceReadOnly: config.readOnly,
+    );
     config.readyPort.send({'ok': true, 'port': cmdPort.sendPort});
   } on MeowoException catch (e) {
     config.readyPort.send({'ok': false, 'code': e.code, 'message': e.message});

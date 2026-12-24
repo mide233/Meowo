@@ -95,7 +95,7 @@ uint64_t meowo_workspace_open_ex(const char* root, int acquire_lock, char** erro
       return 0;
     }
     auto workspace = std::make_shared<meowo::Workspace>(
-        std::filesystem::path(root_text), acquire_lock != 0);
+        std::filesystem::path(root_text), acquire_lock > 0, acquire_lock < 0);
     std::lock_guard<std::mutex> lock(meowo::g_handles_mutex);
     const uint64_t handle = meowo::g_next_handle.fetch_add(1);
     meowo::g_handles[handle] = std::move(workspace);

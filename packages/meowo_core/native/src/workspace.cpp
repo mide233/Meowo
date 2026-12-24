@@ -154,7 +154,7 @@ bool parse_scoped_setting_key(std::string_view key, std::string_view prefix,
 
 }  // namespace
 
-Workspace::Workspace(fs::path root, bool take_lock)
+Workspace::Workspace(fs::path root, bool take_lock, bool force_read_only)
     : root_(std::move(root)),
       workspace_path_(root_ / "workspace.sqlite"),
       blobs_(root_),
@@ -162,7 +162,10 @@ Workspace::Workspace(fs::path root, bool take_lock)
   if (root_.empty()) {
     throw CoreError("bad_request", "Library path is empty");
   }
-  if (take_lock) {
+  if (force_read_only) {
+    read_only_ = true;
+  }
+  if (take_lock && !force_read_only) {
     if (!path_entry_exists(root_)) {
       ensure_directory(root_, "storage_open_failed");
     }

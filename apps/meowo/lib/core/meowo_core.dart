@@ -113,7 +113,11 @@ class MeowoCore {
     return version().toDartString();
   }
 
-  static Future<MeowoCore> open(String root, {bool acquireLock = true}) async {
+  static Future<MeowoCore> open(
+    String root, {
+    bool acquireLock = true,
+    bool forceReadOnly = false,
+  }) async {
     final library = DynamicLibrary.open(_resolveLibrary());
     final open = library.lookupFunction<_OpenExNative, _OpenExDart>(
       'meowo_workspace_open_ex',
@@ -122,7 +126,7 @@ class MeowoCore {
     try {
       final path = root.toNativeUtf8();
       try {
-        final handle = open(path, acquireLock ? 1 : 0, error);
+        final handle = open(path, forceReadOnly ? -1 : (acquireLock ? 1 : 0), error);
         if (handle == 0) {
           throw _parseError(error, library, fallbackCode: 'workspace_open_failed');
         }
