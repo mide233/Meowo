@@ -209,7 +209,7 @@ TEST(Workspace, RenameRefreshesPlainTextTaskAndTagCaches) {
         {"y", 40.0},
         {"w", 200.0},
         {"h", 80.0},
-        {"markdown", "See [[Old Target]]"}}}};
+        {"markdown", "See [[Old Target]]\n- [ ] Task item [[Old Target]]"}}}};
   core.call({{"op", "save_document"},
              {"documentId", id},
              {"upsertElements", json::array({element})}});
@@ -218,11 +218,31 @@ TEST(Workspace, RenameRefreshesPlainTextTaskAndTagCaches) {
        {"basicMarkdown", "- [ ] Review [[Old Target]] #keep"},
        {"sourceRef", json{{"documentId", id}, {"documentTitle", "Old Target"}}}});
   const std::string memo_id = memo["memo"]["id"];
+  core.call({{"op", "upsert_epub_annotation"},
+             {"id", "ann-rename"},
+             {"documentId", id},
+             {"quoteExact", "quoted text"},
+             {"noteMarkdown", "Annotation [[Old Target]]"}});
   core.call({{"op", "rename_document"}, {"id", id}, {"title", "New Target"}});
 
   const json tasks = core.call({{"op", "harvest_embedded_tasks"}});
-  ASSERT_EQ(tasks["items"].size(), 1u);
-  EXPECT_EQ(tasks["items"][0]["title"], "Review [[New Target]] #keep");
+  ASSERT_EQ(tasks["items"].size(), 2u);
+  bool has_memo_task = false;
+  bool has_element_task = false;
+  for (const auto& task : tasks["items"]) {
+    if (task.value("title", std::string()) == "Review [[New Target]] #keep") {
+      has_memo_task = true;
+    }
+    if (task.value("title", std::string()) == "Task item [[New Target]]") {
+      has_element_task = true;
+    }
+  }
+  EXPECT_TRUE(has_memo_task);
+  EXPECT_TRUE(has_element_task);
+  const json anns =
+      core.call({{"op", "list_epub_annotations"}, {"documentId", id}});
+  ASSERT_EQ(anns["items"].size(), 1u);
+  EXPECT_EQ(anns["items"][0]["noteMarkdown"], "Annotation [[New Target]]");
   const json tags = core.call({{"op", "list_memo_tags"}});
   bool has_keep = false;
   for (const auto& tag : tags["tags"]) {
@@ -243,7 +263,7 @@ TEST(Workspace, RenameRefreshesPlainTextTaskAndTagCaches) {
   ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
   EXPECT_EQ(std::string(reinterpret_cast<const char*>(
                   sqlite3_column_text(stmt, 0))),
-            "See [[New Target]]");
+            "See [[New Target]]\n- [ ] Task item [[New Target]]");
   sqlite3_finalize(stmt);
   ASSERT_EQ(sqlite3_prepare_v2(
                 raw,
@@ -253,6 +273,27 @@ TEST(Workspace, RenameRefreshesPlainTextTaskAndTagCaches) {
   sqlite3_bind_text(stmt, 1, memo_id.c_str(), -1, SQLITE_TRANSIENT);
   ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
   EXPECT_EQ(sqlite3_column_int(stmt, 0), 1);
+  sqlite3_finalize(stmt);
+  ASSERT_EQ(sqlite3_prepare_v2(
+                raw,
+                "SELECT COUNT(*) FROM wikilinks WHERE source_kind = 'epub_ann' "
+                "AND source_id = 'ann-rename' AND target_title_norm = 'new target';",
+                -1, &stmt, nullptr),
+            SQLITE_OK);
+  ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+  EXPECT_EQ(sqlite3_column_int(stmt, 0), 1);
+  sqlite3_finalize(stmt);
+  ASSERT_EQ(sqlite3_prepare_v2(
+                raw,
+                "SELECT content FROM search_fts WHERE entity_kind = 'epub_ann' "
+                "AND entity_id = 'ann-rename';",
+                -1, &stmt, nullptr),
+            SQLITE_OK);
+  ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+  EXPECT_NE(std::string(reinterpret_cast<const char*>(
+                sqlite3_column_text(stmt, 0)))
+                .find("New Target"),
+            std::string::npos);
   sqlite3_finalize(stmt);
   sqlite3_close(raw);
 }

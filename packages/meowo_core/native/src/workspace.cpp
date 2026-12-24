@@ -1187,6 +1187,8 @@ json Workspace::rename_document(const json& request) {
         upd.step_done();
         upsert_fts_row(*db_, "element_text", eid, edoc, pidx, rewritten);
         sync_wikilinks_for_source(*db_, "element_text", eid, edoc, rewritten);
+        sync_embedded_tasks_for_source(*db_, "element_text", eid, edoc, pidx,
+                                       rewritten, now);
       }
 
       // 2. Refactor wikilinks in outline pages.
@@ -1324,6 +1326,53 @@ json Workspace::rename_document(const json& request) {
       sync_embedded_tasks_for_source(*db_, "memo", mid, std::nullopt,
                                      std::nullopt, combined, now);
       sync_memo_tags_for_memo(*db_, mid, next_basic, next_detail);
+    }
+
+    // 3b. Refactor wikilinks + FTS in EPUB annotations.
+    std::vector<std::tuple<std::string, std::string, int, std::string,
+                           std::string>>
+        epub_rows;
+    {
+      Statement es(
+          *db_,
+          "SELECT DISTINCT a.id, a.document_id, a.chapter_index, a.quote_exact, "
+          "a.note_markdown "
+          "FROM epub_annotations a "
+          "JOIN wikilinks w ON w.source_kind = 'epub_ann' "
+          "  AND w.source_id = a.id "
+          "JOIN documents d ON d.id = a.document_id "
+          "WHERE w.target_title_norm = ? AND a.deleted_at IS NULL "
+          "  AND d.deleted_at IS NULL;");
+      es.bind_text_static(1, old_literal_norm);
+      while (es.step_row()) {
+        epub_rows.emplace_back(es.column_text(0), es.column_text(1),
+                               es.column_int(2), es.column_text(3),
+                               es.column_text(4));
+      }
+    }
+    for (const auto& [aid, adoc, achap, quote, note] : epub_rows) {
+      int hits = 0;
+      const std::string next_note = rewrite_wikilinks(note, hits);
+      if (hits <= 0) continue;
+      updated_wikilinks += hits;
+      updated_doc_ids.insert(adoc);
+      Statement upd(
+          *db_,
+          "UPDATE epub_annotations SET note_markdown = ?, updated_at = ?, "
+          "hlc = ?, local_seq = ? WHERE id = ?;");
+      upd.bind_text_static(1, next_note);
+      upd.bind_int64(2, now);
+      upd.bind_text_static(3, stamp.hlc);
+      upd.bind_int64(4, stamp.local_seq);
+      upd.bind_text_static(5, aid);
+      upd.step_done();
+      std::string fts = quote;
+      if (!next_note.empty()) {
+        if (!fts.empty()) fts.push_back('\n');
+        fts.append(next_note);
+      }
+      upsert_fts_row(*db_, "epub_ann", aid, adoc, achap, fts);
+      sync_wikilinks_for_source(*db_, "epub_ann", aid, adoc, next_note);
     }
 
     // 4. Refactor source_ref_json.documentTitle in todo_items.
