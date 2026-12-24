@@ -346,6 +346,7 @@ class AssetImageCache extends ChangeNotifier {
         ..lastUsed = ++_tick
         ..pins = load.pins;
       _entries[id] = entry;
+      _failed.remove(id);
       decoded = null;
       _totalBytes += entry.bytes;
       _evictIfNeeded();
@@ -526,6 +527,7 @@ class AssetImageCache extends ChangeNotifier {
     _desired
       ..clear()
       ..addAll(keep);
+    _failed.removeWhere((id) => !_desired.contains(id));
     _pruneDesired();
     _evictIfNeeded();
   }
@@ -543,14 +545,10 @@ class AssetImageCache extends ChangeNotifier {
     }
     _retireTimers.clear();
     for (final entry in _entries.values) {
-      if (entry.pins <= 0) {
-        entry.image.dispose();
-      }
+      entry.image.dispose();
     }
     for (final entry in _retired.values) {
-      if (entry.pins <= 0) {
-        entry.image.dispose();
-      }
+      entry.image.dispose();
     }
     _entries.clear();
     _retired.clear();

@@ -187,10 +187,12 @@ class BookRasterCache {
   Future<void> _resolveLoad(_PendingRasterLoad load, BookRasterLoader loader) async {
     final key = load.key;
     BookRasterPage? page;
+    var threw = false;
     try {
       page = await loader();
     } catch (_) {
       page = null;
+      threw = true;
     }
     try {
       if (_disposed || load.epoch != _epoch) {
@@ -199,11 +201,14 @@ class BookRasterCache {
         return;
       }
       if (page == null) {
+        // A thrown loader error is treated as transient so the next attempt can
+        // retry; an explicit null answer marks the key unavailable.
         final stillCurrent = !_hasDesired || _desired.contains(key);
-        if (stillCurrent) _unavailable.add(key);
+        if (stillCurrent && !threw) _unavailable.add(key);
         load.complete(null);
         return;
       }
+      _unavailable.remove(key);
       final desiredNow = !_hasDesired || _desired.contains(key);
       if (load.trackDesired && !desiredNow && !load.mustComplete) {
         page.dispose();
