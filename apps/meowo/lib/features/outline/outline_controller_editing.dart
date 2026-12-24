@@ -1,6 +1,47 @@
 part of 'outline_controller.dart';
 
 extension OutlineControllerEditing on OutlineController {
+  String _outlineFindFieldText(OutlineBlock b, OutlineFindField field) {
+    return switch (field) {
+      OutlineFindField.text => b.text,
+      OutlineFindField.secondaryText => b.secondaryText,
+      OutlineFindField.metaName => b.metaName,
+    };
+  }
+
+  OutlineBlock _outlineFindWithFieldText(
+    OutlineBlock b,
+    OutlineFindField field,
+    String value,
+  ) {
+    return switch (field) {
+      OutlineFindField.text => b.copyWith(text: value),
+      OutlineFindField.secondaryText => b.copyWith(secondaryText: value),
+      OutlineFindField.metaName => b.copyWith(metaName: value),
+    };
+  }
+
+  List<OutlineFindField> _outlineFindFieldsForBlock(OutlineBlock b) {
+    if (b.kind == OutlineBlockKind.toggle) {
+      return const [OutlineFindField.text, OutlineFindField.secondaryText];
+    }
+    if (b.kind == OutlineBlockKind.attachment) {
+      return const [OutlineFindField.metaName];
+    }
+    if (b.kind == OutlineBlockKind.embed) {
+      return const [OutlineFindField.metaName, OutlineFindField.text];
+    }
+    if (b.kind == OutlineBlockKind.image) {
+      return const [OutlineFindField.text];
+    }
+    if (!b.isTextual &&
+        b.kind != OutlineBlockKind.code &&
+        b.kind != OutlineBlockKind.math) {
+      return const [];
+    }
+    return const [OutlineFindField.text];
+  }
+
   // ---------------------------------------------------------------------------
   // Undo / Redo
   // ---------------------------------------------------------------------------
@@ -907,24 +948,26 @@ extension OutlineControllerEditing on OutlineController {
     final hits = <OutlineFindMatch>[];
     for (var i = 0; i < _blocks.length; i++) {
       final b = _blocks[i];
-      if (!b.isTextual && b.kind != OutlineBlockKind.code && b.kind != OutlineBlockKind.math) {
-        continue;
-      }
-      final hay = b.text.toLowerCase();
-      var idx = 0;
-      while ((idx = hay.indexOf(needle, idx)) >= 0) {
-        hits.add(
-          OutlineFindMatch(
-            blockIndex: i,
-            start: idx,
-            end: idx + needle.length,
-          ),
-        );
-        idx += needle.length;
+      for (final field in _outlineFindFieldsForBlock(b)) {
+        final hay = _outlineFindFieldText(b, field).toLowerCase();
+        if (hay.isEmpty) continue;
+        var idx = 0;
+        while ((idx = hay.indexOf(needle, idx)) >= 0) {
+          hits.add(
+            OutlineFindMatch(
+              blockIndex: i,
+              start: idx,
+              end: idx + needle.length,
+              field: field,
+            ),
+          );
+          idx += needle.length;
+        }
       }
     }
     _findMatches = hits;
     if (_findActiveIndex >= hits.length) _findActiveIndex = 0;
+    if (_findActiveIndex < 0) _findActiveIndex = hits.isEmpty ? 0 : hits.length - 1;
   }
 
   OutlineFindMatch? nextFindMatch() {
@@ -944,15 +987,14 @@ extension OutlineControllerEditing on OutlineController {
 
   void replaceActiveMatch(String replacement) {
     if (readOnly || _findMatches.isEmpty) return;
-    if (_findActiveIndex < 0 || _findActiveIndex >= _findMatches.length) return;
-    final m = _findMatches[_findActiveIndex];
+    final m = _findMatches[_findActiveIndex.clamp(0, _findMatches.length - 1)];
     if (m.blockIndex < 0 || m.blockIndex >= _blocks.length) return;
     final b = _blocks[m.blockIndex];
-    if (m.start < 0 || m.end < m.start || m.end > b.text.length) return;
+    final source = _outlineFindFieldText(b, m.field);
+    if (m.start < 0 || m.end < m.start || m.end > source.length) return;
     _pushUndo(null);
-    _blocks[m.blockIndex] = b.copyWith(
-      text: '${b.text.substring(0, m.start)}$replacement${b.text.substring(m.end)}',
-    );
+    final next = '${source.substring(0, m.start)}$replacement${source.substring(m.end)}';
+    _blocks[m.blockIndex] = _outlineFindWithFieldText(b, m.field, next);
     _bufferVersion++;
     _onBlockContentChanged();
     _recomputeFindMatches();
@@ -961,7 +1003,7 @@ extension OutlineControllerEditing on OutlineController {
   }
 
   void replaceAllMatches(String replacement) {
-    if (readOnly || _findMatches.isEmpty) return;
+    if (readOnly) return;
     final needle = _findQuery.trim();
     if (needle.isEmpty) return;
     final re = RegExp(RegExp.escape(needle), caseSensitive: false);
@@ -969,14 +1011,16 @@ extension OutlineControllerEditing on OutlineController {
     var changed = false;
     for (var i = 0; i < _blocks.length; i++) {
       final b = _blocks[i];
-      if (!b.isTextual && b.kind != OutlineBlockKind.code && b.kind != OutlineBlockKind.math) {
-        continue;
+      var updated = b;
+      for (final field in _outlineFindFieldsForBlock(b)) {
+        final source = _outlineFindFieldText(b, field);
+        final next = source.replaceAll(re, replacement);
+        if (next != source) {
+          updated = _outlineFindWithFieldText(updated, field, next);
+          changed = true;
+        }
       }
-      final next = b.text.replaceAll(re, replacement);
-      if (next != b.text) {
-        _blocks[i] = b.copyWith(text: next);
-        changed = true;
-      }
+      if (changed) _blocks[i] = updated;
     }
     if (!changed) return;
     _bufferVersion++;
