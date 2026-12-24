@@ -68,6 +68,7 @@ class OutlineScreenState extends State<OutlineScreen> {
   double _lastLayoutWidth = 0;
   String? _lastScrolledPageId;
   late DocumentNavTab _navPanelTab = _loadRememberedNavTab();
+  bool _ioBusy = false;
 
   OutlineController get ctrl => widget.controller;
 
@@ -480,135 +481,179 @@ class OutlineScreenState extends State<OutlineScreen> {
     }
   }
 
-  Future<void> _exportMeowo() async {
-    final l10n = context.l10n;
-    final safeName = sanitizeFileTitle(ctrl.meta.title, fallback: l10n.untitled);
-    final dest = await chooseExportDestination(
-      suggestedName: '$safeName.meowo',
-      mime: 'application/octet-stream',
+  Future<bool> _confirmOutlineOverwrite(
+    ExportDestination dest,
+    AppLocalizations l10n,
+  ) async {
+    if (!dest.exists) return true;
+    return showConfirmDialog(
+      context,
+      title: l10n.exportOverwriteTitle,
+      content: SelectableText(l10n.exportOverwriteBody(dest.filePath)),
+      confirmLabel: l10n.replace,
+      destructive: false,
     );
-    if (dest == null || !mounted) return;
+  }
+
+  Future<void> _exportMeowo() async {
+    if (_ioBusy) return;
+    _ioBusy = true;
     try {
-      final flushed = await ctrl.flush();
-      if (!flushed) {
-        await discardExportDestination(dest);
-        if (mounted) {
-          showErrorSnackBar(
-            context,
-            ctrl.saveError ?? l10n.outlineSaveFailedExportCancelled,
-          );
-        }
-        return;
-      }
-      await ctrl.repository.exportDocument(
-        ctrl.documentId,
-        dest.filePath,
-        overwrite: true,
+      final l10n = context.l10n;
+      final safeName = sanitizeFileTitle(ctrl.meta.title, fallback: l10n.untitled);
+      final dest = await chooseExportDestination(
+        suggestedName: '$safeName.meowo',
+        mime: 'application/octet-stream',
       );
-      await commitExportDestination(dest);
-      if (mounted) {
-        showPlainSnackBar(context, l10n.exportMeowoSuccess(dest.displayName));
+      if (dest == null || !mounted) return;
+      var committed = false;
+      try {
+        if (!await _confirmOutlineOverwrite(dest, l10n) || !mounted) return;
+        final flushed = await ctrl.flush();
+        if (!flushed) {
+          if (mounted) {
+            showErrorSnackBar(
+              context,
+              ctrl.saveError ?? l10n.outlineSaveFailedExportCancelled,
+            );
+          }
+          return;
+        }
+        await ctrl.repository.exportDocument(
+          ctrl.documentId,
+          dest.filePath,
+          overwrite: dest.exists,
+        );
+        await commitExportDestination(dest);
+        committed = true;
+        if (mounted) {
+          showPlainSnackBar(context, l10n.exportMeowoSuccess(dest.displayName));
+        }
+      } catch (e) {
+        if (mounted) showErrorSnackBar(context, describeError(l10n, e));
+      } finally {
+        if (!committed) await discardExportDestination(dest);
       }
-    } catch (e) {
-      await discardExportDestination(dest);
-      if (mounted) showErrorSnackBar(context, describeError(l10n, e));
+    } finally {
+      _ioBusy = false;
     }
   }
 
   Future<void> _exportMarkdown() async {
-    final l10n = context.l10n;
-    final safeName = sanitizeFileTitle(ctrl.meta.title, fallback: l10n.untitled);
-    final dest = await chooseExportDestination(
-      suggestedName: '$safeName.md',
-      mime: 'text/markdown',
-    );
-    if (dest == null || !mounted) return;
+    if (_ioBusy) return;
+    _ioBusy = true;
     try {
-      final flushed = await ctrl.flush();
-      if (!flushed) {
-        await discardExportDestination(dest);
-        if (mounted) {
-          showErrorSnackBar(
-            context,
-            ctrl.saveError ?? l10n.outlineSaveFailedExportCancelled,
-          );
-        }
-        return;
-      }
-      await ctrl.repository.exportMarkdown(
-        ctrl.documentId,
-        dest.filePath,
-        overwrite: true,
+      final l10n = context.l10n;
+      final safeName = sanitizeFileTitle(ctrl.meta.title, fallback: l10n.untitled);
+      final dest = await chooseExportDestination(
+        suggestedName: '$safeName.md',
+        mime: 'text/markdown',
       );
-      await commitExportDestination(dest);
-      if (mounted) {
-        showPlainSnackBar(context, l10n.outlineExportedMarkdown);
+      if (dest == null || !mounted) return;
+      var committed = false;
+      try {
+        if (!await _confirmOutlineOverwrite(dest, l10n) || !mounted) return;
+        final flushed = await ctrl.flush();
+        if (!flushed) {
+          if (mounted) {
+            showErrorSnackBar(
+              context,
+              ctrl.saveError ?? l10n.outlineSaveFailedExportCancelled,
+            );
+          }
+          return;
+        }
+        await ctrl.repository.exportMarkdown(
+          ctrl.documentId,
+          dest.filePath,
+          overwrite: dest.exists,
+        );
+        await commitExportDestination(dest);
+        committed = true;
+        if (mounted) {
+          showPlainSnackBar(context, l10n.outlineExportedMarkdown);
+        }
+      } catch (e) {
+        if (mounted) showErrorSnackBar(context, describeError(l10n, e));
+      } finally {
+        if (!committed) await discardExportDestination(dest);
       }
-    } catch (e) {
-      await discardExportDestination(dest);
-      if (mounted) showErrorSnackBar(context, describeError(l10n, e));
+    } finally {
+      _ioBusy = false;
     }
   }
 
   Future<void> _exportTree() async {
-    final l10n = context.l10n;
-    final dir = await getDirectoryPath();
-    if (dir == null || !mounted) return;
+    if (_ioBusy) return;
+    _ioBusy = true;
     try {
-      final flushed = await ctrl.flush();
-      if (!flushed) {
+      final l10n = context.l10n;
+      final dir = await getDirectoryPath();
+      if (dir == null || !mounted) return;
+      try {
+        final flushed = await ctrl.flush();
+        if (!flushed) {
+          if (mounted) {
+            showErrorSnackBar(
+              context,
+              ctrl.saveError ?? l10n.outlineSaveFailedExportCancelled,
+            );
+          }
+          return;
+        }
+        final res = await ctrl.repository.exportOutlineMarkdownTreeAsync(
+          ctrl.documentId,
+          dir,
+          overwrite: true,
+        );
         if (mounted) {
-          showErrorSnackBar(
+          showPlainSnackBar(
             context,
-            ctrl.saveError ?? l10n.outlineSaveFailedExportCancelled,
+            l10n.outlineExportedTreeSummary(res.exportedPages, res.exportedBlobs),
           );
         }
-        return;
+      } catch (e) {
+        if (mounted) showErrorSnackBar(context, describeError(l10n, e));
       }
-      final res = await ctrl.repository.exportOutlineMarkdownTreeAsync(
-        ctrl.documentId,
-        dir,
-        overwrite: true,
-      );
-      if (mounted) {
-        showPlainSnackBar(
-          context,
-          l10n.outlineExportedTreeSummary(res.exportedPages, res.exportedBlobs),
-        );
-      }
-    } catch (e) {
-      if (mounted) showErrorSnackBar(context, describeError(l10n, e));
+    } finally {
+      _ioBusy = false;
     }
   }
 
   Future<void> _importTree() async {
-    final l10n = context.l10n;
-    final dir = await getDirectoryPath();
-    if (dir == null || !mounted) return;
+    if (_ioBusy) return;
+    _ioBusy = true;
     try {
-      final flushed = await ctrl.flush();
-      if (!flushed) {
+      final l10n = context.l10n;
+      final dir = await getDirectoryPath();
+      if (dir == null || !mounted) return;
+      try {
+        final flushed = await ctrl.flush();
+        if (!flushed) {
+          if (mounted) {
+            showErrorSnackBar(
+              context,
+              ctrl.saveError ?? l10n.outlineSaveFailedImportCancelled,
+            );
+          }
+          return;
+        }
+        final res = await ctrl.repository.importOutlineMarkdownTreeAsync(
+          dir,
+          documentId: ctrl.documentId,
+        );
+        await ctrl.initialize();
         if (mounted) {
-          showErrorSnackBar(
+          showPlainSnackBar(
             context,
-            ctrl.saveError ?? l10n.outlineSaveFailedImportCancelled,
+            l10n.outlineImportedTreeSummary(res.importedPages),
           );
         }
-        return;
+      } catch (e) {
+        if (mounted) showErrorSnackBar(context, describeError(l10n, e));
       }
-      final res = await ctrl.repository.importOutlineMarkdownTreeAsync(
-        dir,
-        documentId: ctrl.documentId,
-      );
-      await ctrl.initialize();
-      if (mounted) {
-        showPlainSnackBar(
-          context,
-          l10n.outlineImportedTreeSummary(res.importedPages),
-        );
-      }
-    } catch (e) {
-      if (mounted) showErrorSnackBar(context, describeError(l10n, e));
+    } finally {
+      _ioBusy = false;
     }
   }
 
