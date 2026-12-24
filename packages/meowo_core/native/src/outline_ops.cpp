@@ -1413,9 +1413,11 @@ json Workspace::purge_outline_page(const json& request) {
     tomb.bind_text_static(6, id);
     tomb.step_done();
   }
-  blobs_.reclaim_candidates(*db_, candidate_blobs);
+  std::vector<fs::path> deferred_unlinks;
+  blobs_.reclaim_candidates(*db_, candidate_blobs, &deferred_unlinks);
   refresh_outline_doc_stats(*db_, sync_, doc_id, now);
   tx.commit();
+  BlobStore::remove_deferred_unlinks(deferred_unlinks);
   return json{{"id", page_id}, {"purged", true}, {"affected", ids.size()}};
 }
 

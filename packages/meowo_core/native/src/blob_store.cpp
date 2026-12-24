@@ -486,7 +486,9 @@ std::unordered_set<std::string> BlobStore::collect_audio_note_blob_refs(
   return refs;
 }
 
-BlobGcStats BlobStore::gc_orphans(Database& db, int64_t grace_ms) const {
+BlobGcStats BlobStore::gc_orphans(
+    Database& db, int64_t grace_ms,
+    std::vector<fs::path>* deferred_unlinks) const {
   BlobGcStats stats;
   const int64_t cutoff = now_ms() - std::max<int64_t>(0, grace_ms);
   const auto audio_refs = collect_audio_note_blob_refs(db);
@@ -499,13 +501,13 @@ BlobGcStats BlobStore::gc_orphans(Database& db, int64_t grace_ms) const {
           ? "SELECT b.sha256, b.size FROM blobs b "
             "WHERE b.created_at <= ? "
             "  AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.source_blob = b.sha256) "
-            "  AND NOT EXISTS (SELECT 1 FROM elements e WHERE e.blob_sha256 = b.sha256 AND e.deleted_at IS NULL) "
+            "  AND NOT EXISTS (SELECT 1 FROM elements e WHERE e.blob_sha256 = b.sha256) "
             "  AND NOT EXISTS (SELECT 1 FROM memo_attachments m WHERE m.blob_sha256 = b.sha256) "
             "  AND NOT EXISTS (SELECT 1 FROM outline_page_blobs opb WHERE opb.blob_sha256 = b.sha256);"
           : "SELECT b.sha256, b.size FROM blobs b "
             "WHERE b.created_at <= ? "
             "  AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.source_blob = b.sha256) "
-            "  AND NOT EXISTS (SELECT 1 FROM elements e WHERE e.blob_sha256 = b.sha256 AND e.deleted_at IS NULL) "
+            "  AND NOT EXISTS (SELECT 1 FROM elements e WHERE e.blob_sha256 = b.sha256) "
             "  AND NOT EXISTS (SELECT 1 FROM memo_attachments m WHERE m.blob_sha256 = b.sha256);");
   find_stmt.bind_int64(1, cutoff);
   std::vector<std::pair<std::string, int64_t>> orphans;
@@ -521,7 +523,9 @@ BlobGcStats BlobStore::gc_orphans(Database& db, int64_t grace_ms) const {
     del_stmt.reset();
     del_stmt.bind_text_static(1, sha);
     del_stmt.step_done();
-    remove_path_quietly(path_for(sha));
+    const fs::path path = path_for(sha);
+    if (deferred_unlinks) deferred_unlinks->push_back(path);
+    else remove_path_quietly(path);
     ++stats.removed_count;
     stats.reclaimed_bytes += sz;
   }
@@ -529,7 +533,8 @@ BlobGcStats BlobStore::gc_orphans(Database& db, int64_t grace_ms) const {
 }
 
 BlobGcStats BlobStore::reclaim_candidates(
-    Database& db, const std::vector<std::string>& candidates) const {
+    Database& db, const std::vector<std::string>& candidates,
+    std::vector<fs::path>* deferred_unlinks) const {
   BlobGcStats stats;
   if (candidates.empty()) return stats;
   const auto audio_refs = collect_audio_note_blob_refs(db);
@@ -541,13 +546,13 @@ BlobGcStats BlobStore::reclaim_candidates(
       has_opb
           ? "SELECT b.size, "
             "  (SELECT COUNT(*) FROM documents d WHERE d.source_blob = b.sha256) + "
-            "  (SELECT COUNT(*) FROM elements e WHERE e.blob_sha256 = b.sha256 AND e.deleted_at IS NULL) + "
+            "  (SELECT COUNT(*) FROM elements e WHERE e.blob_sha256 = b.sha256) + "
             "  (SELECT COUNT(*) FROM memo_attachments m WHERE m.blob_sha256 = b.sha256) + "
             "  (SELECT COUNT(*) FROM outline_page_blobs opb WHERE opb.blob_sha256 = b.sha256) "
             "FROM blobs b WHERE b.sha256 = ? LIMIT 1;"
           : "SELECT b.size, "
             "  (SELECT COUNT(*) FROM documents d WHERE d.source_blob = b.sha256) + "
-            "  (SELECT COUNT(*) FROM elements e WHERE e.blob_sha256 = b.sha256 AND e.deleted_at IS NULL) + "
+            "  (SELECT COUNT(*) FROM elements e WHERE e.blob_sha256 = b.sha256) + "
             "  (SELECT COUNT(*) FROM memo_attachments m WHERE m.blob_sha256 = b.sha256) "
             "FROM blobs b WHERE b.sha256 = ? LIMIT 1;");
   Statement del_stmt(db, "DELETE FROM blobs WHERE sha256 = ?;");
@@ -564,15 +569,18 @@ BlobGcStats BlobStore::reclaim_candidates(
     del_stmt.reset();
     del_stmt.bind_text_static(1, sha);
     del_stmt.step_done();
-    remove_path_quietly(path_for(sha));
+    const fs::path path = path_for(sha);
+    if (deferred_unlinks) deferred_unlinks->push_back(path);
+    else remove_path_quietly(path);
     ++stats.removed_count;
     stats.reclaimed_bytes += sz;
   }
   return stats;
 }
 
-BlobGcStats BlobStore::evict_lru(Database& db,
-                                 int64_t target_free_bytes) const {
+BlobGcStats BlobStore::evict_lru(
+    Database& db, int64_t target_free_bytes,
+    std::vector<fs::path>* deferred_unlinks) const {
   BlobGcStats stats;
   if (target_free_bytes <= 0) return stats;
 
@@ -593,11 +601,21 @@ BlobGcStats BlobStore::evict_lru(Database& db,
     upd_stmt.reset();
     upd_stmt.bind_text_static(1, sha);
     upd_stmt.step_done();
-    remove_path_quietly(path_for(sha));
+    const fs::path path = path_for(sha);
+    if (deferred_unlinks) deferred_unlinks->push_back(path);
+    else remove_path_quietly(path);
     ++stats.removed_count;
     stats.reclaimed_bytes += sz;
   }
   return stats;
+}
+
+void BlobStore::remove_deferred_unlinks(
+    std::vector<fs::path>& deferred_unlinks) {
+  for (const auto& path : deferred_unlinks) {
+    remove_path_quietly(path);
+  }
+  deferred_unlinks.clear();
 }
 
 void BlobStore::cleanup_tmp_dir() const {

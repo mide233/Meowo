@@ -93,17 +93,28 @@ class BlobStore {
   // Updates last_accessed_at for LRU tracking (no-op if read_only).
   void touch_access(Database& db, std::string_view sha256, bool read_only) const;
 
-  // Marks unreferenced blobs and removes their files & DB rows.
-  BlobGcStats gc_orphans(Database& db, int64_t grace_ms = 0) const;
+  // Marks unreferenced blobs and removes their files & DB rows. When
+  // |deferred_unlinks| is non-null, file paths are appended instead of unlinked
+  // so callers can remove them only after the surrounding transaction commits.
+  BlobGcStats gc_orphans(
+      Database& db, int64_t grace_ms = 0,
+      std::vector<std::filesystem::path>* deferred_unlinks = nullptr) const;
 
   // Reclaims ONLY the specified candidate SHA-256 blobs if they have zero
   // remaining references (never sweeps unrelated concurrent in-flight uploads).
-  BlobGcStats reclaim_candidates(Database& db,
-                                 const std::vector<std::string>& candidates) const;
+  BlobGcStats reclaim_candidates(
+      Database& db, const std::vector<std::string>& candidates,
+      std::vector<std::filesystem::path>* deferred_unlinks = nullptr) const;
 
   // Evicts oldest unpinned synced local blobs until at least |target_free_bytes|
   // are reclaimed. Local files are unlinked and local_state becomes 'evicted'.
-  BlobGcStats evict_lru(Database& db, int64_t target_free_bytes) const;
+  BlobGcStats evict_lru(
+      Database& db, int64_t target_free_bytes,
+      std::vector<std::filesystem::path>* deferred_unlinks = nullptr) const;
+
+  // Removes files whose DB rows were already committed by a deferred GC call.
+  static void remove_deferred_unlinks(
+      std::vector<std::filesystem::path>& deferred_unlinks);
 
   // Cleans orphaned temp files inside <root>/tmp/ (called on writable open).
   void cleanup_tmp_dir() const;

@@ -1884,8 +1884,10 @@ json Workspace::delete_memo(const json& request) {
   delete_fts_row(*db_, "memo", id);
   delete_wikilinks_for_source(*db_, "memo", id);
   delete_embedded_tasks_for_source(*db_, "memo", id);
-  blobs_.reclaim_candidates(*db_, candidate_blobs);
+  std::vector<std::filesystem::path> deferred_unlinks;
+  blobs_.reclaim_candidates(*db_, candidate_blobs, &deferred_unlinks);
   tx.commit();
+  BlobStore::remove_deferred_unlinks(deferred_unlinks);
   return json{{"deleted", true}, {"id", id}};
 }
 

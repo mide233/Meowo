@@ -1634,8 +1634,10 @@ json Workspace::purge_document(const json& request) {
   tomb.bind_text_static(6, id);
   tomb.step_done();
 
-  blobs_.reclaim_candidates(*db_, candidate_blobs);
+  std::vector<fs::path> deferred_unlinks;
+  blobs_.reclaim_candidates(*db_, candidate_blobs, &deferred_unlinks);
   tx.commit();
+  BlobStore::remove_deferred_unlinks(deferred_unlinks);
   return json{{"id", id}, {"purged", true}};
 }
 
@@ -2685,12 +2687,12 @@ json Workspace::delete_asset(const json& request) {
       has_opb
           ? "SELECT "
             "(SELECT COUNT(*) FROM documents WHERE source_blob = ?) + "
-            "(SELECT COUNT(*) FROM elements WHERE blob_sha256 = ? AND deleted_at IS NULL) + "
+            "(SELECT COUNT(*) FROM elements WHERE blob_sha256 = ?) + "
             "(SELECT COUNT(*) FROM memo_attachments WHERE blob_sha256 = ?) + "
             "(SELECT COUNT(*) FROM outline_page_blobs WHERE blob_sha256 = ?);"
           : "SELECT "
             "(SELECT COUNT(*) FROM documents WHERE source_blob = ?) + "
-            "(SELECT COUNT(*) FROM elements WHERE blob_sha256 = ? AND deleted_at IS NULL) + "
+            "(SELECT COUNT(*) FROM elements WHERE blob_sha256 = ?) + "
             "(SELECT COUNT(*) FROM memo_attachments WHERE blob_sha256 = ?);");
   ref_chk.bind_text_static(1, asset_id);
   ref_chk.bind_text_static(2, asset_id);
@@ -2706,8 +2708,9 @@ json Workspace::delete_asset(const json& request) {
   Statement del(*db_, "DELETE FROM blobs WHERE sha256 = ?;");
   del.bind_text_static(1, asset_id);
   del.step_done();
-  remove_path_quietly(blobs_.path_for(asset_id));
+  const fs::path asset_path = blobs_.path_for(asset_id);
   tx.commit();
+  remove_path_quietly(asset_path);
   return json{{"id", asset_id}, {"deleted", true}};
 }
 
@@ -2716,8 +2719,11 @@ json Workspace::gc_blobs(const json& request) {
   const int64_t grace_ms =
       int64_field(request, "graceMs", 0, 0, 365ll * 24 * 3600 * 1000);
   Transaction tx(*db_);
-  const BlobGcStats st = blobs_.gc_orphans(*db_, grace_ms);
+  std::vector<fs::path> deferred_unlinks;
+  const BlobGcStats st =
+      blobs_.gc_orphans(*db_, grace_ms, &deferred_unlinks);
   tx.commit();
+  BlobStore::remove_deferred_unlinks(deferred_unlinks);
   return json{{"removedCount", st.removed_count},
               {"reclaimedBytes", st.reclaimed_bytes}};
 }
@@ -2727,8 +2733,11 @@ json Workspace::evict_blobs_lru(const json& request) {
   const int64_t target_bytes =
       int64_field(request, "targetFreeBytes", 0, 0, 100ll * 1024 * 1024 * 1024);
   Transaction tx(*db_);
-  const BlobGcStats st = blobs_.evict_lru(*db_, target_bytes);
+  std::vector<fs::path> deferred_unlinks;
+  const BlobGcStats st =
+      blobs_.evict_lru(*db_, target_bytes, &deferred_unlinks);
   tx.commit();
+  BlobStore::remove_deferred_unlinks(deferred_unlinks);
   return json{{"evictedCount", st.removed_count},
               {"reclaimedBytes", st.reclaimed_bytes}};
 }
@@ -2934,9 +2943,11 @@ json Workspace::optimize_workspace() {
 
   BlobGcStats gc;
   {
+    std::vector<fs::path> deferred_unlinks;
     Transaction tx(*db_);
-    gc = blobs_.gc_orphans(*db_, 0);
+    gc = blobs_.gc_orphans(*db_, 0, &deferred_unlinks);
     tx.commit();
+    BlobStore::remove_deferred_unlinks(deferred_unlinks);
   }
   blobs_.cleanup_tmp_dir();
 
