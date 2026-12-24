@@ -1836,15 +1836,15 @@ json Workspace::update_memo(const json& request) {
     while (s.step_row()) replaced_blobs.push_back(s.column_text(0));
   };
   if (request.contains("basicAssets") && !request["basicAssets"].is_null()) {
-    collect_slot_blobs("basic");
-    write_memo_attachments_tx(
-        *db_, id, "basic", parse_memo_assets(request["basicAssets"], "basicAssets"));
+    const auto assets = parse_memo_assets(request["basicAssets"], "basicAssets");
+    if (!assets.empty()) collect_slot_blobs("basic");
+    write_memo_attachments_tx(*db_, id, "basic", assets);
   }
   if (request.contains("detailAssets") && !request["detailAssets"].is_null()) {
-    collect_slot_blobs("detail");
-    write_memo_attachments_tx(
-        *db_, id, "detail",
-        parse_memo_assets(request["detailAssets"], "detailAssets"));
+    const auto assets =
+        parse_memo_assets(request["detailAssets"], "detailAssets");
+    if (!assets.empty()) collect_slot_blobs("detail");
+    write_memo_attachments_tx(*db_, id, "detail", assets);
   }
   sync_memo_tags_tx(*db_, id, basic_md, detail_md);
 
