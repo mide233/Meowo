@@ -1742,7 +1742,18 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
     }
   }
 
-  if (stats.applied_rows > 0 || stats.conflict_copies > 0) {
+  const auto has_nonempty_array = [&](const char* key) {
+    if (!delta.contains(key) || !delta[key].is_array()) return false;
+    return !delta[key].empty();
+  };
+  const bool has_derived_changes =
+      has_nonempty_array("documents") || has_nonempty_array("pages") ||
+      has_nonempty_array("layers") || has_nonempty_array("elements") ||
+      has_nonempty_array("memos") || has_nonempty_array("todoItems") ||
+      has_nonempty_array("outlinePages") ||
+      has_nonempty_array("epubAnnotations");
+  if (has_derived_changes &&
+      (stats.applied_rows > 0 || stats.conflict_copies > 0)) {
     rebuild_all_derived_indexes(db);
   }
   tx.commit();
