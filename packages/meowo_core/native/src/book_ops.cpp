@@ -1347,6 +1347,10 @@ json Workspace::export_original_book(const json& request) {
   if (!safe_id(doc_id)) throw CoreError("bad_request", "Invalid documentId");
   const std::string target = require_path_field(request, "targetPath");
   const bool overwrite = optional_bool_field(request, "overwrite", false);
+  if (path_is_workspace_internal(fs::path(target), root_)) {
+    throw CoreError("bad_request",
+                    "Export destination cannot target workspace internal files");
+  }
 
   BookSourceMeta meta;
   {
@@ -1381,6 +1385,15 @@ json Workspace::export_pdf(const json& request) {
       optional_bool_field(request, "preserveTextLayer", true);
 
   const fs::path target_path(target);
+  if (path_is_workspace_internal(target_path, root_)) {
+    throw CoreError("bad_request",
+                    "Export destination cannot target workspace internal files");
+  }
+  if (!progress_path.empty() &&
+      path_is_workspace_internal(fs::path(progress_path), root_)) {
+    throw CoreError("bad_request",
+                    "Progress path cannot target workspace internal files");
+  }
   const fs::path parent =
       target_path.parent_path().empty() ? fs::path(".") : target_path.parent_path();
   if (!is_directory_path(parent)) {

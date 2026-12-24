@@ -58,6 +58,10 @@ PackageExportResult export_document_package(
     Database& db, const BlobStore& blobs, const std::string& document_id,
     const fs::path& target_path, bool overwrite,
     const std::function<bool()>& cancel_check) {
+  if (path_is_workspace_internal(target_path, blobs.root())) {
+    throw CoreError("bad_request",
+                    "Export destination cannot target workspace internal files");
+  }
   validate_target_for_publish(target_path, overwrite);
 
   // Build document.json + strokes.mpt1 + referenced blob list from a single

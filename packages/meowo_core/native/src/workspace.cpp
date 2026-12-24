@@ -30,20 +30,6 @@ bool valid_setting_key(const std::string& key) {
   });
 }
 
-bool is_path_within_root(const fs::path& candidate, const fs::path& root) {
-  std::error_code ec1;
-  std::error_code ec2;
-  const fs::path canon_root = fs::weakly_canonical(root, ec1);
-  const fs::path canon_cand = fs::weakly_canonical(candidate, ec2);
-  if (ec1 || ec2) return false;
-  auto r_it = canon_root.begin();
-  auto c_it = canon_cand.begin();
-  for (; r_it != canon_root.end(); ++r_it, ++c_it) {
-    if (c_it == canon_cand.end() || *r_it != *c_it) return false;
-  }
-  return true;
-}
-
 void validate_export_target(const fs::path& target, bool overwrite) {
   const fs::path parent =
       target.parent_path().empty() ? fs::path(".") : target.parent_path();
@@ -2559,6 +2545,10 @@ json Workspace::extract_asset(const json& request) {
   const std::string asset_id = require_string_field(request, "assetId");
   const std::string target = require_path_field(request, "targetPath");
   const bool overwrite = optional_bool_field(request, "overwrite", false);
+  if (path_is_workspace_internal(fs::path(target), root_)) {
+    throw CoreError("bad_request",
+                    "Extraction destination cannot target workspace internal files");
+  }
   const auto rec = blobs_.get_record(*db_, asset_id);
   const int64_t size =
       blobs_.extract_to_file(*db_, asset_id, fs::path(target), overwrite);
@@ -2753,6 +2743,10 @@ json Workspace::export_document(const json& request) {
   const bool overwrite = optional_bool_field(request, "overwrite", false);
   const std::string cancel =
       optional_path_field(request, "cancelPath").value_or("");
+  if (path_is_workspace_internal(fs::path(target), root_)) {
+    throw CoreError("bad_request",
+                    "Export destination cannot target workspace internal files");
+  }
   const auto cancel_fn = [cancel]() {
     return !cancel.empty() && path_exists_fast(cancel.c_str());
   };
@@ -2796,6 +2790,10 @@ json Workspace::export_markdown(const json& request) {
   const std::string target = require_path_field(request, "targetPath");
   const bool overwrite = optional_bool_field(request, "overwrite", false);
   const fs::path target_path(target);
+  if (path_is_workspace_internal(target_path, root_)) {
+    throw CoreError("bad_request",
+                    "Export destination cannot target workspace internal files");
+  }
   validate_export_target(target_path, overwrite);
 
   const fs::path parent =
@@ -2976,9 +2974,14 @@ json Workspace::export_workspace_backup(const json& request) {
   const std::string cancel =
       optional_path_field(request, "cancelPath").value_or("");
   const fs::path target_path(target);
-  if (is_path_within_root(target_path, root_)) {
+  if (path_is_within_root(target_path, root_)) {
     throw CoreError("bad_request",
                     "Backup destination cannot be inside the active workspace");
+  }
+  if (!progress.empty() &&
+      path_is_workspace_internal(fs::path(progress), root_)) {
+    throw CoreError("bad_request",
+                    "Progress path cannot target workspace internal files");
   }
   validate_export_target(target_path, overwrite);
 
@@ -3059,9 +3062,14 @@ json Workspace::restore_workspace_backup(const json& request) {
   const std::string cancel =
       optional_path_field(request, "cancelPath").value_or("");
   const fs::path source_path(source);
-  if (is_path_within_root(source_path, root_)) {
+  if (path_is_within_root(source_path, root_)) {
     throw CoreError("bad_request",
                     "Backup source file cannot live inside the active workspace");
+  }
+  if (!progress.empty() &&
+      path_is_workspace_internal(fs::path(progress), root_)) {
+    throw CoreError("bad_request",
+                    "Progress path cannot target workspace internal files");
   }
   const auto cancel_fn = [cancel]() {
     return !cancel.empty() && path_exists_fast(cancel.c_str());

@@ -69,6 +69,15 @@ class AdvisoryFileLock {
 #endif
 };
 
+// Returns true when |candidate| resolves to |root| or a path inside it.
+bool path_is_within_root(const std::filesystem::path& candidate,
+                         const std::filesystem::path& root);
+
+// Returns true when |candidate| targets workspace-managed state (the SQLite DB
+// and sidecars, blobs/, tmp/, backups/, or the lock file) under |root|.
+bool path_is_workspace_internal(const std::filesystem::path& candidate,
+                                const std::filesystem::path& root);
+
 // Fast existence probe safe to poll inside MuPDF callbacks (e.g. cancel flag).
 bool path_exists_fast(const char* utf8_path);
 

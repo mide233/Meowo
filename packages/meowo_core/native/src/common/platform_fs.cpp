@@ -367,6 +367,45 @@ void AdvisoryFileLock::unlock() {
 // Fast existence & atomic publish helpers
 // ---------------------------------------------------------------------------
 
+bool path_is_workspace_internal(const fs::path& candidate, const fs::path& root) {
+  std::error_code ec;
+  const fs::path canon_cand = fs::weakly_canonical(candidate, ec);
+  if (ec) return false;
+  const fs::path canon_root = fs::weakly_canonical(root, ec);
+  if (ec) return false;
+  for (const char* managed_dir : {"blobs", "tmp", "backups"}) {
+    const fs::path dir = canon_root / managed_dir;
+    auto r_it = dir.begin();
+    auto c_it = canon_cand.begin();
+    bool within = true;
+    for (; r_it != dir.end(); ++r_it, ++c_it) {
+      if (c_it == canon_cand.end() || *r_it != *c_it) {
+        within = false;
+        break;
+      }
+    }
+    if (within) return true;
+  }
+  if (canon_cand.parent_path() != canon_root) return false;
+  const std::string name = canon_cand.filename().string();
+  return name == ".meowo.lock" || name == "workspace.sqlite" ||
+         name.rfind("workspace.sqlite-", 0) == 0;
+}
+
+bool path_is_within_root(const fs::path& candidate, const fs::path& root) {
+  std::error_code ec1;
+  std::error_code ec2;
+  const fs::path canon_root = fs::weakly_canonical(root, ec1);
+  const fs::path canon_cand = fs::weakly_canonical(candidate, ec2);
+  if (ec1 || ec2) return false;
+  auto r_it = canon_root.begin();
+  auto c_it = canon_cand.begin();
+  for (; r_it != canon_root.end(); ++r_it, ++c_it) {
+    if (c_it == canon_cand.end() || *r_it != *c_it) return false;
+  }
+  return true;
+}
+
 bool path_exists_fast(const char* utf8_path) {
   if (!utf8_path || !*utf8_path) return false;
 #if defined(_WIN32)

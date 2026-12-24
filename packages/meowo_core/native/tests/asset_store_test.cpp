@@ -268,6 +268,53 @@ TEST(AssetStore, ExtractPreservesExistingTargetAndRejectsSpecialTargets) {
   }
 }
 
+TEST(AssetStore, ExportAndExtractRejectWorkspaceInternalTargets) {
+  TempDir temp;
+  Core core(temp.path);
+  const std::string id = create_doc(core);
+  const fs::path source = temp.path / "asset.bin";
+  write_binary_file(source, "HELLO-ASSET");
+  const json asset = core.call({{"op", "add_asset_file"},
+                                {"documentId", id},
+                                {"sourcePath", source.string()},
+                                {"kind", "attachment"}});
+  const std::string aid = asset["id"];
+  const fs::path db_path = temp.path / "workspace.sqlite";
+  auto read_all = [](const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)),
+                       std::istreambuf_iterator<char>());
+  };
+  const std::string db_before = read_all(db_path);
+  const fs::path blob_path = temp.path / "blobs" / aid.substr(0, 2) / aid;
+  const std::string blob_before = read_all(blob_path);
+
+  EXPECT_CORE_ERROR(core.call({{"op", "extract_asset"},
+                               {"documentId", id},
+                               {"assetId", aid},
+                               {"targetPath", db_path.string()},
+                               {"overwrite", true}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "extract_asset"},
+                               {"documentId", id},
+                               {"assetId", aid},
+                               {"targetPath", blob_path.string()},
+                               {"overwrite", true}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "export_markdown"},
+                               {"documentId", id},
+                               {"targetPath", db_path.string()},
+                               {"overwrite", true}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "export_document"},
+                               {"documentId", id},
+                               {"targetPath", db_path.string()},
+                               {"overwrite", true}}),
+                    "bad_request");
+  EXPECT_EQ(read_all(db_path), db_before);
+  EXPECT_EQ(read_all(blob_path), blob_before);
+}
+
 TEST(AssetStore, DeleteAssetReferenceCheckIsAtomicWithConcurrentWriter) {
   TempDir temp;
   Core core(temp.path);
