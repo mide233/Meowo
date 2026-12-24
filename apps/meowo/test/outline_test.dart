@@ -135,6 +135,55 @@ void main() {
       expect(countOutlineWords(parseOutlineMarkdown('你好世界 hello world')), 6);
     });
 
+    test('round-trips delimiter lines, escaped lookalikes, and bracket captions', () {
+      const sha =
+          '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+      final blocks = [
+        OutlineBlock(
+          kind: OutlineBlockKind.callout,
+          text: 'before\n::: \n\\::: \n  :::  \nafter',
+        ),
+        OutlineBlock(
+          kind: OutlineBlockKind.toggle,
+          text: 'Summary',
+          secondaryText: '+++\n\\+++\nbody +++ end',
+        ),
+        OutlineBlock(
+          kind: OutlineBlockKind.embed,
+          url: 'outline-page:abc',
+          metaName: ':::',
+          text: 'meta\n+++\n:::',
+        ),
+        OutlineBlock(
+          kind: OutlineBlockKind.image,
+          text: 'Figure [draft] \\ [v2]',
+          url: 'meowo-blob://$sha',
+        ),
+        OutlineBlock(
+          kind: OutlineBlockKind.attachment,
+          metaName: 'report|[final]\\copy.pdf',
+          metaSize: 42,
+          metaMime: 'application/pdf',
+          url: 'meowo-blob://$sha',
+        ),
+      ];
+      final parsed = parseOutlineMarkdown(serializeOutlineBlocks(blocks));
+      expect(parsed.length, blocks.length);
+      expect(parsed[0].kind, OutlineBlockKind.callout);
+      expect(parsed[0].text, blocks[0].text);
+      expect(parsed[1].kind, OutlineBlockKind.toggle);
+      expect(parsed[1].secondaryText, blocks[1].secondaryText);
+      expect(parsed[2].kind, OutlineBlockKind.embed);
+      expect(parsed[2].metaName, ':::');
+      expect(parsed[2].text, blocks[2].text);
+      expect(parsed[3].kind, OutlineBlockKind.image);
+      expect(parsed[3].text, blocks[3].text);
+      expect(parsed[3].url, blocks[3].url);
+      expect(parsed[4].kind, OutlineBlockKind.attachment);
+      expect(parsed[4].metaName, blocks[4].metaName);
+      expect(parsed[4].metaSize, 42);
+    });
+
     test('parses HTML <details><summary> toggles', () {
       const md = '<details>\n<summary>FAQ</summary>\nAnswer text\n</details>';
       final blocks = parseOutlineMarkdown(md);

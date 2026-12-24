@@ -15,11 +15,12 @@ final RegExp _kCalloutOpenRe = RegExp(
 );
 final RegExp _kEmbedOpenRe = RegExp(r'^:::\s*embed\s+(.+)$', caseSensitive: false);
 final RegExp _kImageRe = RegExp(
-  r'^!\[([^\]]*)\]\((\S+?)(?:\s+"([^"]*)")?\)\s*$',
+  r'^!\[((?:\\.|[^\]])*)\]\((\S+?)(?:\s+"([^"]*)")?\)\s*$',
 );
 final RegExp _kAttachmentRe = RegExp(
-  r'^\[attachment:([^|\]]*)\|(\d+)\|([^\]]*)\]\(([^)]+)\)\s*$',
+  r'^\[attachment:((?:\\.|[^|\]])*)\|(\d+)\|([^\]]*)\]\(([^)]+)\)\s*$',
 );
+final RegExp _kEscapedBodyDelimiterRe = RegExp(r'^\\+(?::::|\+\+\+)$');
 final RegExp _kDetailsOpenRe = RegExp(r'^<details\b[^>]*>\s*$', caseSensitive: false);
 final RegExp _kSummaryRe = RegExp(
   r'^\s*<summary>(.*?)</summary>\s*$',
@@ -94,6 +95,58 @@ String _adaptiveFence(String code) {
     }
   }
   return '`' * math.max(3, longest + 1);
+}
+
+String _escapeBracketText(String raw) =>
+    raw.replaceAll(r'\', r'\\').replaceAll(']', r'\]').replaceAll('|', r'\|');
+
+String _unescapeBracketText(String raw) {
+  final out = StringBuffer();
+  for (var i = 0; i < raw.length; i++) {
+    final ch = raw[i];
+    if (ch == r'\' && i + 1 < raw.length) {
+      final next = raw[i + 1];
+      if (next == r'\' || next == ']' || next == '|') {
+        out.write(next);
+        i++;
+        continue;
+      }
+    }
+    out.write(ch);
+  }
+  return out.toString();
+}
+
+String _escapeBodyLine(String line, String delimiter) {
+  var start = 0;
+  while (start < line.length && line.codeUnitAt(start) == 32) {
+    start++;
+  }
+  var end = line.length;
+  while (end > start && line.codeUnitAt(end - 1) == 32) {
+    end--;
+  }
+  final core = line.substring(start, end);
+  if (core == delimiter || _kEscapedBodyDelimiterRe.hasMatch(core)) {
+    return '${line.substring(0, start)}\\${line.substring(start)}';
+  }
+  return line;
+}
+
+String _unescapeBodyLine(String line) {
+  var start = 0;
+  while (start < line.length && line.codeUnitAt(start) == 32) {
+    start++;
+  }
+  var end = line.length;
+  while (end > start && line.codeUnitAt(end - 1) == 32) {
+    end--;
+  }
+  final core = line.substring(start, end);
+  if (_kEscapedBodyDelimiterRe.hasMatch(core)) {
+    return '${line.substring(0, start)}${core.substring(1)}${line.substring(end)}';
+  }
+  return line;
 }
 
 /// Parses Outline-flavored Markdown into a list of immutable [OutlineBlock]s.
@@ -195,12 +248,15 @@ List<OutlineBlock> parseOutlineMarkdown(String markdown) {
         i++;
       }
       if (i < lines.length && lines[i].trim() == ':::') i++;
+      final cleanBody = body.map(_unescapeBodyLine).toList();
       blocks.add(
         OutlineBlock(
           kind: OutlineBlockKind.embed,
           url: target,
-          metaName: body.isNotEmpty ? body.first.trim() : '',
-          text: body.length > 1 ? body.sublist(1).join('\n').trim() : '',
+          metaName: cleanBody.isNotEmpty ? cleanBody.first.trim() : '',
+          text: cleanBody.length > 1
+              ? cleanBody.sublist(1).join('\n').trim()
+              : '',
         ),
       );
       continue;
@@ -221,7 +277,7 @@ List<OutlineBlock> parseOutlineMarkdown(String markdown) {
         OutlineBlock(
           kind: OutlineBlockKind.callout,
           calloutVariant: variant,
-          text: body.join('\n'),
+          text: body.map(_unescapeBodyLine).join('\n'),
         ),
       );
       continue;
@@ -241,7 +297,7 @@ List<OutlineBlock> parseOutlineMarkdown(String markdown) {
         OutlineBlock(
           kind: OutlineBlockKind.toggle,
           text: summary,
-          secondaryText: body.join('\n'),
+          secondaryText: body.map(_unescapeBodyLine).join('\n'),
           collapsed: false,
         ),
       );
@@ -315,7 +371,7 @@ List<OutlineBlock> parseOutlineMarkdown(String markdown) {
     // 9. Image block
     final imgMatch = _kImageRe.firstMatch(trimmed);
     if (imgMatch != null) {
-      final caption = imgMatch.group(1) ?? '';
+      final caption = _unescapeBracketText(imgMatch.group(1) ?? '');
       final url = imgMatch.group(2) ?? '';
       final opts = imgMatch.group(3) ?? '';
       var width = ImageWidthPreset.medium;
@@ -349,7 +405,7 @@ List<OutlineBlock> parseOutlineMarkdown(String markdown) {
       blocks.add(
         OutlineBlock(
           kind: OutlineBlockKind.attachment,
-          metaName: attMatch.group(1) ?? 'file',
+          metaName: _unescapeBracketText(attMatch.group(1) ?? 'file'),
           metaSize: int.tryParse(attMatch.group(2) ?? '0') ?? 0,
           metaMime: attMatch.group(3) ?? 'application/octet-stream',
           url: attMatch.group(4) ?? '',
@@ -515,9 +571,17 @@ String serializeOutlineBlocks(List<OutlineBlock> blocks) {
         final lines = b.text.split('\n');
         out.write(lines.map((l) => '> $l').join('\n'));
       case OutlineBlockKind.callout:
-        out.write(':::${b.calloutVariant.name}\n${b.text}\n:::');
+        final body = b.text
+            .split('\n')
+            .map((l) => _escapeBodyLine(l, ':::'))
+            .join('\n');
+        out.write(':::${b.calloutVariant.name}\n$body\n:::');
       case OutlineBlockKind.toggle:
-        out.write('+++ ${b.text}\n${b.secondaryText}\n+++');
+        final body = b.secondaryText
+            .split('\n')
+            .map((l) => _escapeBodyLine(l, '+++'))
+            .join('\n');
+        out.write('+++ ${b.text}\n$body\n+++');
       case OutlineBlockKind.code:
         final fence = _adaptiveFence(b.text);
         out.write('$fence${b.language}\n${b.text}\n$fence');
@@ -557,16 +621,24 @@ String serializeOutlineBlocks(List<OutlineBlock> blocks) {
         out.write('\$\$\n${b.text}\n\$\$');
       case OutlineBlockKind.image:
         final opts = 'w=${b.imageWidth.name};align=${b.imageAlign}';
-        out.write('![${b.text}](${b.url} "$opts")');
+        out.write('![${_escapeBracketText(b.text)}](${b.url} "$opts")');
       case OutlineBlockKind.attachment:
-        final safeName = b.metaName.replaceAll('|', '-').replaceAll(']', '');
+        final safeName = _escapeBracketText(b.metaName);
         out.write('[attachment:$safeName|${b.metaSize}|${b.metaMime}](${b.url})');
       case OutlineBlockKind.toc:
         out.write('[TOC]');
       case OutlineBlockKind.embed:
+        final meta = b.metaName
+            .split('\n')
+            .map((l) => _escapeBodyLine(l, ':::'))
+            .join('\n');
+        final body = b.text
+            .split('\n')
+            .map((l) => _escapeBodyLine(l, ':::'))
+            .join('\n');
         out.write(':::embed ${b.url}');
-        if (b.metaName.isNotEmpty) out.write('\n${b.metaName}');
-        if (b.text.isNotEmpty) out.write('\n${b.text}');
+        if (meta.isNotEmpty) out.write('\n$meta');
+        if (body.isNotEmpty) out.write('\n$body');
         out.write('\n:::');
     }
   }
