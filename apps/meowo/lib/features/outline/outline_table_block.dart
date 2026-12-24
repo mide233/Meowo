@@ -4,6 +4,7 @@ import '../../l10n/l10n.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
 import 'outline_block_model.dart';
+import 'outline_controller.dart';
 
 class OutlineTableBlockWidget extends StatelessWidget {
   const OutlineTableBlockWidget({
@@ -17,11 +18,15 @@ class OutlineTableBlockWidget extends StatelessWidget {
     required this.onAddColumn,
     required this.onRemoveColumn,
     required this.onCycleAlign,
+    this.findQuery = '',
+    this.activeFindMatch,
   });
 
   final OutlineBlock block;
   final bool readOnly;
   final int bufferVersion;
+  final String findQuery;
+  final OutlineFindMatch? activeFindMatch;
   final void Function(int row, int col, String value) onCellChanged;
   final VoidCallback onAddRow;
   final ValueChanged<int> onRemoveRow;
@@ -53,6 +58,8 @@ class OutlineTableBlockWidget extends StatelessWidget {
         : block.rows;
     final colCount = rows.first.length;
     final borderColor = MeowoSurface.dividerColor(scheme);
+    final query = findQuery.trim().toLowerCase();
+    final activeMatch = activeFindMatch;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -85,6 +92,14 @@ class OutlineTableBlockWidget extends StatelessWidget {
                           initialValue: c < rows[r].length ? rows[r][c] : '',
                           isHeader: r == 0,
                           readOnly: readOnly,
+                          isFindMatch: query.isNotEmpty &&
+                              (c < rows[r].length
+                                  ? rows[r][c].toLowerCase().contains(query)
+                                  : false),
+                          isActiveFindMatch: activeMatch != null &&
+                              activeMatch.field == OutlineFindField.tableCell &&
+                              activeMatch.tableRow == r &&
+                              activeMatch.tableColumn == c,
                           align: _textAlign(
                             c < block.alignments.length
                                 ? block.alignments[c]
@@ -148,6 +163,8 @@ class _TableCellEditor extends StatefulWidget {
     required this.initialValue,
     required this.isHeader,
     required this.readOnly,
+    required this.isFindMatch,
+    required this.isActiveFindMatch,
     required this.align,
     required this.alignIcon,
     required this.canRemoveCol,
@@ -162,6 +179,8 @@ class _TableCellEditor extends StatefulWidget {
   final String initialValue;
   final bool isHeader;
   final bool readOnly;
+  final bool isFindMatch;
+  final bool isActiveFindMatch;
   final TextAlign align;
   final IconData alignIcon;
   final bool canRemoveCol;
@@ -208,7 +227,15 @@ class _TableCellEditorState extends State<_TableCellEditor> {
       fontWeight: widget.isHeader ? FontWeight.w600 : FontWeight.w400,
       color: scheme.onSurface,
     );
-    return Padding(
+    final dark = scheme.brightness == Brightness.dark;
+    final highlightColor = widget.isActiveFindMatch
+        ? const Color(0xFFF59E0B).withValues(alpha: 0.32)
+        : (widget.isFindMatch
+            ? (dark ? const Color(0xFF713F12) : const Color(0xFFFDE68A))
+                .withValues(alpha: dark ? 0.55 : 0.65)
+            : null);
+    return Container(
+      color: highlightColor,
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       child: Row(
         children: [

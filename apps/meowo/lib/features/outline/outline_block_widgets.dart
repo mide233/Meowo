@@ -616,10 +616,19 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
         );
 
       case OutlineBlockKind.table:
+        final findMatch = ctrl.findOpen &&
+                ctrl.findMatches.isNotEmpty &&
+                ctrl.findActiveIndex >= 0 &&
+                ctrl.findActiveIndex < ctrl.findMatches.length
+            ? ctrl.findMatches[ctrl.findActiveIndex]
+            : null;
         return OutlineTableBlockWidget(
           block: b,
           readOnly: readOnly,
           bufferVersion: ctrl.bufferVersion,
+          findQuery: ctrl.findOpen ? ctrl.findQuery : '',
+          activeFindMatch:
+              findMatch?.blockIndex == widget.index ? findMatch : null,
           onCellChanged: (r, c, v) => ctrl.updateTableCell(widget.index, r, c, v),
           onAddRow: () => ctrl.addTableRow(widget.index),
           onRemoveRow: (r) => ctrl.removeTableRow(widget.index, r),
