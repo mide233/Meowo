@@ -954,15 +954,15 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         db,
         "INSERT INTO outline_pages(id, document_id, parent_id, sort_key, title, "
         "icon, cover_json, content_markdown, pinned, is_template, archived_at, "
-        "trashed_at, created_at, updated_at, hlc, local_seq, deleted_at) "
-        "VALUES(?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?) "
+        "trashed_at, created_at, updated_at, hlc, local_seq, deleted_at, word_count, excerpt) "
+        "VALUES(?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?) "
         "ON CONFLICT(id) DO UPDATE SET parent_id=NULL, "
         "sort_key=excluded.sort_key, title=excluded.title, icon=excluded.icon, "
         "cover_json=excluded.cover_json, content_markdown=excluded.content_markdown, "
         "pinned=excluded.pinned, is_template=excluded.is_template, "
         "archived_at=excluded.archived_at, trashed_at=excluded.trashed_at, "
         "updated_at=excluded.updated_at, hlc=excluded.hlc, local_seq=0, "
-        "deleted_at=excluded.deleted_at;");
+        "deleted_at=excluded.deleted_at, word_count=excluded.word_count, excerpt=excluded.excerpt;");
     struct PendingOutlineParent {
       std::string id;
       std::string doc_id;
@@ -1046,6 +1046,9 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
           ups.bind_int64(15, op["deletedAt"].get<int64_t>());
         else
           ups.bind_null(15);
+        const std::string rexcerpt = make_outline_excerpt(rmd);
+        ups.bind_int(16, count_outline_words(rmd));
+        ups.bind_text_static(17, rexcerpt);
         ups.step_done();
         const std::optional<std::string> rp =
             (op.contains("parentId") && op["parentId"].is_string())
@@ -1070,8 +1073,8 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
             "INSERT INTO outline_pages(id, document_id, parent_id, sort_key, "
             "title, icon, cover_json, content_markdown, pinned, is_template, "
             "archived_at, trashed_at, created_at, updated_at, hlc, local_seq, "
-            "deleted_at) VALUES(?, ?, NULL, ?, ?, '', NULL, ?, 0, 0, NULL, NULL, "
-            "?, ?, ?, ?, NULL);");
+            "deleted_at, word_count, excerpt) VALUES(?, ?, NULL, ?, ?, '', NULL, ?, 0, 0, NULL, NULL, "
+            "?, ?, ?, ?, NULL, ?, ?);");
         cins.bind_text_static(1, cid);
         cins.bind_text_static(2, doc_id);
         cins.bind_text(3, frac_index::after(rsk));
@@ -1081,6 +1084,9 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         cins.bind_int64(7, now);
         cins.bind_text_static(8, cstamp.hlc);
         cins.bind_int64(9, cstamp.local_seq);
+        const std::string cexcerpt = make_outline_excerpt(loser_md);
+        cins.bind_int(10, count_outline_words(loser_md));
+        cins.bind_text_static(11, cexcerpt);
         cins.step_done();
         sync_outline_page_blobs(db, cid, doc_id, loser_md, std::nullopt);
         touched_outline_docs.insert(doc_id);

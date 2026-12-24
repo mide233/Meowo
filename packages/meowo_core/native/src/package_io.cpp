@@ -919,8 +919,8 @@ json import_document_package(
         db,
         "INSERT INTO outline_pages(id, document_id, parent_id, sort_key, title, "
         "icon, cover_json, content_markdown, pinned, is_template, archived_at, "
-        "trashed_at, created_at, updated_at, hlc, local_seq, deleted_at) "
-        "VALUES(?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL);");
+        "trashed_at, created_at, updated_at, hlc, local_seq, deleted_at, word_count, excerpt) "
+        "VALUES(?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?);");
     std::unordered_set<std::string> inserted_ids;
     std::vector<std::pair<std::string, std::string>> pending_parents;
     for (const auto& op : pkg["outlinePages"]) {
@@ -964,6 +964,9 @@ json import_document_package(
       ins.bind_int64(13, op.value("updatedAt", now));
       ins.bind_text_static(14, stamp.hlc);
       ins.bind_int64(15, stamp.local_seq);
+      const std::string pexcerpt = make_outline_excerpt(pmd);
+      ins.bind_int(16, count_outline_words(pmd));
+      ins.bind_text_static(17, pexcerpt);
       ins.step_done();
       inserted_ids.insert(new_pid);
       if (new_parent) pending_parents.emplace_back(new_pid, *new_parent);

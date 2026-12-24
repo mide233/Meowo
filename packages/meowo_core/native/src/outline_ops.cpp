@@ -1175,8 +1175,9 @@ json Workspace::duplicate_outline_page(const json& request) {
         *db_,
         "INSERT INTO outline_pages(id, document_id, parent_id, sort_key, title, "
         "icon, cover_json, content_markdown, pinned, is_template, archived_at, "
-        "trashed_at, created_at, updated_at, hlc, local_seq, deleted_at) "
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, NULL, ?, ?, ?, ?, NULL);");
+        "trashed_at, created_at, updated_at, hlc, local_seq, deleted_at, "
+        "word_count, excerpt) "
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, NULL, ?, ?, ?, ?, NULL, ?, ?);");
     ins.bind_text_static(1, new_id);
     ins.bind_text_static(2, doc_id);
     ins.bind_text_optional(3, actual_parent);
@@ -1190,6 +1191,9 @@ json Workspace::duplicate_outline_page(const json& request) {
     ins.bind_int64(11, now);
     ins.bind_text_static(12, stamp.hlc);
     ins.bind_int64(13, stamp.local_seq);
+    const std::string excerpt = make_outline_excerpt(md);
+    ins.bind_int(14, count_outline_words(md));
+    ins.bind_text_static(15, excerpt);
     ins.step_done();
 
     sync_outline_page_blobs(*db_, new_id, doc_id, md, cover);
