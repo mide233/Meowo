@@ -275,6 +275,43 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    test('page text search normalizes whitespace in query and snippet offsets', () {
+      final page = PageModel(
+        id: 'p-search',
+        index: 0,
+        width: 1200,
+        height: 900,
+        background: PageBackground.dotted,
+        isNotePage: true,
+        sourceIndex: null,
+        sourceAssetId: '',
+        layers: [
+          PageLayer(
+            id: 'l-search',
+            index: 0,
+            name: 'Notes',
+            visible: true,
+            locked: false,
+            opacity: 1,
+            elements: const [
+              TextElement(
+                id: 't-search',
+                x: 50,
+                y: 50,
+                w: 220,
+                h: 80,
+                markdown: '   Hello\n\n   multi   space   world   ',
+              ),
+            ],
+          ),
+        ],
+      );
+      final hits = searchPageTextHits(page, '  multi\nspace  ');
+      expect(hits, hasLength(1));
+      expect(hits.single.snippet, contains('multi space'));
+      expect(hits.single.snippet, contains('Hello'));
+    });
+
     test('cardTextContentRect synchronizes tinted card Wiki-Link & checkbox hit-testing', () async {
       final harness = await createHarness();
       addTearDown(() async => harness.dispose());

@@ -30,8 +30,7 @@ class DocumentTextHit {
 
 final RegExp _documentSearchWhitespaceRe = RegExp(r'\s+');
 
-String _makeSnippet(String raw, int matchStart, int matchLen) {
-  final clean = raw.replaceAll(_documentSearchWhitespaceRe, ' ').trim();
+String _makeSnippet(String clean, int matchStart, int matchLen) {
   if (clean.isEmpty) return '';
   final safeStart = matchStart.clamp(0, clean.length);
   final start = math.max(0, safeStart - 24);
@@ -49,8 +48,9 @@ List<DocumentTextHit> searchPageTextHits(
   int? pageIndexOverride,
   Set<String> hiddenIds = const {},
 }) {
-  final needle = query.trim().toLowerCase();
+  final needle = query.replaceAll(_documentSearchWhitespaceRe, ' ').trim();
   if (needle.isEmpty) return const [];
+  final pattern = RegExp(RegExp.escape(needle), caseSensitive: false);
   final pIdx = pageIndexOverride ?? page.index;
   final hits = <DocumentTextHit>[];
 
@@ -58,16 +58,22 @@ List<DocumentTextHit> searchPageTextHits(
     if (!layer.visible) continue;
     for (final el in layer.elements) {
       if (el is! TextElement || el.markdown.trim().isEmpty) continue;
-      final normalized = el.markdown.replaceAll(_documentSearchWhitespaceRe, ' ');
-      final idx = normalized.toLowerCase().indexOf(needle);
-      if (idx < 0) continue;
+      final normalized = el.markdown
+          .replaceAll(_documentSearchWhitespaceRe, ' ')
+          .trim();
+      final match = pattern.firstMatch(normalized);
+      if (match == null) continue;
       final b = el.visualBounds;
       hits.add(
         DocumentTextHit(
           pageIndex: pIdx,
           pageId: page.id,
           elementId: el.id,
-          snippet: _makeSnippet(normalized, idx, needle.length),
+          snippet: _makeSnippet(
+            normalized,
+            match.start,
+            match.end - match.start,
+          ),
           worldCenter: b.center,
           inFoldedBranch: hiddenIds.contains(el.id),
         ),

@@ -1015,6 +1015,8 @@ List<StrokeElement> splitStroke(StrokeElement stroke, Offset point, double radiu
         opacity: stroke.opacity,
         highlighter: stroke.highlighter,
         brush: stroke.brush,
+        fromElementId: stroke.fromElementId,
+        toElementId: stroke.toElementId,
         points: rawPoints,
       ),
     ];
@@ -1116,6 +1118,8 @@ List<StrokeElement> splitStroke(StrokeElement stroke, Offset point, double radiu
           opacity: stroke.opacity,
           highlighter: stroke.highlighter,
           brush: stroke.brush,
+          fromElementId: stroke.fromElementId,
+          toElementId: stroke.toElementId,
           points: segment,
         ),
   ];
@@ -1130,10 +1134,12 @@ List<StrokeElement> splitStrokeBySegment(
   double radius,
 ) {
   final dist = (to - from).distance;
-  if (!dist.isFinite || dist <= radius * 0.35 || radius <= 0) {
+  if (!dist.isFinite || radius <= 0) {
     return splitStroke(stroke, to, radius);
   }
-  final steps = (dist / math.max(1.0, radius * 0.45)).ceil().clamp(1, 64);
+  final steps = dist <= radius * 0.35
+      ? 1
+      : (dist / math.max(1.0, radius * 0.45)).ceil().clamp(1, 64);
   var pieces = <StrokeElement>[stroke];
   for (var step = 1; step <= steps && pieces.isNotEmpty; step++) {
     final center = Offset.lerp(from, to, step / steps)!;
@@ -1141,6 +1147,18 @@ List<StrokeElement> splitStrokeBySegment(
     for (final piece in pieces) {
       if (strokeTouches(piece, center, radius)) {
         next.addAll(splitStroke(piece, center, radius));
+      } else {
+        next.add(piece);
+      }
+    }
+    pieces = next;
+  }
+  if (dist <= radius * 0.35 && pieces.isNotEmpty) {
+    // A very short drag still sweeps the disk across both endpoints.
+    final next = <StrokeElement>[];
+    for (final piece in pieces) {
+      if (strokeTouches(piece, from, radius)) {
+        next.addAll(splitStroke(piece, from, radius));
       } else {
         next.add(piece);
       }

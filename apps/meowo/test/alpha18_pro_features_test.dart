@@ -157,6 +157,57 @@ void main() {
         isTrue,
       );
     });
+    test('splitStroke preserves connector endpoints on every piece', () {
+      final stroke = StrokeElement(
+        id: 'conn',
+        color: const Color(0xFF000000),
+        width: 2,
+        opacity: 1,
+        highlighter: false,
+        fromElementId: 'card-a',
+        toElementId: 'card-b',
+        points: const [
+          StrokePoint(Offset(0, 0), 1),
+          StrokePoint(Offset(200, 0), 1),
+        ],
+      );
+      final parts = splitStroke(stroke, const Offset(100, 0), 10);
+      expect(parts, isNotEmpty);
+      for (final part in parts) {
+        expect(part.fromElementId, 'card-a');
+        expect(part.toElementId, 'card-b');
+      }
+    });
+
+    test('short eraser segment splits around both swept endpoints', () {
+      final stroke = StrokeElement(
+        id: 'short-sweep',
+        color: const Color(0xFF000000),
+        width: 2,
+        opacity: 1,
+        highlighter: false,
+        points: const [
+          StrokePoint(Offset(0, 0), 1),
+          StrokePoint(Offset(200, 0), 1),
+        ],
+      );
+      const radius = 10.0;
+      final from = const Offset(97, 0);
+      final to = const Offset(100, 0);
+      final parts = splitStrokeBySegment(stroke, from, to, radius);
+      expect(parts, isNotEmpty);
+      for (final part in parts) {
+        for (final point in part.points) {
+          final dFrom = (point.offset - from).distance;
+          final dTo = (point.offset - to).distance;
+          expect(
+            dFrom >= radius - 0.01 || dTo >= radius - 0.01,
+            isTrue,
+            reason: 'point ${point.offset} remains inside the swept eraser',
+          );
+        }
+      }
+    });
   });
 
   group('Alpha.18 controller pro features', () {

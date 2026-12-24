@@ -216,6 +216,10 @@ class ReaderPageTileState extends State<ReaderPageTile> {
           })
           .catchError((_) {
             if (!mounted || _disposed) return;
+            if (widget.controller != activeController ||
+                widget.summary.id != pageId) {
+              return;
+            }
             setState(() {
               _loading = false;
               _error = true;

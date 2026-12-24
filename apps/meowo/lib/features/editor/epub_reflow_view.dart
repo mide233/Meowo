@@ -46,6 +46,7 @@ class _EpubReflowViewState extends State<EpubReflowView> {
   Size _lastLayoutSize = Size.zero;
   int _requestGeneration = 0;
   Timer? _debounce;
+  Timer? _fontDebounce;
 
   static EpubTheme _fromReadingTheme(ReadingTheme theme) {
     switch (theme) {
@@ -105,6 +106,7 @@ class _EpubReflowViewState extends State<EpubReflowView> {
     if (oldWidget.controller != widget.controller) {
       _requestGeneration++;
       _debounce?.cancel();
+      _fontDebounce?.cancel();
       _pageIndex = widget.controller.pageIndex;
       _theme = _fromReadingTheme(widget.controller.readingTheme);
       _page = null;
@@ -120,6 +122,7 @@ class _EpubReflowViewState extends State<EpubReflowView> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _fontDebounce?.cancel();
     _disposeAllPageImages();
     super.dispose();
   }
@@ -285,9 +288,11 @@ class _EpubReflowViewState extends State<EpubReflowView> {
             if ((clamped - _fontSize).abs() < 0.01) return;
             setState(() => _fontSize = clamped);
             setSheetState(() {});
-            if (_lastLayoutSize != Size.zero) {
+            _fontDebounce?.cancel();
+            _fontDebounce = Timer(const Duration(milliseconds: 120), () {
+              if (!mounted || _lastLayoutSize == Size.zero) return;
               unawaited(_loadPage(_lastLayoutSize));
-            }
+            });
           }
 
           void updateTheme(EpubTheme next) {
@@ -614,19 +619,25 @@ class _EpubReflowViewState extends State<EpubReflowView> {
                                       vertical: 8,
                                     ),
                                     child: _pageImage != null
-                                        ? (_pageColorFilter != null
-                                              ? ColorFiltered(
-                                                  colorFilter:
-                                                      _pageColorFilter!,
-                                                  child: RawImage(
+                                        ? Semantics(
+                                            image: true,
+                                            label: page.text.trim().isEmpty
+                                                ? null
+                                                : page.text.trim(),
+                                            child: _pageColorFilter != null
+                                                ? ColorFiltered(
+                                                    colorFilter:
+                                                        _pageColorFilter!,
+                                                    child: RawImage(
+                                                      image: _pageImage,
+                                                      fit: BoxFit.contain,
+                                                    ),
+                                                  )
+                                                : RawImage(
                                                     image: _pageImage,
                                                     fit: BoxFit.contain,
                                                   ),
-                                                )
-                                              : RawImage(
-                                                  image: _pageImage,
-                                                  fit: BoxFit.contain,
-                                                ))
+                                          )
                                         : page.text.isNotEmpty
                                             ? SingleChildScrollView(
                                                 padding:

@@ -145,12 +145,18 @@ extension _CanvasViewViewport on CanvasViewState {
       _strokeStylePickerExpanded = false;
     }
     _scheduleRegionFocusIfNeeded();
+    final expectedController = controller;
     final fitGen = controller.viewportFitGeneration;
     if (fitGen != _observedViewportFitGeneration) {
       _observedViewportFitGeneration = fitGen;
       if (_isInfinite) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || controller.isDisposed || !_isInfinite) return;
+          if (!mounted ||
+              !identical(controller, expectedController) ||
+              controller.isDisposed ||
+              !_isInfinite) {
+            return;
+          }
           final page = controller.page;
           if (page == null || _viewportSize.isEmpty) return;
           _setState(() {
@@ -175,7 +181,11 @@ extension _CanvasViewViewport on CanvasViewState {
       final minZoom = controller.pendingCanvasFocusMinZoom;
       if (pt != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || controller.isDisposed) return;
+          if (!mounted ||
+              !identical(controller, expectedController) ||
+              controller.isDisposed) {
+            return;
+          }
           centerOnWorldPoint(pt, minZoom: minZoom);
         });
       }
