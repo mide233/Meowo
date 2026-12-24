@@ -31,7 +31,10 @@ Future<PickedFile?> showMemoSketchSheet(BuildContext context) {
     useSafeArea: true,
     enableDrag: false,
     showDragHandle: false,
-    builder: (ctx) => const _MemoSketchSheet(),
+    builder: (ctx) => const PopScope(
+      canPop: false,
+      child: _MemoSketchSheet(),
+    ),
   );
 }
 

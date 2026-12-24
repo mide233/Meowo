@@ -30,6 +30,10 @@ Widget buildSystemUiRegion(BuildContext context, Widget? child) {
 /// accents and active states.
 abstract final class AppColors {
   static const Color accent = Color(0xFFB4692A);
+
+  /// Higher-contrast warm bronze for normal-size text on light surfaces
+  /// (>= 4.5:1 on both white cards and the #F3F2EE page background).
+  static const Color accentStrong = Color(0xFF9A5218);
   static const Color paper = Color(0xFFFFFCF7);
   static const Color paperShadow = Color(0x1A241E16);
   static const Color ink = Color(0xFF2B2A27);
@@ -71,7 +75,7 @@ abstract final class MeowoTheme {
       brightness: Brightness.light,
     );
     final scheme = seed.copyWith(
-      primary: AppColors.accent,
+      primary: AppColors.accentStrong,
       onPrimary: const Color(0xFFFFFFFF),
       primaryContainer: const Color(0xFFF4E4D1),
       onPrimaryContainer: const Color(0xFF3A1E05),

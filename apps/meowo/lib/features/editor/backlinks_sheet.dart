@@ -61,6 +61,8 @@ class _BacklinksInspectorTabState extends State<BacklinksInspectorTab> {
       oldWidget.controller.removeListener(_onControllerChanged);
       widget.controller.addListener(_onControllerChanged);
       _lastPageIndex = controller.pageIndex;
+      _thisPageOnly = false;
+      _links = DocumentBacklinks.empty;
       unawaited(_reload());
     }
   }
@@ -76,20 +78,21 @@ class _BacklinksInspectorTabState extends State<BacklinksInspectorTab> {
     if (controller.pageIndex != _lastPageIndex) {
       _lastPageIndex = controller.pageIndex;
       if (_thisPageOnly) {
-        unawaited(_reload());
+        unawaited(_reload(clear: true));
       } else {
         setState(() {});
       }
     }
   }
 
-  Future<void> _reload() async {
+  Future<void> _reload({bool clear = false}) async {
     if (controller.isDisposed) return;
     final gen = ++_loadGen;
     final docId = controller.documentId;
     final pageIdx = _thisPageOnly ? controller.pageIndex : null;
     if (mounted) {
       setState(() {
+        if (clear) _links = DocumentBacklinks.empty;
         _loading = true;
         _error = null;
       });
@@ -183,8 +186,11 @@ class _BacklinksInspectorTabState extends State<BacklinksInspectorTab> {
                       onSelected: (_) {
                         if (_thisPageOnly) return;
                         _lastPageIndex = controller.pageIndex;
-                        setState(() => _thisPageOnly = true);
-                        unawaited(_reload());
+                        setState(() {
+                          _thisPageOnly = true;
+                          _links = DocumentBacklinks.empty;
+                        });
+                        unawaited(_reload(clear: true));
                       },
                     ),
                   ],

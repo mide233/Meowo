@@ -918,7 +918,11 @@ class _ExcerptCaptureDialogBodyState extends State<_ExcerptCaptureDialogBody> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 4,
           children: [
             Text(
               l10n.captureTargetDocLabel,
@@ -927,26 +931,38 @@ class _ExcerptCaptureDialogBodyState extends State<_ExcerptCaptureDialogBody> {
                 weight: FontWeight.w600,
               ),
             ),
-            const Spacer(),
-            TextButton.icon(
-              key: const ValueKey('capture-new-note-btn'),
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              ),
-              onPressed: () => _promptNewTargetDocument(DocumentKind.paged),
-              icon: const Icon(Icons.description_outlined, size: 15),
-              label: Text(l10n.captureNewNote),
-            ),
-            TextButton.icon(
-              key: const ValueKey('capture-new-board-btn'),
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              ),
-              onPressed: () => _promptNewTargetDocument(DocumentKind.infinite),
-              icon: const Icon(Icons.dashboard_outlined, size: 15),
-              label: Text(l10n.captureNewBoard),
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                TextButton.icon(
+                  key: const ValueKey('capture-new-note-btn'),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                  ),
+                  onPressed: () =>
+                      _promptNewTargetDocument(DocumentKind.paged),
+                  icon: const Icon(Icons.description_outlined, size: 15),
+                  label: Text(l10n.captureNewNote),
+                ),
+                TextButton.icon(
+                  key: const ValueKey('capture-new-board-btn'),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                  ),
+                  onPressed: () =>
+                      _promptNewTargetDocument(DocumentKind.infinite),
+                  icon: const Icon(Icons.dashboard_outlined, size: 15),
+                  label: Text(l10n.captureNewBoard),
+                ),
+              ],
             ),
           ],
         ),
@@ -991,58 +1007,62 @@ class _ExcerptCaptureDialogBodyState extends State<_ExcerptCaptureDialogBody> {
             ),
           )
         else if (_candidateNotes.isNotEmpty)
-          SizedBox(
-            height: 42,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: _candidateNotes.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 6),
-              itemBuilder: (context, index) {
-                final doc = _candidateNotes[index];
-                final isSplit = doc.id == widget.splitCompanionDocId;
-                final selected = _selectedNoteDocId == doc.id;
-                final title = doc.title.trim().isNotEmpty
-                    ? doc.title
-                    : l10n.untitled;
-                return ChoiceChip(
-                  key: ValueKey('capture-target-doc-${doc.id}'),
-                  showCheckmark: false,
-                  visualDensity: VisualDensity.compact,
-                  selectedColor: scheme.primaryContainer,
-                  side: BorderSide(
-                    color: selected
-                        ? scheme.primary.withValues(alpha: 0.55)
-                        : MeowoSurface.dividerColor(scheme),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (var i = 0; i < _candidateNotes.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 6),
+                  Builder(
+                    builder: (context) {
+                      final doc = _candidateNotes[i];
+                      final isSplit = doc.id == widget.splitCompanionDocId;
+                      final selected = _selectedNoteDocId == doc.id;
+                      final title = doc.title.trim().isNotEmpty
+                          ? doc.title
+                          : l10n.untitled;
+                      return ChoiceChip(
+                        key: ValueKey('capture-target-doc-${doc.id}'),
+                        showCheckmark: false,
+                        visualDensity: VisualDensity.compact,
+                        selectedColor: scheme.primaryContainer,
+                        side: BorderSide(
+                          color: selected
+                              ? scheme.primary.withValues(alpha: 0.55)
+                              : MeowoSurface.dividerColor(scheme),
+                        ),
+                        avatar: Icon(
+                          doc.kind == DocumentKind.infinite
+                              ? Icons.dashboard_outlined
+                              : Icons.description_outlined,
+                          size: 15,
+                          color: selected
+                              ? scheme.onPrimaryContainer
+                              : scheme.onSurfaceVariant,
+                        ),
+                        label: Text(
+                          isSplit
+                              ? '$title · ${l10n.captureCurrentSplitBadge}'
+                              : title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: selected
+                                ? scheme.onPrimaryContainer
+                                : scheme.onSurface,
+                          ),
+                        ),
+                        selected: selected,
+                        onSelected: (_) => setState(() {
+                          _selectedNoteDocId = doc.id;
+                          _pendingNewNoteTitle = null;
+                          _pendingNewNoteKind = null;
+                        }),
+                      );
+                    },
                   ),
-                  avatar: Icon(
-                    doc.kind == DocumentKind.infinite
-                        ? Icons.dashboard_outlined
-                        : Icons.description_outlined,
-                    size: 15,
-                    color: selected
-                        ? scheme.onPrimaryContainer
-                        : scheme.onSurfaceVariant,
-                  ),
-                  label: Text(
-                    isSplit
-                        ? '$title · ${l10n.captureCurrentSplitBadge}'
-                        : title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: selected
-                          ? scheme.onPrimaryContainer
-                          : scheme.onSurface,
-                    ),
-                  ),
-                  selected: selected,
-                  onSelected: (_) => setState(() {
-                    _selectedNoteDocId = doc.id;
-                    _pendingNewNoteTitle = null;
-                    _pendingNewNoteKind = null;
-                  }),
-                );
-              },
+                ],
+              ],
             ),
           ),
         const SizedBox(height: 10),

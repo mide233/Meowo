@@ -61,6 +61,7 @@ class OutlineScreenState extends State<OutlineScreen> {
   final TextEditingController _replaceCtrl = TextEditingController();
   final FocusNode _findFocus = FocusNode();
   final FocusNode _replaceFocus = FocusNode();
+  final FocusNode _titleFocus = FocusNode();
   OutlineTextEditingController? _activeTextCtrl;
   bool _navPanelOpen = false;
   bool _navPanelUserToggled = false;
@@ -111,6 +112,7 @@ class OutlineScreenState extends State<OutlineScreen> {
     ctrl.addListener(_onChanged);
     _findFocus.addListener(_onFindFocusChanged);
     _replaceFocus.addListener(_onFindFocusChanged);
+    _titleFocus.addListener(_onFindFocusChanged);
     _lastScrolledPageId = ctrl.activePage?.id;
     if (widget.initialPageId != null && widget.initialPageId!.isNotEmpty) {
       unawaited(ctrl.initialize(initialPageId: widget.initialPageId!));
@@ -137,11 +139,13 @@ class OutlineScreenState extends State<OutlineScreen> {
     ctrl.removeListener(_onChanged);
     _findFocus.removeListener(_onFindFocusChanged);
     _replaceFocus.removeListener(_onFindFocusChanged);
+    _titleFocus.removeListener(_onFindFocusChanged);
     _scrollCtrl.dispose();
     _findCtrl.dispose();
     _replaceCtrl.dispose();
     _findFocus.dispose();
     _replaceFocus.dispose();
+    _titleFocus.dispose();
     super.dispose();
   }
 
@@ -286,7 +290,7 @@ class OutlineScreenState extends State<OutlineScreen> {
   bool get _zh => Localizations.localeOf(context).languageCode == 'zh';
 
   bool get _isFindInputFocused =>
-      _findFocus.hasFocus || _replaceFocus.hasFocus;
+      _findFocus.hasFocus || _replaceFocus.hasFocus || _titleFocus.hasFocus;
 
   void _applyFormatMarker(String marker) {
     if (ctrl.readOnly || ctrl.readMode) return;
@@ -671,6 +675,10 @@ class OutlineScreenState extends State<OutlineScreen> {
             unawaited(ctrl.flush()),
         const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false):
             () {
+              if (_titleFocus.hasFocus) {
+                _titleFocus.unfocus();
+                return;
+              }
               handleBack();
             },
         const SingleActivator(LogicalKeyboardKey.keyF, control: true): () {
@@ -1610,6 +1618,7 @@ class OutlineScreenState extends State<OutlineScreen> {
                 ),
                 header: OutlinePageHeader(
                   controller: ctrl,
+                  titleFocusNode: _titleFocus,
                   onPickIcon: () async {
                     final icon = await showOutlineEmojiPicker(context);
                     if (icon != null) await ctrl.setPageIcon(page.id, icon);

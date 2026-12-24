@@ -15,12 +15,14 @@ class OutlinePageHeader extends StatefulWidget {
     required this.onPickIcon,
     required this.onPickCover,
     required this.onOpenTemplatePicker,
+    this.titleFocusNode,
   });
 
   final OutlineController controller;
   final VoidCallback onPickIcon;
   final VoidCallback onPickCover;
   final VoidCallback onOpenTemplatePicker;
+  final FocusNode? titleFocusNode;
 
   @override
   State<OutlinePageHeader> createState() => _OutlinePageHeaderState();
@@ -138,6 +140,7 @@ class _OutlinePageHeaderState extends State<OutlinePageHeader> {
               else
                 TextField(
                   controller: _titleCtrl,
+                  focusNode: widget.titleFocusNode,
                   maxLines: null,
                   textInputAction: TextInputAction.next,
                   style: TextStyle(

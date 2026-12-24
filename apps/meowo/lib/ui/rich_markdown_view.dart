@@ -205,16 +205,23 @@ class MeowoRichMarkdownView extends StatelessWidget {
                   : (sheet.p?.color ?? scheme.onSurface),
               decoration: checked ? TextDecoration.lineThrough : null,
             );
-        return InkWell(
-          key: ValueKey('rich-md-task-$taskIndex'),
-          borderRadius: BorderRadius.circular(MeowoRadius.xs),
-          onTap: onMarkdownChanged == null
-              ? null
-              : () {
-                  final next = _toggleTaskAtExactLine(data, lineIndex);
-                  if (next != data) onMarkdownChanged!(next);
-                },
-          child: Padding(
+        final onTap = onMarkdownChanged == null
+            ? null
+            : () {
+                final next = _toggleTaskAtExactLine(data, lineIndex);
+                if (next != data) onMarkdownChanged!(next);
+              };
+        return Semantics(
+          button: onTap != null,
+          checked: checked,
+          label: effectiveDisplayLabel,
+          onTap: onTap,
+          excludeSemantics: true,
+          child: InkWell(
+            key: ValueKey('rich-md-task-$taskIndex'),
+            borderRadius: BorderRadius.circular(MeowoRadius.xs),
+            onTap: onTap,
+            child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 2),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -244,6 +251,7 @@ class MeowoRichMarkdownView extends StatelessWidget {
               ],
             ),
           ),
+        ),
         );
       case _MarkdownSegment(:final markdown):
         return MarkdownBody(

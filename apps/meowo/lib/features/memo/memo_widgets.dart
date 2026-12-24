@@ -524,36 +524,46 @@ class MemoImageThumbTile extends StatelessWidget {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          GestureDetector(
-            onTap: () => unawaited(_openFullScreen(context)),
-            child: ClipRRect(
-              borderRadius: radius,
-              child: SizedBox(
-                width: size,
-                height: size,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    ColoredBox(
-                      color: MeowoSurface.blockColor(scheme),
-                      child: ValueListenableBuilder<ui.Image?>(
-                        valueListenable: notifier,
-                        builder: (context, img, _) => img != null
-                            ? RawImage(
-                                image: img,
-                                fit: BoxFit.cover,
-                                filterQuality: FilterQuality.medium,
-                              )
-                            : Center(
-                                child: Icon(
-                                  Icons.image_outlined,
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                              ),
-                      ),
+          Semantics(
+            button: true,
+            label: context.l10n.insertImage,
+            child: Tooltip(
+              message: context.l10n.insertImage,
+              child: GestureDetector(
+                onTap: () => unawaited(_openFullScreen(context)),
+                child: ClipRRect(
+                  borderRadius: radius,
+                  child: SizedBox(
+                    width: size,
+                    height: size,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        ColoredBox(
+                          color: MeowoSurface.blockColor(scheme),
+                          child: ValueListenableBuilder<ui.Image?>(
+                            valueListenable: notifier,
+                            builder: (context, img, _) => img != null
+                                ? RawImage(
+                                    image: img,
+                                    fit: BoxFit.cover,
+                                    filterQuality: FilterQuality.medium,
+                                  )
+                                : Center(
+                                    child: Icon(
+                                      Icons.image_outlined,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                          ),
+                        ),
+                        MeowoSurface.imageInnerOutline(
+                          context,
+                          borderRadius: radius,
+                        ),
+                      ],
                     ),
-                    MeowoSurface.imageInnerOutline(context, borderRadius: radius),
-                  ],
+                  ),
                 ),
               ),
             ),

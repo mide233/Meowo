@@ -219,6 +219,7 @@ class EditorScreenState extends State<EditorScreen>
   bool _minimapVisible = false;
   AudioNoteController? _audioNotes;
   bool _audioBarOpen = false;
+  bool _textFieldFocusActive = false;
   EditorController get controller => widget.controller;
 
   bool get _readerSearchBarVisible =>
@@ -231,6 +232,8 @@ class EditorScreenState extends State<EditorScreen>
   @override
   void initState() {
     super.initState();
+    _textFieldFocusActive = _isTextInputFocused;
+    FocusManager.instance.addListener(_onGlobalFocusChanged);
     _lastTransitionDocId = widget.controller.documentId;
     _tabTransitionController = AnimationController(
       vsync: this,
@@ -380,8 +383,16 @@ class EditorScreenState extends State<EditorScreen>
     }
   }
 
+  void _onGlobalFocusChanged() {
+    if (!mounted) return;
+    final next = _isTextInputFocused;
+    if (next == _textFieldFocusActive) return;
+    setState(() => _textFieldFocusActive = next);
+  }
+
   @override
   void dispose() {
+    FocusManager.instance.removeListener(_onGlobalFocusChanged);
     _outgoingSnapshot?.dispose();
     _outgoingSnapshot = null;
     for (final snapshot in _retiredSnapshots) {
@@ -575,6 +586,8 @@ class EditorScreenState extends State<EditorScreen>
         // because CallbackShortcuts always swallows matching keys even when
         // the callback returns early!
         final allowCanvasKeyShortcuts =
+            !_textFieldFocusActive &&
+            !_isTextInputFocused &&
             !_noteSearchOpen &&
             !controller.isInlineEditing &&
             !(_effectiveNavPanelOpen() &&

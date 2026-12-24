@@ -1086,6 +1086,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
               right: 8,
               top: 8,
               child: IconButton(
+                tooltip: context.l10n.close,
                 icon: const Icon(Icons.close_rounded, color: Colors.white),
                 onPressed: () => Navigator.of(ctx).pop(),
               ),

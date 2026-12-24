@@ -982,7 +982,13 @@ class MemoScreenState extends State<MemoScreen> {
               slideOffset: const Offset(0, 0.25),
               alignment: Alignment.bottomCenter,
               child: SizedBox(
-                height: 36,
+                height:
+                    36 +
+                    (MediaQuery.textScalerOf(
+                              context,
+                            ).scale(MeowoType.caption) -
+                            MeowoType.caption)
+                        .clamp(0.0, 24.0),
                 child: MeowoHorizontalFade(
                   fadeColor: MeowoSurface.cardColor(scheme),
                   leadingWidth: 12,

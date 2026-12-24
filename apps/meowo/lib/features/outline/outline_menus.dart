@@ -286,6 +286,7 @@ class OutlineSlashPalette extends StatelessWidget {
                     ),
                     const SizedBox(width: 12),
                     IconButton(
+                      tooltip: l10n.close,
                       iconSize: MeowoIconSize.sm,
                       constraints: MeowoControl.toolbarIconConstraints,
                       icon: const Icon(Icons.close_rounded),

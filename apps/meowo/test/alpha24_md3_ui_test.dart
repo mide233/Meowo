@@ -36,7 +36,7 @@ void main() {
     final dark = MeowoTheme.dark().colorScheme;
     expect(light.surface, AppColors.lightBackground);
     expect(light.surfaceContainerLowest, const Color(0xFFFFFFFF));
-    expect(light.primary, AppColors.accent);
+    expect(light.primary, AppColors.accentStrong);
     expect(dark.surface, AppColors.darkBackground);
     expect(dark.brightness, Brightness.dark);
   });
