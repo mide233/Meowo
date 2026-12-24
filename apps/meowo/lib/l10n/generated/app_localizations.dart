@@ -5138,6 +5138,18 @@ abstract class AppLocalizations {
   /// **'Find...'**
   String get outlineFindHint;
 
+  /// No description provided for @outlineFindPrevious.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous match'**
+  String get outlineFindPrevious;
+
+  /// No description provided for @outlineFindNext.
+  ///
+  /// In en, this message translates to:
+  /// **'Next match'**
+  String get outlineFindNext;
+
   /// No description provided for @outlineReplaceHint.
   ///
   /// In en, this message translates to:
@@ -5689,6 +5701,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Add caption...'**
   String get outlineImageCaptionHint;
+
+  /// No description provided for @outlineImageWidth.
+  ///
+  /// In en, this message translates to:
+  /// **'Image width'**
+  String get outlineImageWidth;
 
   /// No description provided for @outlineImageWidthCompact.
   ///

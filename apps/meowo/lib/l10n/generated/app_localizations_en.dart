@@ -2765,6 +2765,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get outlineFindHint => 'Find...';
 
   @override
+  String get outlineFindPrevious => 'Previous match';
+
+  @override
+  String get outlineFindNext => 'Next match';
+
+  @override
   String get outlineReplaceHint => 'Replace...';
 
   @override
@@ -3054,6 +3060,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get outlineImageCaptionHint => 'Add caption...';
+
+  @override
+  String get outlineImageWidth => 'Image width';
 
   @override
   String get outlineImageWidthCompact => 'Compact (45%)';

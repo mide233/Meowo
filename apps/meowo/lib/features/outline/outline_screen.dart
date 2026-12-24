@@ -1248,6 +1248,7 @@ class OutlineScreenState extends State<OutlineScreen> {
                   ),
                   MeowoAnchoredMenuButton<String>(
                     iconSize: MeowoIconSize.md,
+                    tooltip: l10n.more,
                     padding: EdgeInsets.zero,
                     visualDensity: VisualDensity.compact,
                     iconConstraints: MeowoControl.toolbarIconConstraints,
@@ -1446,16 +1447,22 @@ class OutlineScreenState extends State<OutlineScreen> {
                 visualDensity: VisualDensity.compact,
                 padding: EdgeInsets.zero,
                 constraints: MeowoControl.toolbarIconConstraints,
+                tooltip: l10n.outlineFindPrevious,
                 icon: const Icon(Icons.keyboard_arrow_up_rounded),
-                onPressed: () => _focusFindMatch(false),
+                onPressed: ctrl.findMatches.isEmpty
+                    ? null
+                    : () => _focusFindMatch(false),
               ),
               IconButton(
                 iconSize: MeowoIconSize.sm,
                 visualDensity: VisualDensity.compact,
                 padding: EdgeInsets.zero,
                 constraints: MeowoControl.toolbarIconConstraints,
+                tooltip: l10n.outlineFindNext,
                 icon: const Icon(Icons.keyboard_arrow_down_rounded),
-                onPressed: () => _focusFindMatch(true),
+                onPressed: ctrl.findMatches.isEmpty
+                    ? null
+                    : () => _focusFindMatch(true),
               ),
               IconButton(
                 iconSize: MeowoIconSize.sm,

@@ -391,6 +391,7 @@ class _MemoBubbleCard extends StatelessWidget {
                                 child: ExcludeSemantics(
                                   excluding: selectionMode,
                                   child: MeowoAnchoredMenuButton<String>(
+                                    tooltip: l10n.more,
                                     icon: Icon(
                                       Icons.more_horiz,
                                       size: MeowoIconSize.sm,
@@ -456,7 +457,7 @@ class _MemoBubbleCard extends StatelessWidget {
   }
 }
 
-class MemoImageThumbTile extends StatelessWidget {
+class MemoImageThumbTile extends StatefulWidget {
   const MemoImageThumbTile({
     super.key,
     required this.documentId,
@@ -471,6 +472,49 @@ class MemoImageThumbTile extends StatelessWidget {
   final MemoController controller;
   final double size;
   final VoidCallback? onRemove;
+
+  @override
+  State<MemoImageThumbTile> createState() => _MemoImageThumbTileState();
+}
+
+class _MemoImageThumbTileState extends State<MemoImageThumbTile> {
+  MemoController get controller => widget.controller;
+  String get documentId => widget.documentId;
+  MemoAssetRef get asset => widget.asset;
+  double get size => widget.size;
+  VoidCallback? get onRemove => widget.onRemove;
+
+  @override
+  void initState() {
+    super.initState();
+    controller.thumbResetSignal.addListener(_onVisualReset);
+    controller.ensureImageThumb(documentId, asset);
+  }
+
+  @override
+  void didUpdateWidget(covariant MemoImageThumbTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.thumbResetSignal.removeListener(_onVisualReset);
+      widget.controller.thumbResetSignal.addListener(_onVisualReset);
+    }
+    if (oldWidget.controller != widget.controller ||
+        oldWidget.documentId != widget.documentId ||
+        oldWidget.asset.assetId != widget.asset.assetId) {
+      widget.controller.ensureImageThumb(widget.documentId, widget.asset);
+    }
+  }
+
+  @override
+  void dispose() {
+    controller.thumbResetSignal.removeListener(_onVisualReset);
+    super.dispose();
+  }
+
+  void _onVisualReset() {
+    if (!mounted) return;
+    controller.ensureImageThumb(documentId, asset);
+  }
 
   Future<void> _openFullScreen(BuildContext context) async {
     try {
@@ -546,9 +590,6 @@ class MemoImageThumbTile extends StatelessWidget {
                             valueListenable: notifier,
                             builder: (context, img, _) {
                               if (img == null) {
-                                // Reload thumbnails evicted from the LRU cache
-                                // when the mounted tile observes a null slot.
-                                controller.ensureImageThumb(documentId, asset);
                                 return Center(
                                   child: Icon(
                                     Icons.image_outlined,

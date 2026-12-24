@@ -723,7 +723,7 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
                                     focusNode: _sharedSearchFocus,
                                     controller: _sharedSearch,
                                     hintText: searchHint,
-                                    clearTooltip: l10n.clearSelection,
+                                    clearTooltip: l10n.searchClear,
                                     clearButtonKey: const ValueKey(
                                       'search-clear-btn',
                                     ),

@@ -110,6 +110,11 @@ class MemoController extends ChangeNotifier {
   int _activeThumbLoads = 0;
   int _thumbGeneration = 0;
 
+  /// Notifies mounted thumbnail tiles after an explicit visual cache reset so
+  /// they reload from the replacement workspace. LRU evictions intentionally
+  /// do not bump this signal.
+  final ValueNotifier<int> thumbResetSignal = ValueNotifier<int>(0);
+
   void _retireImage(ui.Image? image) {
     if (image == null) return;
     if (_disposed) {
@@ -153,6 +158,7 @@ class MemoController extends ChangeNotifier {
       _retireImage(image);
     }
     _thumbs.clear();
+    thumbResetSignal.value++;
   }
 
   void refresh() {
@@ -773,6 +779,7 @@ class MemoController extends ChangeNotifier {
       img.dispose();
     }
     _thumbs.clear();
+    thumbResetSignal.dispose();
     super.dispose();
   }
 }

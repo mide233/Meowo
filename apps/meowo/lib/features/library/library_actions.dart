@@ -209,7 +209,7 @@ extension _LibraryScreenActions on LibraryScreenState {
     return MeowoPillSearchField(
       controller: _search,
       hintText: l10n.searchHint,
-      clearTooltip: l10n.clearSelection,
+      clearTooltip: l10n.searchClear,
       clearButtonKey: const ValueKey('search-clear-btn'),
       onChanged: (value) {
         if (_selecting) _clearSelection();

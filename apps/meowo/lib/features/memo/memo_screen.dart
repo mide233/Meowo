@@ -784,7 +784,7 @@ class MemoScreenState extends State<MemoScreen> {
       fieldKey: const ValueKey('memo-search-input'),
       controller: _search,
       hintText: l10n.memoSearchHint,
-      clearTooltip: l10n.clearSelection,
+      clearTooltip: l10n.searchClear,
       onChanged: (value) {
         _searchDebounce?.cancel();
         _searchDebounce = Timer(const Duration(milliseconds: 180), () {

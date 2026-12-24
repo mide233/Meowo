@@ -568,7 +568,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
       fieldKey: const ValueKey('todo-search-input'),
       controller: _search,
       hintText: l10n.todoSearchHint,
-      clearTooltip: l10n.clearSelection,
+      clearTooltip: l10n.searchClear,
       onChanged: (value) {
         _searchDebounce?.cancel();
         _searchDebounce = Timer(const Duration(milliseconds: 180), () {
@@ -1211,6 +1211,8 @@ class _MyDaySuggestionsSheetState extends State<_MyDaySuggestionsSheet> {
     if (oldWidget.todo != widget.todo) {
       oldWidget.todo.removeListener(_load);
       widget.todo.addListener(_load);
+      _suggestions = null;
+      _error = null;
       _load();
     }
   }
@@ -1231,7 +1233,10 @@ class _MyDaySuggestionsSheetState extends State<_MyDaySuggestionsSheet> {
       });
     }).catchError((Object error) {
       if (!mounted || generation != _loadGeneration) return;
-      setState(() => _error = error);
+      setState(() {
+        _suggestions = null;
+        _error = error;
+      });
     });
   }
 
@@ -1247,12 +1252,28 @@ class _MyDaySuggestionsSheetState extends State<_MyDaySuggestionsSheet> {
             ? const CircularProgressIndicator()
             : Padding(
                 padding: const EdgeInsets.all(24),
-                child: Text(
-                  describeError(l10n, _error!),
-                  textAlign: TextAlign.center,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      describeError(l10n, _error!),
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextButton(
+                      onPressed: () {
+                        setState(() {
+                          _error = null;
+                          _suggestions = null;
+                        });
+                        _load();
+                      },
+                      child: Text(l10n.retry),
+                    ),
+                  ],
                 ),
               ),
       );

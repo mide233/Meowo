@@ -2694,6 +2694,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get outlineFindHint => '查找...';
 
   @override
+  String get outlineFindPrevious => '上一处匹配';
+
+  @override
+  String get outlineFindNext => '下一处匹配';
+
+  @override
   String get outlineReplaceHint => '替换为...';
 
   @override
@@ -2982,6 +2988,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get outlineImageCaptionHint => '添加图片说明...';
+
+  @override
+  String get outlineImageWidth => '图片宽度';
 
   @override
   String get outlineImageWidthCompact => '小 (45%)';

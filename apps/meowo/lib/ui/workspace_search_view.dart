@@ -265,13 +265,31 @@ class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
                 subtitle: item.note.trim().isNotEmpty
                     ? item.note.trim().replaceAll(_globalSearchWhitespaceRe, ' ')
                     : (item.dueDate ?? ''),
-                onTap: () {
+                onTap: () async {
                   unawaited(HapticFeedback.selectionClick());
+                  final messenger = ScaffoldMessenger.maybeOf(context);
+                  final l10n = context.l10n;
+                  try {
+                    await widget.workspace.todoController.setQueryAsync(
+                      widget.query.trim(),
+                    );
+                  } catch (error) {
+                    if (messenger != null && messenger.mounted) {
+                      messenger
+                        ..hideCurrentSnackBar()
+                        ..showSnackBar(
+                          SnackBar(
+                            content: Text(describeError(l10n, error)),
+                          ),
+                        );
+                    }
+                    return;
+                  }
+                  if (!mounted) return;
                   widget.workspace.setHomeSection(HomeSection.todo);
                   widget.workspace.todoController.selectSmartFilter(
                     TodoSmartFilter.all,
                   );
-                  widget.workspace.todoController.setQuery(widget.query);
                   if (widget.onDismissPreservingQuery != null) {
                     widget.onDismissPreservingQuery!(widget.query);
                   } else {

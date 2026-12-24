@@ -1008,6 +1008,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
                     if (!readOnly)
                       MeowoAnchoredMenuButton<String>(
                         iconSize: MeowoIconSize.xs,
+                        tooltip: context.l10n.outlineImageWidth,
                         padding: EdgeInsets.zero,
                         iconConstraints: const BoxConstraints(
                           minWidth: 28,
