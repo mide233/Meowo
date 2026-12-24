@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
+import '../../ui/confirm_dialog.dart';
 import 'outline_controller.dart';
 import 'outline_menus.dart';
 
@@ -264,7 +265,20 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
                                             Icons.delete_forever_outlined,
                                             color: scheme.error,
                                           ),
-                                          onPressed: () => ctrl.purgePage(tr.id),
+                                          onPressed: () async {
+                                            final ok = await showConfirmDialog(
+                                              context,
+                                              title: zh ? '永久删除？' : 'Delete permanently?',
+                                              content: Text(
+                                                zh
+                                                    ? '此操作不可撤销，该页面及其子页面将被永久删除。'
+                                                    : 'This cannot be undone. This page and its sub-pages will be permanently deleted.',
+                                              ),
+                                              confirmLabel: zh ? '永久删除' : 'Delete',
+                                              destructive: true,
+                                            );
+                                            if (ok) await ctrl.purgePage(tr.id);
+                                          },
                                         ),
                                       ],
                                     ),
@@ -627,7 +641,18 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
       case 'archive':
         await ctrl.archivePage(p.id, archived: true);
       case 'trash':
-        await ctrl.trashPage(p.id);
+        final ok = await showConfirmDialog(
+          context,
+          title: widget.zh ? '移到回收站？' : 'Move to trash?',
+          content: Text(
+            widget.zh
+                ? '该页面及其子页面将移入回收站。'
+                : 'This page and its sub-pages will be moved to trash.',
+          ),
+          confirmLabel: widget.zh ? '移到回收站' : 'Move to trash',
+          destructive: true,
+        );
+        if (ok) await ctrl.trashPage(p.id);
     }
   }
 }

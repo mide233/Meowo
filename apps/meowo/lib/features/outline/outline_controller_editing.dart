@@ -488,14 +488,23 @@ extension OutlineControllerEditing on OutlineController {
 
   void splitBlockAt(int index, int offset) {
     if (readOnly || index < 0 || index >= _blocks.length) return;
+    splitBlockAtWithText(index, _blocks[index].text, offset);
+  }
+
+  void splitBlockAtWithText(int index, String text, int offset) {
+    if (readOnly || index < 0 || index >= _blocks.length) return;
     final cur = _blocks[index];
     // Pressing Enter on an empty list item exits the list to paragraph.
-    if (cur.isList && cur.text.isEmpty) {
+    if (cur.isList && text.isEmpty) {
       _pushUndo(null);
       if (cur.indent > 0) {
-        _blocks[index] = cur.copyWith(indent: cur.indent - 1);
+        _blocks[index] = cur.copyWith(text: '', indent: cur.indent - 1);
       } else {
-        _blocks[index] = cur.copyWith(kind: OutlineBlockKind.paragraph, indent: 0);
+        _blocks[index] = cur.copyWith(
+          kind: OutlineBlockKind.paragraph,
+          indent: 0,
+          text: '',
+        );
       }
       _focusedBlockId = cur.id;
       _pendingFocusOffset = 0;
@@ -504,9 +513,9 @@ extension OutlineControllerEditing on OutlineController {
       _notify();
       return;
     }
-    final safeOff = offset.clamp(0, cur.text.length);
-    final left = cur.text.substring(0, safeOff);
-    final right = cur.text.substring(safeOff);
+    final safeOff = offset.clamp(0, text.length);
+    final left = text.substring(0, safeOff);
+    final right = text.substring(safeOff);
     final nextKind = cur.isList ? cur.kind : OutlineBlockKind.paragraph;
     final nextIndent = cur.isList ? cur.indent : 0;
 

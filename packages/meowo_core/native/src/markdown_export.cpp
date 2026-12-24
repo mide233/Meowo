@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -217,6 +218,7 @@ int64_t write_markdown_notes_export(Database& db,
         std::string md;
       };
       std::vector<OutlineNode> nodes;
+      std::unordered_set<std::string> present_ids;
       std::unordered_map<std::string, std::vector<size_t>> children;
       Statement os(
           db,
@@ -227,16 +229,27 @@ int64_t write_markdown_notes_export(Database& db,
           "ORDER BY sort_key ASC, created_at ASC, id ASC;");
       os.bind_text_static(1, document_id);
       while (os.step_row()) {
-        const size_t idx = nodes.size();
-        nodes.push_back(OutlineNode{os.column_text(0), os.column_text(1),
+        const std::string id = os.column_text(0);
+        present_ids.insert(id);
+        nodes.push_back(OutlineNode{id, os.column_text(1),
                                     os.column_text(2), os.column_text(3)});
-        children[nodes[idx].parent_id].push_back(idx);
       }
+      for (size_t idx = 0; idx < nodes.size(); ++idx) {
+        const std::string& pid = nodes[idx].parent_id;
+        if (!pid.empty() && present_ids.count(pid)) {
+          children[pid].push_back(idx);
+        } else {
+          children[""].push_back(idx);
+        }
+      }
+      std::unordered_set<std::string> visited;
       auto emit = [&](auto&& self, const std::string& pid, int depth) -> void {
+        if (depth > 256) return;
         auto it = children.find(pid);
         if (it == children.end()) return;
         for (size_t idx : it->second) {
           const auto& n = nodes[idx];
+          if (!visited.insert(n.id).second) continue;
           const int hlevel = std::clamp(depth + 2, 2, 6);
           out.append("\n---\n\n");
           out.append(std::string(static_cast<size_t>(hlevel), '#'));
@@ -252,6 +265,15 @@ int64_t write_markdown_notes_export(Database& db,
         }
       };
       emit(emit, "", 0);
+      // Emit any disconnected cycle nodes that were unreachable from roots.
+      for (size_t idx = 0; idx < nodes.size(); ++idx) {
+        if (!visited.count(nodes[idx].id)) {
+          children["__cycle_roots__"].push_back(idx);
+        }
+      }
+      if (children.count("__cycle_roots__")) {
+        emit(emit, "__cycle_roots__", 0);
+      }
     }
     return out.finish();
   }

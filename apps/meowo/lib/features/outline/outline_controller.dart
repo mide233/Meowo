@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../core/models.dart';
 import '../../data/repository.dart';
 import '../editor/editor_controller.dart';
+import '../todo/embedded_task_harvester.dart' show toggleVerifiedMarkdownTaskAt;
 import 'outline_block_model.dart';
 import 'outline_markdown_codec.dart';
 import 'outline_templates.dart';
@@ -215,6 +216,9 @@ class OutlineController extends ChangeNotifier {
   DocumentBacklinks get backlinks => _backlinks;
   int _backlinksGen = 0;
 
+  // Monotonic generation counter to serialize initialize()/selectPage() loads.
+  int _loadGen = 0;
+
   // Local blob extracted file path cache (streaming, zero base64)
   final Map<String, String> _blobFileCache = {};
   final Map<String, Future<String?>> _blobFileInflight = {};
@@ -300,12 +304,13 @@ class OutlineController extends ChangeNotifier {
   }
 
   Future<void> initialize({String? initialPageId}) async {
+    final gen = ++_loadGen;
     _loading = true;
     _loadError = null;
     _notify();
     try {
       await _reloadPageList();
-      if (_disposed) return;
+      if (_disposed || gen != _loadGen) return;
       OutlinePageSummary? target;
       if (initialPageId != null && initialPageId.isNotEmpty) {
         for (final p in _allPages) {
@@ -319,20 +324,25 @@ class OutlineController extends ChangeNotifier {
           ? pinnedPages.first
           : (activePages.isNotEmpty ? activePages.first : null);
       if (target != null) {
-        await _openPageInternal(target.id);
+        await _openPageInternal(target.id, expectedGen: gen);
       } else if (!readOnly) {
         final created = repository.createOutlinePage(
           documentId,
           title: meta.title,
         );
         await _reloadPageList();
+        if (_disposed || gen != _loadGen) return;
         _applyLoadedPage(created);
       }
     } catch (e) {
-      _loadError = e.toString();
+      if (gen == _loadGen && !_disposed) {
+        _loadError = e.toString();
+      }
     } finally {
-      _loading = false;
-      _notify();
+      if (gen == _loadGen && !_disposed) {
+        _loading = false;
+        _notify();
+      }
     }
   }
 
@@ -347,14 +357,21 @@ class OutlineController extends ChangeNotifier {
     _allPages = list;
   }
 
-  Future<void> _openPageInternal(String pageId) async {
+  Future<bool> _openPageInternal(String pageId, {int? expectedGen}) async {
+    final gen = expectedGen ?? ++_loadGen;
     final page = await repository.getOutlinePageAsync(documentId, pageId);
-    if (_disposed) return;
+    if (_disposed || gen != _loadGen) return false;
+    if (_dirty) {
+      final flushed = await flush();
+      if (!flushed || _disposed || gen != _loadGen) return false;
+    }
     _applyLoadedPage(page);
     unawaited(refreshBacklinks());
+    return true;
   }
 
   void _applyLoadedPage(OutlinePage page) {
+    _cancelTimers();
     _activePage = page;
     _title = page.title;
     _blocks = parseOutlineMarkdown(page.contentMarkdown);
@@ -374,18 +391,20 @@ class OutlineController extends ChangeNotifier {
   /// Switches to [pageId]. Flushes pending changes first; aborts on save error
   /// so edits are never silently dropped.
   Future<bool> selectPage(String pageId) async {
-    if (_activePage?.id == pageId) return true;
+    if (_activePage?.id == pageId && !_loading) return true;
     if (_dirty) {
       final ok = await flush();
       if (!ok) return false;
     }
     try {
-      await _openPageInternal(pageId);
-      _notify();
-      return true;
+      final ok = await _openPageInternal(pageId);
+      if (!_disposed && ok) _notify();
+      return ok;
     } catch (e) {
-      _saveError = e.toString();
-      _notify();
+      if (!_disposed) {
+        _saveError = e.toString();
+        _notify();
+      }
       return false;
     }
   }
@@ -485,9 +504,9 @@ class OutlineController extends ChangeNotifier {
     );
   }
 
-  Future<void> saveActivePageAsTemplate() async {
-    if (readOnly || _activePage == null) return;
-    if (_dirty) await flush();
+  Future<bool> saveActivePageAsTemplate() async {
+    if (readOnly || _activePage == null) return false;
+    if (_dirty && !await flush()) return false;
     repository.createOutlinePage(
       documentId,
       title: _title.isEmpty ? 'Template' : _title,
@@ -498,6 +517,48 @@ class OutlineController extends ChangeNotifier {
     );
     await _reloadPageList();
     _notify();
+    return true;
+  }
+
+  /// Safely toggles a Markdown task checkbox inside [pageId], keeping the
+  /// live in-memory buffer and SQLite synchronized.
+  Future<bool> toggleTaskByIndex({
+    required String pageId,
+    required int taskIndex,
+    required bool expectedCompleted,
+    required String expectedText,
+  }) async {
+    if (readOnly) return false;
+    if (_activePage?.id == pageId) {
+      final serialized = serializeOutlineBlocks(_blocks);
+      final nextMd = toggleVerifiedMarkdownTaskAt(
+        serialized,
+        taskIndex,
+        expectedCompleted: expectedCompleted,
+        expectedText: expectedText,
+      );
+      if (nextMd == null) return false;
+      _pushUndo(null);
+      _blocks = parseOutlineMarkdown(nextMd);
+      _bufferVersion++;
+      _markDirty();
+      _notify();
+      return flush();
+    }
+    final page = repository.getOutlinePage(documentId, pageId);
+    final nextMd = toggleVerifiedMarkdownTaskAt(
+      page.contentMarkdown,
+      taskIndex,
+      expectedCompleted: expectedCompleted,
+      expectedText: expectedText,
+    );
+    if (nextMd == null) return false;
+    repository.updateOutlinePage(
+      documentId,
+      pageId,
+      contentMarkdown: nextMd,
+    );
+    return true;
   }
 
   Future<void> setPageIcon(String pageId, String icon) async {
@@ -590,7 +651,7 @@ class OutlineController extends ChangeNotifier {
     bool includeChildren = true,
   }) async {
     if (readOnly) return null;
-    if (_dirty && _activePage?.id == pageId) await flush();
+    if (_dirty && _activePage?.id == pageId && !await flush()) return null;
     final copy = repository.duplicateOutlinePage(
       documentId,
       pageId,
@@ -603,6 +664,7 @@ class OutlineController extends ChangeNotifier {
 
   Future<void> archivePage(String pageId, {required bool archived}) async {
     if (readOnly) return;
+    if (_dirty && _activePage?.id == pageId && !await flush()) return;
     repository.archiveOutlinePage(documentId, pageId, archived: archived);
     await _reloadPageList();
     if (archived && _activePage?.id == pageId && activePages.isNotEmpty) {
@@ -613,12 +675,12 @@ class OutlineController extends ChangeNotifier {
 
   Future<void> trashPage(String pageId) async {
     if (readOnly) return;
+    repository.trashOutlinePage(documentId, pageId);
     if (_activePage?.id == pageId && _dirty) {
       _cancelTimers();
       _dirty = false;
       _dirtyPageId = null;
     }
-    repository.trashOutlinePage(documentId, pageId);
     await _reloadPageList();
     if (_activePage?.id == pageId) {
       if (activePages.isNotEmpty) {

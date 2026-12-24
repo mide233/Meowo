@@ -942,9 +942,10 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
     }
   }
 
-  // 8. Outline pages (with Conflict Copy on concurrent markdown edits)
+  // 8. Outline pages (two-pass parent linking + blob sync + Conflict Copy)
   if (table_exists(db, "outline_pages") &&
       delta.contains("outlinePages") && delta["outlinePages"].is_array()) {
+    Statement doc_chk(db, "SELECT 1 FROM documents WHERE id = ? LIMIT 1;");
     Statement sel(
         db,
         "SELECT hlc, local_seq, title, content_markdown "
@@ -954,20 +955,41 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         "INSERT INTO outline_pages(id, document_id, parent_id, sort_key, title, "
         "icon, cover_json, content_markdown, pinned, is_template, archived_at, "
         "trashed_at, created_at, updated_at, hlc, local_seq, deleted_at) "
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?) "
-        "ON CONFLICT(id) DO UPDATE SET parent_id=excluded.parent_id, "
+        "VALUES(?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?) "
+        "ON CONFLICT(id) DO UPDATE SET parent_id=NULL, "
         "sort_key=excluded.sort_key, title=excluded.title, icon=excluded.icon, "
         "cover_json=excluded.cover_json, content_markdown=excluded.content_markdown, "
         "pinned=excluded.pinned, is_template=excluded.is_template, "
         "archived_at=excluded.archived_at, trashed_at=excluded.trashed_at, "
         "updated_at=excluded.updated_at, hlc=excluded.hlc, local_seq=0, "
         "deleted_at=excluded.deleted_at;");
+    struct PendingOutlineParent {
+      std::string id;
+      std::string doc_id;
+      std::optional<std::string> parent_id;
+    };
+    std::vector<PendingOutlineParent> pending_parents;
+    std::unordered_set<std::string> touched_outline_docs;
     for (const auto& op : delta["outlinePages"]) {
       const std::string id = op.at("id").get<std::string>();
       const std::string doc_id = op.at("documentId").get<std::string>();
+      doc_chk.reset();
+      doc_chk.bind_text_static(1, doc_id);
+      if (!doc_chk.step_row()) {
+        ++stats.skipped_stale;
+        continue;
+      }
       const std::string rhlc = op.at("hlc").get<std::string>();
       const std::string rtitle = op.value("title", "");
       const std::string rmd = op.value("contentMarkdown", "");
+      const bool remote_deleted =
+          op.contains("deletedAt") && op["deletedAt"].is_number_integer();
+      const std::optional<std::string> rcov =
+          (op.contains("coverJson") && op["coverJson"].is_string())
+              ? std::optional<std::string>(op["coverJson"].get<std::string>())
+              : std::nullopt;
+      std::string rsk = op.value("sortKey", frac_index::initial());
+      if (rsk.empty() || rsk == "0") rsk = frac_index::initial();
 
       sel.reset();
       sel.bind_text_static(1, id);
@@ -1002,43 +1024,47 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         ups.reset();
         ups.bind_text_static(1, id);
         ups.bind_text_static(2, doc_id);
-        if (op.contains("parentId") && op["parentId"].is_string())
-          ups.bind_text(3, op["parentId"].get<std::string>());
-        else
-          ups.bind_null(3);
-        ups.bind_text(4, op.value("sortKey", frac_index::initial()));
-        ups.bind_text_static(5, rtitle);
-        ups.bind_text(6, op.value("icon", ""));
-        if (op.contains("coverJson") && op["coverJson"].is_string())
-          ups.bind_text(7, op["coverJson"].get<std::string>());
-        else
-          ups.bind_null(7);
-        ups.bind_text_static(8, rmd);
-        ups.bind_int(9, op.value("pinned", 0));
-        ups.bind_int(10, op.value("isTemplate", 0));
+        ups.bind_text_static(3, rsk);
+        ups.bind_text_static(4, rtitle);
+        ups.bind_text(5, op.value("icon", ""));
+        ups.bind_text_optional(6, rcov);
+        ups.bind_text_static(7, rmd);
+        ups.bind_int(8, op.value("pinned", 0));
+        ups.bind_int(9, op.value("isTemplate", 0));
         if (op.contains("archivedAt") && op["archivedAt"].is_number_integer())
-          ups.bind_int64(11, op["archivedAt"].get<int64_t>());
+          ups.bind_int64(10, op["archivedAt"].get<int64_t>());
+        else
+          ups.bind_null(10);
+        if (op.contains("trashedAt") && op["trashedAt"].is_number_integer())
+          ups.bind_int64(11, op["trashedAt"].get<int64_t>());
         else
           ups.bind_null(11);
-        if (op.contains("trashedAt") && op["trashedAt"].is_number_integer())
-          ups.bind_int64(12, op["trashedAt"].get<int64_t>());
+        ups.bind_int64(12, op.value("createdAt", int64_t{0}));
+        ups.bind_int64(13, op.value("updatedAt", int64_t{0}));
+        ups.bind_text_static(14, rhlc);
+        if (remote_deleted)
+          ups.bind_int64(15, op["deletedAt"].get<int64_t>());
         else
-          ups.bind_null(12);
-        ups.bind_int64(13, op.value("createdAt", int64_t{0}));
-        ups.bind_int64(14, op.value("updatedAt", int64_t{0}));
-        ups.bind_text_static(15, rhlc);
-        if (op.contains("deletedAt") && op["deletedAt"].is_number_integer())
-          ups.bind_int64(16, op["deletedAt"].get<int64_t>());
-        else
-          ups.bind_null(16);
+          ups.bind_null(15);
         ups.step_done();
+        const std::optional<std::string> rp =
+            (op.contains("parentId") && op["parentId"].is_string())
+                ? std::optional<std::string>(op["parentId"].get<std::string>())
+                : std::nullopt;
+        pending_parents.push_back(PendingOutlineParent{id, doc_id, rp});
+        sync_outline_page_blobs(
+            db, id, doc_id, remote_deleted ? "" : rmd,
+            remote_deleted ? std::nullopt : rcov);
+        touched_outline_docs.insert(doc_id);
         ++stats.applied_rows;
       }
 
-      if (has_conflict) {
+      if (has_conflict && !(loser_md.empty() && remote_deleted)) {
         const std::string cid = new_uuidv7();
         const int64_t now = now_ms();
         const SyncStamp cstamp = next_sync_stamp(db, sync, now);
+        const std::string ctitle =
+            truncate_utf8("[Conflict Copy] " + loser_title, 300);
         Statement cins(
             db,
             "INSERT INTO outline_pages(id, document_id, parent_id, sort_key, "
@@ -1048,16 +1074,56 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
             "?, ?, ?, ?, NULL);");
         cins.bind_text_static(1, cid);
         cins.bind_text_static(2, doc_id);
-        cins.bind_text(3, frac_index::after(op.value("sortKey", frac_index::initial())));
-        cins.bind_text(4, "[Conflict Copy] " + loser_title);
+        cins.bind_text(3, frac_index::after(rsk));
+        cins.bind_text_static(4, ctitle);
         cins.bind_text_static(5, loser_md);
         cins.bind_int64(6, now);
         cins.bind_int64(7, now);
         cins.bind_text_static(8, cstamp.hlc);
         cins.bind_int64(9, cstamp.local_seq);
         cins.step_done();
+        sync_outline_page_blobs(db, cid, doc_id, loser_md, std::nullopt);
+        touched_outline_docs.insert(doc_id);
         ++stats.conflict_copies;
       }
+    }
+
+    // Pass 2: link parent_id safely with cycle detection.
+    Statement chk_parent(
+        db,
+        "SELECT 1 FROM outline_pages WHERE id = ? AND document_id = ? LIMIT 1;");
+    Statement walk_parent(
+        db, "SELECT parent_id FROM outline_pages WHERE id = ? LIMIT 1;");
+    Statement upd_parent(
+        db, "UPDATE outline_pages SET parent_id = ? WHERE id = ?;");
+    for (const auto& pp : pending_parents) {
+      if (!pp.parent_id || pp.parent_id->empty() || *pp.parent_id == pp.id) {
+        continue;
+      }
+      chk_parent.reset();
+      chk_parent.bind_text_static(1, *pp.parent_id);
+      chk_parent.bind_text_static(2, pp.doc_id);
+      if (!chk_parent.step_row()) continue;
+      bool creates_cycle = false;
+      std::string cur = *pp.parent_id;
+      for (int steps = 0; steps < 256; ++steps) {
+        if (cur == pp.id) {
+          creates_cycle = true;
+          break;
+        }
+        walk_parent.reset();
+        walk_parent.bind_text_static(1, cur);
+        if (!walk_parent.step_row() || walk_parent.is_null(0)) break;
+        cur = walk_parent.column_text(0);
+      }
+      if (creates_cycle) continue;
+      upd_parent.reset();
+      upd_parent.bind_text_static(1, *pp.parent_id);
+      upd_parent.bind_text_static(2, pp.id);
+      upd_parent.step_done();
+    }
+    for (const auto& doc_id : touched_outline_docs) {
+      recompute_outline_doc_page_count(db, doc_id);
     }
   }
 

@@ -241,7 +241,8 @@ TEST(Outline, BlobProtectionAndMarkdownTreeAndPackageRoundTrip) {
   EXPECT_GE(bl["totalMentions"].get<int>(), 1);
 
   // Export Markdown tree -> verify file + asset -> re-import into fresh notebook.
-  const fs::path tree_dir = dir.path / "exported_tree";
+  TempDir tree_tmp;
+  const fs::path tree_dir = tree_tmp.path / "exported_tree";
   const json exp = core.call({{"op", "export_outline_markdown_tree"},
                               {"documentId", doc_id},
                               {"targetDir", tree_dir.string()},
@@ -313,4 +314,220 @@ TEST(Outline, ReadOnlyV4AndV5OpenSafely) {
   const std::string doc_id = docs["items"][0]["id"];
   const json pages = c2.call({{"op", "list_outline_pages"}, {"documentId", doc_id}});
   EXPECT_EQ(pages["items"].size(), 1);
+}
+
+TEST(Outline, MeowoImportChildBeforeParentAndCoverBlobSurviveGc) {
+  TempDir dir;
+  const fs::path pkg = dir.path / "nested.meowo";
+  std::string cover_sha;
+  std::string img_sha;
+  {
+    Core core(dir.path);
+    const json created = core.call(
+        {{"op", "create_document"}, {"title", "Nested"}, {"kind", "outline"}});
+    const std::string doc_id = created["document"]["id"];
+
+    const fs::path cov_img = dir.path / "cover.png";
+    write_binary_file(cov_img, png_top_red_bottom_blue());
+    cover_sha = core.call({{"op", "add_asset_file"},
+                           {"documentId", doc_id},
+                           {"sourcePath", cov_img.string()},
+                           {"name", "cover.png"},
+                           {"mime", "image/png"}})["id"];
+
+    const fs::path body_img = dir.path / "body.png";
+    auto body_bytes = png_top_red_bottom_blue();
+    body_bytes.push_back(0x00);
+    write_binary_file(body_img, body_bytes);
+    img_sha = core.call({{"op", "add_asset_file"},
+                         {"documentId", doc_id},
+                         {"sourcePath", body_img.string()},
+                         {"name", "body.png"},
+                         {"mime", "image/png"}})["id"];
+
+    const json parent = core.call(
+        {{"op", "create_outline_page"},
+         {"documentId", doc_id},
+         {"title", "Parent Page"},
+         {"coverJson", json{{"type", "blob"}, {"value", cover_sha}}.dump()}});
+    const std::string parent_id = parent["id"];
+    const json child = core.call(
+        {{"op", "create_outline_page"},
+         {"documentId", doc_id},
+         {"parentId", parent_id},
+         {"title", "Child Page"},
+         {"contentMarkdown", "![pic](meowo-blob://" + img_sha + ")"}});
+    const std::string child_id = child["id"];
+
+    // Force child sort_key < parent sort_key to trigger out-of-order export.
+    sqlite3* db = nullptr;
+    ASSERT_EQ(sqlite3_open((dir.path / "workspace.sqlite").c_str(), &db),
+              SQLITE_OK);
+    std::string sql = "UPDATE outline_pages SET sort_key='A0' WHERE id='" +
+                      child_id +
+                      "'; UPDATE outline_pages SET sort_key='Z9' WHERE id='" +
+                      parent_id + "';";
+    exec_sql(db, sql.c_str());
+    sqlite3_close(db);
+
+    core.call({{"op", "export_document"},
+               {"documentId", doc_id},
+               {"targetPath", pkg.string()},
+               {"overwrite", true}});
+  }
+
+  TempDir dir2;
+  Core core2(dir2.path);
+  const json imp =
+      core2.call({{"op", "import_document"}, {"sourcePath", pkg.string()}});
+  EXPECT_EQ(imp["kind"], "outline");
+  EXPECT_EQ(imp["pageCount"], 3);
+  EXPECT_EQ(core2.call({{"op", "gc_blobs"}})["removedCount"], 0);
+  EXPECT_TRUE(core2.call({{"op", "asset_info"}, {"assetId", cover_sha}})["id"] ==
+              cover_sha);
+  EXPECT_TRUE(core2.call({{"op", "asset_info"}, {"assetId", img_sha}})["id"] ==
+              img_sha);
+}
+
+TEST(Outline, SyncOutOfOrderParentsConflictAndBlobGcSafety) {
+  TempDir dir1;
+  TempDir dir2;
+  Core core1(dir1.path);
+  Core core2(dir2.path);
+
+  const json created = core1.call(
+      {{"op", "create_document"}, {"title", "Sync Wiki"}, {"kind", "outline"}});
+  const std::string doc_id = created["document"]["id"];
+
+  const fs::path img = dir1.path / "sync.png";
+  write_binary_file(img, png_top_red_bottom_blue());
+  const std::string sha = core1.call({{"op", "add_asset_file"},
+                                      {"documentId", doc_id},
+                                      {"sourcePath", img.string()},
+                                      {"name", "sync.png"},
+                                      {"mime", "image/png"}})["id"];
+
+  const json parent = core1.call({{"op", "create_outline_page"},
+                                  {"documentId", doc_id},
+                                  {"title", "Parent"}});
+  const std::string parent_id = parent["id"];
+  const json child = core1.call(
+      {{"op", "create_outline_page"},
+       {"documentId", doc_id},
+       {"parentId", parent_id},
+       {"title", "Child"},
+       {"contentMarkdown", "![s](meowo-blob://" + sha + ")"}});
+
+  // Copy blobs manually into dir2 workspace so FK on blobs succeeds in sync.
+  json delta = core1.call({{"op", "sync_pack_delta"}, {"sinceLocalSeq", 0}});
+  // Reverse outlinePages so child appears strictly before parent.
+  std::reverse(delta["outlinePages"].begin(), delta["outlinePages"].end());
+
+  // Copy blob file bytes into dir2's content-addressed store (delta syncs metadata).
+  {
+    const fs::path dst_dir = dir2.path / "blobs" / sha.substr(0, 2);
+    fs::create_directories(dst_dir);
+    fs::copy_file(dir1.path / "blobs" / sha.substr(0, 2) / sha, dst_dir / sha,
+                  fs::copy_options::overwrite_existing);
+  }
+  const json applied = core2.call({{"op", "sync_apply_delta"}, {"delta", delta}});
+  EXPECT_GE(applied["appliedRows"].get<int>(), 2);
+  EXPECT_EQ(core2.call({{"op", "gc_blobs"}})["removedCount"], 0);
+  const json docs2 = core2.call({{"op", "list_documents"}});
+  ASSERT_EQ(docs2["items"].size(), 1);
+  EXPECT_EQ(docs2["items"][0]["pageCount"], 3);
+}
+
+TEST(Outline, ExportMarkdownTreeRejectsRootOverwriteAndSymlink) {
+  TempDir dir;
+  Core core(dir.path);
+  const json created = core.call(
+      {{"op", "create_document"}, {"title", "Safe Export"}, {"kind", "outline"}});
+  const std::string doc_id = created["document"]["id"];
+  const fs::path img = dir.path / "a.png";
+  write_binary_file(img, png_top_red_bottom_blue());
+  const std::string sha = core.call({{"op", "add_asset_file"},
+                                     {"documentId", doc_id},
+                                     {"sourcePath", img.string()},
+                                     {"name", "a.png"},
+                                     {"mime", "image/png"}})["id"];
+  core.call({{"op", "create_outline_page"},
+             {"documentId", doc_id},
+             {"title", "Doc"},
+             {"contentMarkdown", "![](meowo-blob://" + sha + ")"}});
+
+  // Reject exporting inside workspace root.
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "export_outline_markdown_tree"},
+                 {"documentId", doc_id},
+                 {"targetDir", (dir.path / "inside_ws").string()}}),
+      "invalid_path");
+
+  // First export succeeds, second with overwrite=false must fail.
+  TempDir out_dir;
+  core.call({{"op", "export_outline_markdown_tree"},
+             {"documentId", doc_id},
+             {"targetDir", out_dir.path.string()},
+             {"overwrite", false}});
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "export_outline_markdown_tree"},
+                 {"documentId", doc_id},
+                 {"targetDir", out_dir.path.string()},
+                 {"overwrite", false}}),
+      "target_exists");
+
+  // Symlink assets directory must be rejected.
+  TempDir sym_dir;
+  TempDir real_target;
+  fs::create_directory_symlink(real_target.path, sym_dir.path / "assets");
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "export_outline_markdown_tree"},
+                 {"documentId", doc_id},
+                 {"targetDir", sym_dir.path.string()},
+                 {"overwrite", true}}),
+      "invalid_path");
+}
+
+TEST(Outline, CycleInParentIdDoesNotCrashDuplicateOrExports) {
+  TempDir dir;
+  Core core(dir.path);
+  const json created = core.call(
+      {{"op", "create_document"}, {"title", "Cycle Wiki"}, {"kind", "outline"}});
+  const std::string doc_id = created["document"]["id"];
+  const std::string a = core.call({{"op", "create_outline_page"},
+                                   {"documentId", doc_id},
+                                   {"title", "Node A"}})["id"];
+  const std::string b = core.call({{"op", "create_outline_page"},
+                                   {"documentId", doc_id},
+                                   {"parentId", a},
+                                   {"title", "Node B"}})["id"];
+  // Inject a 2-node parent cycle directly via SQL.
+  sqlite3* db = nullptr;
+  ASSERT_EQ(sqlite3_open((dir.path / "workspace.sqlite").c_str(), &db),
+            SQLITE_OK);
+  std::string sql = "PRAGMA foreign_keys = OFF; UPDATE outline_pages SET parent_id='" +
+                    b + "' WHERE id='" + a + "';";
+  exec_sql(db, sql.c_str());
+  sqlite3_close(db);
+
+  // None of duplicate / tree export / single-file export may stack overflow.
+  const json dup = core.call({{"op", "duplicate_outline_page"},
+                              {"documentId", doc_id},
+                              {"pageId", a},
+                              {"includeChildren", true}});
+  EXPECT_FALSE(dup["id"].get<std::string>().empty());
+
+  TempDir exp_dir;
+  const json exp = core.call({{"op", "export_outline_markdown_tree"},
+                              {"documentId", doc_id},
+                              {"targetDir", exp_dir.path.string()},
+                              {"overwrite", true}});
+  EXPECT_GE(exp["exportedPages"].get<int>(), 2);
+
+  const fs::path single_md = exp_dir.path / "single.md";
+  core.call({{"op", "export_markdown"},
+             {"documentId", doc_id},
+             {"targetPath", single_md.string()},
+             {"overwrite", true}});
+  EXPECT_TRUE(fs::exists(single_md));
 }

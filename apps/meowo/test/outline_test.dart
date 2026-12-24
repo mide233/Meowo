@@ -12,6 +12,7 @@ import 'package:meowo/features/outline/outline_inline_editor.dart';
 import 'package:meowo/features/outline/outline_markdown_codec.dart';
 import 'package:meowo/features/outline/outline_menus.dart';
 import 'package:meowo/features/outline/outline_screen.dart';
+import 'package:meowo/features/todo/embedded_task_harvester.dart';
 import 'package:meowo/l10n/l10n.dart';
 import 'package:meowo/ui/theme.dart';
 
@@ -199,7 +200,6 @@ void main() {
     });
 
     test('supports full tree CRUD, input rules, slash commands, undo/redo, find/replace, and tree export/import', () async {
-      final tempDir = harness.dir;
       final opened = repo.createDocument(
         title: 'Product Wiki',
         kind: DocumentKind.outline,
@@ -264,8 +264,11 @@ void main() {
       final reloaded = repo.getOutlinePage(opened.document.id, grandChild.id);
       expect(reloaded.contentMarkdown, contains('gamma beta gamma'));
 
-      // Markdown folder tree export/import round-trip
-      final expDir = Directory('${tempDir.path}/md_tree');
+      // Markdown folder tree export/import round-trip (outside workspace root)
+      final expDir = Directory.systemTemp.createTempSync('meowo_md_tree_');
+      addTearDown(() {
+        if (expDir.existsSync()) expDir.deleteSync(recursive: true);
+      });
       final exp = repo.exportOutlineMarkdownTree(
         opened.document.id,
         expDir.path,
@@ -488,6 +491,130 @@ final greeting = 'hello';
       expect(tester.getSize(toolbarFinder).height, 42.0);
       expect(tester.takeException(), isNull);
       editorCtrl.dispose();
+    });
+
+    testWidgets('CJK IME composing preserves UTF-16 length and underlines slice', (
+      tester,
+    ) async {
+      final tc = OutlineTextEditingController()
+        ..value = const TextEditingValue(
+          text: '**hello** nihao world',
+          selection: TextSelection.collapsed(offset: 15),
+          composing: TextRange(start: 10, end: 15),
+        );
+      TextSpan? built;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: MeowoTheme.light(),
+          home: Builder(
+            builder: (context) {
+              built = tc.buildTextSpan(
+                context: context,
+                style: const TextStyle(fontSize: 15),
+                withComposing: true,
+              );
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      expect(built, isNotNull);
+      expect(built!.toPlainText(), '**hello** nihao world');
+      final composingSpan = built!.children!
+          .whereType<TextSpan>()
+          .firstWhere((s) => s.text == 'nihao');
+      expect(composingSpan.style?.decoration, TextDecoration.underline);
+      tc.dispose();
+    });
+
+    testWidgets('soft keyboard newline splits block and focuses newly created block', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final opened = repo.createDocument(
+        title: 'Split Wiki',
+        kind: DocumentKind.outline,
+      );
+      final editorCtrl = EditorController(
+        repository: repo,
+        opened: opened,
+        readOnly: false,
+      );
+      final ctrl = editorCtrl.outlineController!;
+      await tester.runAsync(() => ctrl.initialize());
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: MeowoTheme.light(),
+          locale: const Locale('zh'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: Scaffold(
+            body: OutlineScreen(
+              editorController: editorCtrl,
+              controller: ctrl,
+              workspace: workspace,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Simulate mobile soft-keyboard tapping block 0, typing text, then pressing Enter ('\n').
+      final blockFinder = find.text('输入 / 插入块，或直接写 Markdown...');
+      await tester.tap(blockFinder);
+      await tester.pumpAndSettle();
+      final tf = find.byType(TextField).last;
+      expect(tf, findsOneWidget);
+      await tester.enterText(tf, 'Hello\nWorld');
+      await tester.pumpAndSettle();
+
+      expect(ctrl.blocks.length, 2);
+      expect(ctrl.blocks[0].text, 'Hello');
+      expect(ctrl.blocks[1].text, 'World');
+      expect(ctrl.focusedBlockId, ctrl.blocks[1].id);
+      editorCtrl.dispose();
+    });
+
+    test('dirty open Outline tab keeps non-active tasks visible and syncs toggle', () async {
+      final opened = repo.createDocument(
+        title: 'Task Wiki',
+        kind: DocumentKind.outline,
+      );
+      await workspace.openDocument(opened.document.id);
+      final tab = workspace.activeTab!;
+      final outline = tab.outlineController!;
+      await outline.initialize();
+      final p1 = outline.activePage!;
+      final p2 = await outline.createPage(
+        title: 'Page Two',
+        contentMarkdown: '- [ ] Non-active task',
+        openAfter: false,
+      );
+      expect(p2, isNotNull);
+      // Make active page dirty with a new task.
+      outline.updateBlockText(0, '- [ ] Active dirty task');
+      expect(outline.hasUnsavedChanges, isTrue);
+
+      final tasks = await harvestEmbeddedTasksNative(workspace);
+      expect(tasks.any((t) => t.title == 'Active dirty task'), isTrue);
+      expect(tasks.any((t) => t.title == 'Non-active task'), isTrue);
+
+      final activeTask = tasks.firstWhere((t) => t.title == 'Active dirty task');
+      final ok = await toggleEmbeddedMarkdownTask(
+        workspace: workspace,
+        task: activeTask,
+      );
+      expect(ok, isTrue);
+      expect(outline.blocks.first.checked, isTrue);
+      expect(
+        repo.getOutlinePage(opened.document.id, p1.id).contentMarkdown,
+        contains('- [x] Active dirty task'),
+      );
     });
   });
 }

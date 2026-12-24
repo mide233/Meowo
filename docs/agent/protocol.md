@@ -33,7 +33,7 @@
 | 分类 | 错误码 |
 |---|---|
 | 协议/通用 | `bad_request`, `unknown_op`, `invalid_handle`, `internal_error`, `out_of_memory`, `cancelled` |
-| 工作区/存储 | `workspace_unavailable`, `workspace_read_only`, `storage_open_failed`, `storage_failed`, `storage_export_failed`, `target_directory_missing`, `target_exists`, `file_not_found`, `invalid_backup`, `unsupported_format` |
+| 工作区/存储 | `workspace_unavailable`, `workspace_read_only`, `storage_open_failed`, `storage_migration_failed`, `storage_failed`, `storage_export_failed`, `target_directory_missing`, `target_exists`, `file_not_found`, `invalid_backup`, `unsupported_format` |
 | 文档/结构 | `document_not_found`, `page_not_found`, `folder_not_found`, `folder_depth_limit`, `invalid_document_format`, `invalid_structure`, `invalid_order`, `page_limit`, `layer_limit` |
 | 资产/Blob | `asset_not_found`, `asset_in_use`, `asset_too_large`, `blob_not_downloaded` |
 | 书籍/MuPDF | `not_a_book`, `book_source_immutable`, `book_import_failed`, `book_password_required`, `book_password_invalid`, `book_search_failed`, `page_reader_failed`, `render_failed`, `export_pdf_failed` |

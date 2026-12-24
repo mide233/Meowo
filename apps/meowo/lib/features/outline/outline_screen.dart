@@ -96,7 +96,7 @@ class OutlineScreenState extends State<OutlineScreen> {
     super.initState();
     ctrl.addListener(_onChanged);
     if (widget.initialPageId != null && widget.initialPageId!.isNotEmpty) {
-      unawaited(ctrl.selectPage(widget.initialPageId!));
+      unawaited(ctrl.initialize(initialPageId: widget.initialPageId!));
     }
   }
 
@@ -332,7 +332,17 @@ class OutlineScreenState extends State<OutlineScreen> {
     );
     if (dest == null || !mounted) return;
     try {
-      await ctrl.flush();
+      final flushed = await ctrl.flush();
+      if (!flushed) {
+        await discardExportDestination(dest);
+        if (mounted) {
+          showPlainSnackBar(
+            context,
+            ctrl.saveError ?? (_zh ? '保存失败，已取消导出' : 'Save failed; export cancelled'),
+          );
+        }
+        return;
+      }
       ctrl.repository.exportMarkdown(
         ctrl.documentId,
         dest.filePath,
@@ -352,7 +362,16 @@ class OutlineScreenState extends State<OutlineScreen> {
     final dir = await getDirectoryPath();
     if (dir == null || !mounted) return;
     try {
-      await ctrl.flush();
+      final flushed = await ctrl.flush();
+      if (!flushed) {
+        if (mounted) {
+          showPlainSnackBar(
+            context,
+            ctrl.saveError ?? (_zh ? '保存失败，已取消导出' : 'Save failed; export cancelled'),
+          );
+        }
+        return;
+      }
       final res = ctrl.repository.exportOutlineMarkdownTree(
         ctrl.documentId,
         dir,
@@ -375,6 +394,16 @@ class OutlineScreenState extends State<OutlineScreen> {
     final dir = await getDirectoryPath();
     if (dir == null || !mounted) return;
     try {
+      final flushed = await ctrl.flush();
+      if (!flushed) {
+        if (mounted) {
+          showPlainSnackBar(
+            context,
+            ctrl.saveError ?? (_zh ? '保存失败，已取消导入' : 'Save failed; import cancelled'),
+          );
+        }
+        return;
+      }
       final res = ctrl.repository.importOutlineMarkdownTree(
         dir,
         documentId: ctrl.documentId,
@@ -744,12 +773,15 @@ class OutlineScreenState extends State<OutlineScreen> {
                   if (page != null) await ctrl.togglePinPage(page.id);
                 case 'tpl':
                   final messenger = ScaffoldMessenger.of(context);
-                  await ctrl.saveActivePageAsTemplate();
+                  final ok = await ctrl.saveActivePageAsTemplate();
                   if (mounted) {
                     messenger.showSnackBar(
                       SnackBar(
                         content: Text(
-                          zh ? '已保存为模板' : 'Saved as template',
+                          ok
+                              ? (zh ? '已保存为模板' : 'Saved as template')
+                              : (ctrl.saveError ??
+                                    (zh ? '保存失败，请重试' : 'Save failed, please retry')),
                         ),
                       ),
                     );
@@ -944,19 +976,16 @@ class OutlineScreenState extends State<OutlineScreen> {
       children: [
         GestureDetector(
           behavior: HitTestBehavior.translucent,
-          onTap: () {
-            ctrl.dismissOverlays();
-            if (!ctrl.readOnly && !ctrl.readMode && blocks.isNotEmpty) {
-              ctrl.focusBlock(blocks.last.id);
-            }
-          },
+          onTap: (ctrl.slashTrigger != null || ctrl.wikiTrigger != null)
+              ? ctrl.dismissOverlays
+              : null,
           child: Align(
             alignment: Alignment.topCenter,
             child: ConstrainedBox(
               constraints: BoxConstraints(maxWidth: maxW),
               child: ReorderableListView.builder(
                 scrollController: _scrollCtrl,
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
                 buildDefaultDragHandles: false,
                 onReorderItem: (oldIndex, newIndex) => ctrl.moveBlock(
                   oldIndex,
@@ -988,13 +1017,29 @@ class OutlineScreenState extends State<OutlineScreen> {
                     }
                   },
                 ),
-                footer: OutlineSubPagesStrip(
-                  childrenPages: ctrl.childPagesOf(page.id),
-                  zh: zh,
-                  readOnly: ctrl.readOnly,
-                  onOpenPage: (id) => unawaited(ctrl.selectPage(id)),
-                  onAddSubPage: () =>
-                      unawaited(ctrl.createPage(parentId: page.id)),
+                footer: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    OutlineSubPagesStrip(
+                      childrenPages: ctrl.childPagesOf(page.id),
+                      zh: zh,
+                      readOnly: ctrl.readOnly,
+                      onOpenPage: (id) => unawaited(ctrl.selectPage(id)),
+                      onAddSubPage: () =>
+                          unawaited(ctrl.createPage(parentId: page.id)),
+                    ),
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        ctrl.dismissOverlays();
+                        if (!ctrl.readOnly && !ctrl.readMode && blocks.isNotEmpty) {
+                          ctrl.focusBlock(blocks.last.id);
+                        }
+                      },
+                      child: const SizedBox(height: 120),
+                    ),
+                  ],
                 ),
                 itemCount: blocks.length,
                 itemBuilder: (context, i) {

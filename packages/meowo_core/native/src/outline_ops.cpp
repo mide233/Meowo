@@ -29,8 +29,62 @@ constexpr size_t kMaxOutlineIconBytes = 64;
 constexpr size_t kMaxOutlineCoverBytes = 4096;
 constexpr size_t kMaxOutlineMarkdownBytes = 2ull * 1024ull * 1024ull;
 constexpr int kMaxOutlineTreeImportDepth = 16;
+constexpr int kMaxOutlineTreeDepth = 256;
 constexpr size_t kMaxOutlineTreeImportFiles = 2000;
 constexpr std::string_view kBlobScheme = "meowo-blob://";
+
+bool path_within_root(const fs::path& candidate, const fs::path& root) {
+  std::error_code ec1;
+  std::error_code ec2;
+  const fs::path canon_root = fs::weakly_canonical(root, ec1);
+  const fs::path canon_cand = fs::weakly_canonical(candidate, ec2);
+  if (ec1 || ec2) return false;
+  auto r_it = canon_root.begin();
+  auto c_it = canon_cand.begin();
+  for (; r_it != canon_root.end(); ++r_it, ++c_it) {
+    if (c_it == canon_cand.end() || *r_it != *c_it) return false;
+  }
+  return true;
+}
+
+void ensure_real_dir_no_symlink(const fs::path& dir, const char* err_code) {
+  if (dir.empty()) return;
+  std::error_code ec;
+  const fs::file_status st = fs::symlink_status(dir, ec);
+  if (!ec && st.type() != fs::file_type::not_found) {
+    if (st.type() == fs::file_type::symlink ||
+        st.type() != fs::file_type::directory) {
+      throw CoreError("invalid_path",
+                      "Export directory cannot be a symlink or non-directory");
+    }
+    return;
+  }
+  const fs::path parent = dir.parent_path();
+  if (!parent.empty() && parent != dir) {
+    ensure_real_dir_no_symlink(parent, err_code);
+  }
+  ec.clear();
+  if (!fs::create_directory(dir, ec) && ec) {
+    const fs::file_status post = fs::symlink_status(dir, ec);
+    if (ec || post.type() != fs::file_type::directory) {
+      throw CoreError(err_code, "Unable to create directory");
+    }
+  }
+}
+
+bool has_symlink_along_relative_path(const fs::path& base_dir,
+                                     const fs::path& rel_path) {
+  fs::path probe = base_dir;
+  for (const auto& part : rel_path) {
+    const std::string s = part.string();
+    if (s.empty() || s == ".") continue;
+    probe /= part;
+    std::error_code ec;
+    const fs::file_status st = fs::symlink_status(probe, ec);
+    if (!ec && st.type() == fs::file_type::symlink) return true;
+  }
+  return false;
+}
 
 std::string fold_ascii_lower(std::string_view s) {
   std::string out(s);
@@ -65,7 +119,7 @@ void require_outline_document(Database& db, const std::string& doc_id,
 }
 
 std::string validate_outline_title(const std::string& raw) {
-  if (!is_valid_utf8(raw)) {
+  if (raw.find('\0') != std::string::npos || !is_valid_utf8(raw)) {
     throw CoreError("bad_request", "Invalid UTF-8 in outline page title");
   }
   std::string out = trim(raw);
@@ -76,7 +130,7 @@ std::string validate_outline_title(const std::string& raw) {
 }
 
 std::string validate_outline_icon(const std::string& raw) {
-  if (!is_valid_utf8(raw)) {
+  if (raw.find('\0') != std::string::npos || !is_valid_utf8(raw)) {
     throw CoreError("bad_request", "Invalid UTF-8 in outline page icon");
   }
   std::string out = trim(raw);
@@ -89,7 +143,8 @@ std::string validate_outline_icon(const std::string& raw) {
 std::optional<std::string> validate_outline_cover(
     const std::optional<std::string>& raw) {
   if (!raw || raw->empty()) return std::nullopt;
-  if (!is_valid_utf8(*raw) || raw->size() > kMaxOutlineCoverBytes) {
+  if (raw->find('\0') != std::string::npos || !is_valid_utf8(*raw) ||
+      raw->size() > kMaxOutlineCoverBytes) {
     throw CoreError("bad_request", "Invalid outline page coverJson");
   }
   const json parsed = json::parse(raw->begin(), raw->end(), nullptr, false);
@@ -100,7 +155,7 @@ std::optional<std::string> validate_outline_cover(
 }
 
 std::string validate_outline_markdown(const std::string& raw) {
-  if (!is_valid_utf8(raw)) {
+  if (raw.find('\0') != std::string::npos || !is_valid_utf8(raw)) {
     throw CoreError("bad_request", "Invalid UTF-8 in outline page content");
   }
   if (raw.size() > kMaxOutlineMarkdownBytes) {
@@ -169,6 +224,8 @@ bool is_hex64_lower(std::string_view sv) {
   return true;
 }
 
+}  // namespace
+
 void sync_outline_page_blobs(Database& db, const std::string& page_id,
                              const std::string& doc_id,
                              const std::string& markdown,
@@ -186,13 +243,23 @@ void sync_outline_page_blobs(Database& db, const std::string& page_id,
     if (sha_start + 64 <= markdown.size()) {
       const std::string_view cand(markdown.data() + sha_start, 64);
       if (is_hex64_lower(cand)) {
-        // Distinguish image vs attachment by inspecting nearby prefix.
-        const size_t lookback = (pos > 40) ? (pos - 40) : 0;
-        const std::string_view ctx(markdown.data() + lookback, pos - lookback);
-        const std::string bkind =
-            (ctx.find("[attachment:") != std::string_view::npos) ? "attachment"
-                                                                 : "image";
-        refs.emplace(std::string(cand), bkind);
+        // Distinguish image vs attachment by inspecting the enclosing link
+        // `[...](meowo-blob://...)` on the same line.
+        std::string bkind = "image";
+        if (pos >= 2 && markdown[pos - 1] == '(' && markdown[pos - 2] == ']') {
+          const size_t line_start = markdown.rfind('\n', pos - 2);
+          const size_t search_from =
+              (line_start == std::string::npos) ? 0 : line_start + 1;
+          const size_t bracket = markdown.rfind('[', pos - 2);
+          if (bracket != std::string::npos && bracket >= search_from) {
+            const std::string_view label(markdown.data() + bracket,
+                                         (pos - 2) - bracket + 1);
+            if (label.rfind("[attachment:", 0) == 0) {
+              bkind = "attachment";
+            }
+          }
+        }
+        refs.emplace(std::string(cand), std::move(bkind));
       }
     }
     pos = sha_start;
@@ -228,6 +295,23 @@ void sync_outline_page_blobs(Database& db, const std::string& page_id,
     ins.step_done();
   }
 }
+
+void recompute_outline_doc_page_count(Database& db, const std::string& doc_id) {
+  Statement cnt(
+      db,
+      "SELECT COUNT(*) FROM outline_pages "
+      "WHERE document_id = ? AND deleted_at IS NULL AND trashed_at IS NULL "
+      "  AND is_template = 0;");
+  cnt.bind_text_static(1, doc_id);
+  cnt.step_row();
+  const int64_t page_count = cnt.column_int64(0);
+  Statement upd(db, "UPDATE documents SET page_count = ? WHERE id = ?;");
+  upd.bind_int64(1, page_count);
+  upd.bind_text_static(2, doc_id);
+  upd.step_done();
+}
+
+namespace {
 
 void sync_outline_page_indexes(Database& db, const std::string& page_id,
                                const std::string& doc_id,
@@ -929,11 +1013,15 @@ json Workspace::duplicate_outline_page(const json& request) {
   Transaction tx(*db_);
   const int64_t now = now_ms();
 
+  std::unordered_set<std::string> visited;
   std::function<std::string(const std::string&, const std::optional<std::string>&,
-                            bool)>
+                            bool, int)>
       clone_node = [&](const std::string& src_id,
                        const std::optional<std::string>& dst_parent,
-                       bool is_root) -> std::string {
+                       bool is_root, int depth) -> std::string {
+    if (depth > kMaxOutlineTreeDepth || !visited.insert(src_id).second) {
+      return "";
+    }
     Statement q(
         *db_,
         "SELECT parent_id, title, icon, cover_json, content_markdown, "
@@ -997,13 +1085,13 @@ json Workspace::duplicate_outline_page(const json& request) {
       ch.bind_text_static(2, src_id);
       while (ch.step_row()) child_ids.push_back(ch.column_text(0));
       for (const auto& cid : child_ids) {
-        clone_node(cid, new_id, false);
+        clone_node(cid, new_id, false, depth + 1);
       }
     }
     return new_id;
   };
 
-  const std::string new_root_id = clone_node(page_id, std::nullopt, true);
+  const std::string new_root_id = clone_node(page_id, std::nullopt, true, 0);
   refresh_outline_doc_stats(*db_, sync_, doc_id, now);
   tx.commit();
   return load_outline_page_full(*db_, doc_id, new_root_id);
@@ -1308,13 +1396,11 @@ json Workspace::export_outline_markdown_tree(const json& request) {
   require_outline_document(*db_, doc_id);
 
   const fs::path target_dir(target_dir_str);
-  std::error_code ec;
-  const fs::file_status st = fs::symlink_status(target_dir, ec);
-  if (!ec && st.type() != fs::file_type::not_found &&
-      st.type() != fs::file_type::directory) {
-    throw CoreError("bad_request", "targetDir must be a directory");
+  if (path_within_root(target_dir, root_)) {
+    throw CoreError("invalid_path",
+                    "Cannot export inside workspace directory");
   }
-  ensure_directory(target_dir, "storage_export_failed");
+  ensure_real_dir_no_symlink(target_dir, "storage_export_failed");
 
   struct Node {
     std::string id;
@@ -1323,6 +1409,7 @@ json Workspace::export_outline_markdown_tree(const json& request) {
     std::string md;
   };
   std::vector<Node> nodes;
+  std::unordered_set<std::string> present_ids;
   std::unordered_map<std::string, std::vector<size_t>> children;
   {
     Statement stmt(
@@ -1334,10 +1421,18 @@ json Workspace::export_outline_markdown_tree(const json& request) {
         "ORDER BY sort_key ASC, created_at ASC, id ASC;");
     stmt.bind_text_static(1, doc_id);
     while (stmt.step_row()) {
-      const size_t idx = nodes.size();
-      nodes.push_back(Node{stmt.column_text(0), stmt.column_text(1),
+      const std::string id = stmt.column_text(0);
+      present_ids.insert(id);
+      nodes.push_back(Node{id, stmt.column_text(1),
                            stmt.column_text(2), stmt.column_text(3)});
-      children[nodes[idx].parent_id].push_back(idx);
+    }
+  }
+  for (size_t idx = 0; idx < nodes.size(); ++idx) {
+    const std::string& pid = nodes[idx].parent_id;
+    if (!pid.empty() && present_ids.count(pid)) {
+      children[pid].push_back(idx);
+    } else {
+      children[""].push_back(idx);
     }
   }
 
@@ -1355,20 +1450,21 @@ json Workspace::export_outline_markdown_tree(const json& request) {
     }
     const std::string fname = sha + ext_for_mime(rec->mime);
     const fs::path assets_dir = target_dir / "assets";
-    ensure_directory(assets_dir, "storage_export_failed");
+    ensure_real_dir_no_symlink(assets_dir, "storage_export_failed");
     const fs::path dst = assets_dir / fname;
-    if (!path_entry_exists(dst) || overwrite) {
-      blobs_.extract_to_file(*db_, sha, dst, overwrite);
-    }
+    blobs_.extract_to_file(*db_, sha, dst, overwrite);
     exported_blob_rel[sha] = "assets/" + fname;
     ++exported_blobs;
     return rel_prefix + "assets/" + fname;
   };
 
+  std::unordered_set<std::string> visited_export;
   std::function<void(const std::string&, const fs::path&, int)> write_level =
       [&](const std::string& parent_id, const fs::path& dir, int depth) {
+        if (depth > kMaxOutlineTreeDepth) return;
         auto it = children.find(parent_id);
         if (it == children.end()) return;
+        ensure_real_dir_no_symlink(dir, "storage_export_failed");
         std::unordered_set<std::string> used_names;
         const std::string rel_prefix = [&]() {
           std::string p;
@@ -1377,6 +1473,7 @@ json Workspace::export_outline_markdown_tree(const json& request) {
         }();
         for (size_t idx : it->second) {
           const Node& n = nodes[idx];
+          if (!visited_export.insert(n.id).second) continue;
           std::string base =
               sanitize_fs_name(n.title.empty() ? "Untitled" : n.title);
           std::string unique = base;
@@ -1428,6 +1525,15 @@ json Workspace::export_outline_markdown_tree(const json& request) {
       };
 
   write_level("", target_dir, 0);
+  // Emit any disconnected cycle nodes that were unreachable from roots.
+  for (size_t idx = 0; idx < nodes.size(); ++idx) {
+    if (!visited_export.count(nodes[idx].id)) {
+      children["__cycle_roots__"].push_back(idx);
+    }
+  }
+  if (children.count("__cycle_roots__")) {
+    write_level("__cycle_roots__", target_dir, 0);
+  }
   return json{
       {"targetDir", target_dir.string()},
       {"exportedPages", exported_pages},
@@ -1466,6 +1572,7 @@ json Workspace::import_outline_markdown_tree(const json& request) {
       optional_string_field(request, "title").value_or(
           source_dir.filename().empty() ? "Imported Outline"
                                         : source_dir.filename().string());
+  const std::string clean_doc_title = validate_outline_title(doc_title);
 
   Transaction tx(*db_);
   if (doc_id.empty()) {
@@ -1482,7 +1589,7 @@ json Workspace::import_outline_markdown_tree(const json& request) {
         "VALUES(?, ?, 'outline', ?, 0, NULL, ?, ?, ?, '{}', '{}', NULL, NULL, "
         "NULL, NULL, '', '', 0, 0, NULL, NULL, ?, ?, NULL);");
     ds.bind_text_static(1, doc_id);
-    ds.bind_text_static(2, sanitize_utf8(doc_title));
+    ds.bind_text_static(2, clean_doc_title);
     ds.bind_text_optional(3, clean_folder);
     ds.bind_int64(4, now);
     ds.bind_int64(5, now);
@@ -1490,7 +1597,8 @@ json Workspace::import_outline_markdown_tree(const json& request) {
     ds.bind_text_static(7, stamp.hlc);
     ds.bind_int64(8, stamp.local_seq);
     ds.step_done();
-    upsert_fts_row(*db_, "doc_meta", doc_id, doc_id, std::nullopt, doc_title);
+    upsert_fts_row(*db_, "doc_meta", doc_id, doc_id, std::nullopt,
+                   clean_doc_title);
     created_doc = true;
   }
 
@@ -1534,8 +1642,14 @@ json Workspace::import_outline_markdown_tree(const json& request) {
           url_part[0] == '#' || url_part[0] == '/';
       if (!is_external) {
         std::error_code lec;
-        const fs::path cand = fs::weakly_canonical(md_dir / url_part, lec);
-        bool inside = !lec;
+        const fs::path rel_p(url_part);
+        const bool has_symlink =
+            has_symlink_along_relative_path(md_dir, rel_p);
+        const fs::path raw_cand = md_dir / rel_p;
+        const fs::file_status raw_st = fs::symlink_status(raw_cand, lec);
+        const fs::path cand = fs::weakly_canonical(raw_cand, lec);
+        bool inside = !has_symlink && !lec &&
+                      raw_st.type() == fs::file_type::regular;
         if (inside) {
           auto r_it = canon_root.begin();
           auto c_it = cand.begin();
@@ -1546,8 +1660,7 @@ json Workspace::import_outline_markdown_tree(const json& request) {
             }
           }
         }
-        if (inside && fs::is_regular_file(cand, lec) &&
-            !fs::is_symlink(cand, lec)) {
+        if (inside) {
           const std::string key = cand.string();
           std::string sha;
           auto hit = local_file_to_sha.find(key);
@@ -1563,7 +1676,12 @@ json Workspace::import_outline_markdown_tree(const json& request) {
               sha = rec.sha256;
               local_file_to_sha[key] = sha;
               if (!rec.deduplicated) ++imported_blobs;
-            } catch (...) {
+            } catch (const CoreError& ce) {
+              const std::string& code = ce.code();
+              if (code != "asset_too_large" && code != "bad_request" &&
+                  code != "invalid_path" && code != "file_not_found") {
+                throw;
+              }
             }
           }
           if (!sha.empty()) {
@@ -1592,10 +1710,11 @@ json Workspace::import_outline_markdown_tree(const json& request) {
     const int64_t now = now_ms();
     const SyncStamp stamp = next_sync_stamp(*db_, sync_, now);
     const std::string clean_title = validate_outline_title(title);
-    const std::string clean_md =
-        md.size() > kMaxOutlineMarkdownBytes
-            ? truncate_utf8(md, kMaxOutlineMarkdownBytes)
-            : md;
+    if (md.size() > kMaxOutlineMarkdownBytes) {
+      throw CoreError("bad_request",
+                      "Imported markdown exceeds 2 MiB limit");
+    }
+    const std::string& clean_md = md;
     Statement ins(
         *db_,
         "INSERT INTO outline_pages(id, document_id, parent_id, sort_key, title, "

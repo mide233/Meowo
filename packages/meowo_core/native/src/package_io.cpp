@@ -916,11 +916,9 @@ json import_document_package(
         "INSERT INTO outline_pages(id, document_id, parent_id, sort_key, title, "
         "icon, cover_json, content_markdown, pinned, is_template, archived_at, "
         "trashed_at, created_at, updated_at, hlc, local_seq, deleted_at) "
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL);");
-    Statement ins_blob(
-        db,
-        "INSERT OR IGNORE INTO outline_page_blobs(page_id, document_id, "
-        "blob_sha256, kind) VALUES(?, ?, ?, ?);");
+        "VALUES(?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL);");
+    std::unordered_set<std::string> inserted_ids;
+    std::vector<std::pair<std::string, std::string>> pending_parents;
     for (const auto& op : pkg["outlinePages"]) {
       if (!op.is_object()) continue;
       const std::string old_id = op.value("id", "");
@@ -940,46 +938,33 @@ json import_document_package(
           (op.contains("coverJson") && op["coverJson"].is_string())
               ? std::optional<std::string>(op["coverJson"].get<std::string>())
               : std::nullopt;
+      std::string sk = op.value("sortKey", frac_index::initial());
+      if (sk.empty() || sk == "0") sk = frac_index::initial();
       ins.reset();
       ins.bind_text_static(1, new_pid);
       ins.bind_text_static(2, new_doc_id);
-      ins.bind_text_optional(3, new_parent);
-      ins.bind_text(4, op.value("sortKey", frac_index::initial()));
-      ins.bind_text_static(5, ptitle);
-      ins.bind_text(6, op.value("icon", ""));
-      ins.bind_text_optional(7, cov);
-      ins.bind_text_static(8, pmd);
-      ins.bind_int(9, op.value("pinned", false) ? 1 : 0);
-      ins.bind_int(10, is_tpl ? 1 : 0);
+      ins.bind_text_static(3, sk);
+      ins.bind_text_static(4, ptitle);
+      ins.bind_text(5, op.value("icon", ""));
+      ins.bind_text_optional(6, cov);
+      ins.bind_text_static(7, pmd);
+      ins.bind_int(8, op.value("pinned", false) ? 1 : 0);
+      ins.bind_int(9, is_tpl ? 1 : 0);
       if (op.contains("archivedAt") && op["archivedAt"].is_number_integer())
-        ins.bind_int64(11, op["archivedAt"].get<int64_t>());
+        ins.bind_int64(10, op["archivedAt"].get<int64_t>());
       else
-        ins.bind_null(11);
-      if (is_trashed) ins.bind_int64(12, op["trashedAt"].get<int64_t>());
-      else ins.bind_null(12);
-      ins.bind_int64(13, op.value("createdAt", now));
-      ins.bind_int64(14, op.value("updatedAt", now));
-      ins.bind_text_static(15, stamp.hlc);
-      ins.bind_int64(16, stamp.local_seq);
+        ins.bind_null(10);
+      if (is_trashed) ins.bind_int64(11, op["trashedAt"].get<int64_t>());
+      else ins.bind_null(11);
+      ins.bind_int64(12, op.value("createdAt", now));
+      ins.bind_int64(13, op.value("updatedAt", now));
+      ins.bind_text_static(14, stamp.hlc);
+      ins.bind_int64(15, stamp.local_seq);
       ins.step_done();
+      inserted_ids.insert(new_pid);
+      if (new_parent) pending_parents.emplace_back(new_pid, *new_parent);
 
-      // Re-link referenced blobs present in this package.
-      size_t pos = 0;
-      while ((pos = pmd.find("meowo-blob://", pos)) != std::string::npos) {
-        const size_t s = pos + 13;
-        if (s + 64 <= pmd.size()) {
-          const std::string sha = pmd.substr(s, 64);
-          if (Sha256::is_valid_hex(sha) && blobs.get_record(db, sha)) {
-            ins_blob.reset();
-            ins_blob.bind_text_static(1, new_pid);
-            ins_blob.bind_text_static(2, new_doc_id);
-            ins_blob.bind_text_static(3, sha);
-            ins_blob.bind_text_static(4, "image");
-            ins_blob.step_done();
-          }
-        }
-        pos = s;
-      }
+      sync_outline_page_blobs(db, new_pid, new_doc_id, pmd, cov);
       if (!is_tpl && !is_trashed) {
         ++outline_page_count;
         std::string comb = ptitle;
@@ -996,6 +981,30 @@ json import_document_package(
                                          new_doc_id, std::nullopt, pmd, now);
         }
       }
+    }
+    // Pass 2: link parent_id safely with cycle prevention.
+    std::unordered_map<std::string, std::string> assigned_parent;
+    Statement upd_parent(
+        db, "UPDATE outline_pages SET parent_id = ? WHERE id = ?;");
+    for (const auto& [child_id, parent_id] : pending_parents) {
+      if (parent_id == child_id || !inserted_ids.count(parent_id)) continue;
+      bool creates_cycle = false;
+      std::string cur = parent_id;
+      for (int steps = 0; steps < 256; ++steps) {
+        if (cur == child_id) {
+          creates_cycle = true;
+          break;
+        }
+        auto it = assigned_parent.find(cur);
+        if (it == assigned_parent.end()) break;
+        cur = it->second;
+      }
+      if (creates_cycle) continue;
+      upd_parent.reset();
+      upd_parent.bind_text_static(1, parent_id);
+      upd_parent.bind_text_static(2, child_id);
+      upd_parent.step_done();
+      assigned_parent[child_id] = parent_id;
     }
     Statement uc(db, "UPDATE documents SET page_count = ? WHERE id = ?;");
     uc.bind_int64(1, outline_page_count);

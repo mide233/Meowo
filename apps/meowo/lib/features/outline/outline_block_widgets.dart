@@ -55,6 +55,15 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
   int _lastVer = -1;
   bool _editingMath = false;
 
+  bool get _isComposing =>
+      _textCtrl.value.composing.isValid && !_textCtrl.value.composing.isCollapsed;
+
+  bool get _splitsOnEnter =>
+      widget.block.kind != OutlineBlockKind.code &&
+      widget.block.kind != OutlineBlockKind.math &&
+      widget.block.kind != OutlineBlockKind.callout &&
+      widget.block.kind != OutlineBlockKind.blockquote;
+
   @override
   void initState() {
     super.initState();
@@ -63,45 +72,78 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
     _focusNode = FocusNode(onKeyEvent: _handleKeyEvent);
     _focusNode.addListener(_onFocusChanged);
     _lastVer = widget.controller.bufferVersion;
+    _textCtrl.setFindHighlight(
+      widget.controller.findOpen ? widget.controller.findQuery : '',
+      isActiveBlock: widget.isActiveFind,
+    );
+    final pendingOff = widget.isFocused
+        ? widget.controller.consumePendingFocusOffset()
+        : -1;
+    _scheduleFocusIfNeeded(pendingOffset: pendingOff);
+  }
+
+  void _scheduleFocusIfNeeded({int pendingOffset = -1}) {
+    if (!widget.isFocused ||
+        _focusNode.hasFocus ||
+        !widget.block.isTextual ||
+        widget.controller.readMode ||
+        widget.controller.readOnly) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (!_focusNode.hasFocus) _focusNode.requestFocus();
+      if (pendingOffset >= 0 && !_isComposing) {
+        _textCtrl.selection = TextSelection.collapsed(
+          offset: pendingOffset.clamp(0, _textCtrl.text.length),
+        );
+      }
+    });
   }
 
   @override
   void didUpdateWidget(covariant OutlineBlockRow oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final pendingOff = widget.isFocused
+        ? widget.controller.consumePendingFocusOffset()
+        : -1;
     if (widget.controller.bufferVersion != _lastVer) {
       _lastVer = widget.controller.bufferVersion;
-      if (_textCtrl.text != widget.block.text) {
+      if (!_isComposing && _textCtrl.text != widget.block.text) {
+        final safeOff = pendingOff >= 0
+            ? pendingOff.clamp(0, widget.block.text.length)
+            : (_textCtrl.selection.isValid
+                  ? _textCtrl.selection.baseOffset.clamp(
+                      0,
+                      widget.block.text.length,
+                    )
+                  : widget.block.text.length);
         _textCtrl.value = TextEditingValue(
           text: widget.block.text,
-          selection: TextSelection.collapsed(
-            offset: widget.block.text.length,
-          ),
+          selection: TextSelection.collapsed(offset: safeOff),
+        );
+      } else if (pendingOff >= 0 &&
+          !_isComposing &&
+          _textCtrl.text == widget.block.text) {
+        _textCtrl.selection = TextSelection.collapsed(
+          offset: pendingOff.clamp(0, _textCtrl.text.length),
         );
       }
       if (_toggleBodyCtrl.text != widget.block.secondaryText) {
         _toggleBodyCtrl.text = widget.block.secondaryText;
       }
+    } else if (pendingOff >= 0 &&
+        !_isComposing &&
+        _textCtrl.text == widget.block.text) {
+      _textCtrl.selection = TextSelection.collapsed(
+        offset: pendingOff.clamp(0, _textCtrl.text.length),
+      );
     }
     _textCtrl.setFindHighlight(
       widget.controller.findOpen ? widget.controller.findQuery : '',
       isActiveBlock: widget.isActiveFind,
     );
-    if (widget.isFocused &&
-        !_focusNode.hasFocus &&
-        widget.block.isTextual &&
-        !widget.controller.readMode &&
-        !widget.controller.readOnly) {
-      final off = widget.controller.consumePendingFocusOffset();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        _focusNode.requestFocus();
-        if (off >= 0) {
-          _textCtrl.selection = TextSelection.collapsed(
-            offset: off.clamp(0, _textCtrl.text.length),
-          );
-        }
-      });
-    }
+    _scheduleFocusIfNeeded(pendingOffset: pendingOff);
   }
 
   void _onFocusChanged() {
@@ -115,6 +157,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (_isComposing) return KeyEventResult.ignored;
     final ctrl = widget.controller;
     final key = event.logicalKey;
     final shift = HardwareKeyboard.instance.isShiftPressed;
@@ -362,13 +405,43 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
         ),
         contentPadding: EdgeInsets.zero,
       ),
-      onChanged: (v) => widget.controller.updateBlockText(
-        widget.index,
-        v,
-        cursorOffset: _textCtrl.selection.isValid
-            ? _textCtrl.selection.baseOffset
-            : v.length,
-      ),
+      onChanged: (v) {
+        if (!_isComposing &&
+            _splitsOnEnter &&
+            widget.controller.slashTrigger == null &&
+            widget.controller.wikiTrigger == null &&
+            v.contains('\n')) {
+          final selBase = _textCtrl.selection.isValid
+              ? _textCtrl.selection.baseOffset
+              : v.length;
+          int nlIdx = -1;
+          if (selBase > 0 &&
+              selBase <= v.length &&
+              v.codeUnitAt(selBase - 1) == 0x0A) {
+            nlIdx = selBase - 1;
+          } else {
+            nlIdx = v.indexOf('\n');
+          }
+          final removeStart =
+              (nlIdx > 0 && v.codeUnitAt(nlIdx - 1) == 0x0D) ? nlIdx - 1 : nlIdx;
+          final withoutNl =
+              v.substring(0, removeStart) + v.substring(nlIdx + 1);
+          widget.controller.splitBlockAtWithText(
+            widget.index,
+            withoutNl,
+            removeStart,
+          );
+          return;
+        }
+        widget.controller.updateBlockText(
+          widget.index,
+          v,
+          cursorOffset: _textCtrl.selection.isValid
+              ? _textCtrl.selection.baseOffset
+              : v.length,
+          applyInputRules: !_isComposing,
+        );
+      },
     );
   }
 

@@ -6,6 +6,7 @@ import '../../core/models.dart';
 import '../../data/save_batch.dart';
 import '../editor/editor_controller.dart';
 import '../editor/markdown_text.dart';
+import '../outline/outline_markdown_codec.dart';
 
 /// Origin of a Markdown `- [ ]` / `- [x]` task harvested across the workspace.
 enum EmbeddedTaskSourceKind { canvasCard, outlinePage, memoBasic, memoDetail }
@@ -253,6 +254,41 @@ List<EmbeddedMarkdownTask> harvestWorkspaceEmbeddedTasks({
 
     final docTitle = doc.title.trim();
     final openTab = openTabByDocId[doc.id];
+    if (doc.kind == DocumentKind.outline) {
+      final outlineCtrl = openTab?.outlineController;
+      try {
+        final pages = workspace.repository.listOutlinePages(doc.id);
+        final activePageId = outlineCtrl?.activePage?.id;
+        for (final p in pages.take(maxPagesPerDoc)) {
+          if (out.length >= maxTasks) break;
+          final md = (outlineCtrl != null && activePageId == p.id)
+              ? serializeOutlineBlocks(outlineCtrl.blocks)
+              : workspace.repository.getOutlinePage(doc.id, p.id).contentMarkdown;
+          if (!md.contains('[')) continue;
+          final label = p.title.trim().isNotEmpty
+              ? '$docTitle · ${p.title.trim()}'
+              : docTitle;
+          for (final t in extractIndexedMarkdownTasks(md)) {
+            if (out.length >= maxTasks) break;
+            out.add(
+              EmbeddedMarkdownTask(
+                key: 'outline:${doc.id}:${p.id}:${t.taskIndex}',
+                sourceKind: EmbeddedTaskSourceKind.outlinePage,
+                title: t.text,
+                completed: t.completed,
+                taskIndex: t.taskIndex,
+                sourceTitle: label,
+                updatedAt: p.updatedAt,
+                documentId: doc.id,
+                documentKind: DocumentKind.outline,
+                pageId: p.id,
+              ),
+            );
+          }
+        }
+      } catch (_) {}
+      continue;
+    }
     if (openTab != null) {
       final activePage = openTab.page;
       final activeIdx = openTab.pageIndex;
@@ -411,10 +447,13 @@ Future<List<EmbeddedMarkdownTask>> harvestEmbeddedTasksNative(
     for (final tab in workspace.tabs)
       if (!tab.isDisposed) tab.documentId: tab,
   };
-  final dirtyDocIds = <String>{
+  final dirtyCanvasDocIds = <String>{
     for (final entry in openTabByDocId.entries)
-      if (entry.value.hasUnsavedChanges) entry.key,
+      if (entry.value.kind != DocumentKind.outline &&
+          entry.value.hasUnsavedChanges)
+        entry.key,
   };
+  final dirtyOutlinePageKeys = <String>{};
   final docKindById = <String, DocumentKind>{
     for (final doc in workspace.allActiveDocuments) doc.id: doc.kind,
     for (final entry in openTabByDocId.entries) entry.key: entry.value.kind,
@@ -426,8 +465,40 @@ Future<List<EmbeddedMarkdownTask>> harvestEmbeddedTasksNative(
 
   final out = <EmbeddedMarkdownTask>[];
 
-  // 1. Overlay live unsaved open tabs first.
-  for (final docId in dirtyDocIds) {
+  // 1a. Overlay live unsaved active Outline pages (other pages stay from DB).
+  for (final entry in openTabByDocId.entries) {
+    final tab = entry.value;
+    final outline = tab.outlineController;
+    if (tab.isDisposed || outline == null || outline.isDisposed) continue;
+    final activePage = outline.activePage;
+    if (!outline.hasUnsavedChanges || activePage == null) continue;
+    dirtyOutlinePageKeys.add('${entry.key}:${activePage.id}');
+    final docTitle = tab.meta.title.trim();
+    final pageTitle = activePage.title.trim();
+    final label = pageTitle.isNotEmpty ? '$docTitle · $pageTitle' : docTitle;
+    final md = serializeOutlineBlocks(outline.blocks);
+    for (final t in extractIndexedMarkdownTasks(md)) {
+      if (out.length >= limit) break;
+      if (!includeCompleted && t.completed) continue;
+      out.add(
+        EmbeddedMarkdownTask(
+          key: 'outline:${entry.key}:${activePage.id}:${t.taskIndex}',
+          sourceKind: EmbeddedTaskSourceKind.outlinePage,
+          title: t.text,
+          completed: t.completed,
+          taskIndex: t.taskIndex,
+          sourceTitle: label,
+          updatedAt: activePage.summary.updatedAt,
+          documentId: entry.key,
+          documentKind: DocumentKind.outline,
+          pageId: activePage.id,
+        ),
+      );
+    }
+  }
+
+  // 1b. Overlay live unsaved open canvas/book tabs.
+  for (final docId in dirtyCanvasDocIds) {
     final tab = openTabByDocId[docId];
     if (tab == null || tab.isDisposed) continue;
     final docTitle = tab.meta.title.trim();
@@ -514,7 +585,7 @@ Future<List<EmbeddedMarkdownTask>> harvestEmbeddedTasksNative(
     }
 
     final docId = readNullableString(row['documentId']);
-    if (docId == null || docId.isEmpty || dirtyDocIds.contains(docId)) continue;
+    if (docId == null || docId.isEmpty) continue;
     final pageIndex = row['pageIndex'] is num
         ? (row['pageIndex'] as num).toInt()
         : null;
@@ -522,6 +593,7 @@ Future<List<EmbeddedMarkdownTask>> harvestEmbeddedTasksNative(
     final docKind = docKindById[docId] ?? DocumentKind.paged;
 
     if (rawSourceKind == 'outline_page') {
+      if (dirtyOutlinePageKeys.contains('$docId:$sourceId')) continue;
       final opTitle = readString(row['outlinePageTitle']).trim();
       final label = opTitle.isNotEmpty ? '$docTitle · $opTitle' : docTitle;
       out.add(
@@ -540,6 +612,8 @@ Future<List<EmbeddedMarkdownTask>> harvestEmbeddedTasksNative(
       );
       continue;
     }
+
+    if (dirtyCanvasDocIds.contains(docId)) continue;
 
     if (rawSourceKind == 'element_text') {
       final openTab = openTabByDocId[docId];
@@ -648,9 +722,32 @@ Future<bool> toggleEmbeddedMarkdownTask({
 
   if (task.sourceKind == EmbeddedTaskSourceKind.outlinePage) {
     if (pageId == null || pageId.isEmpty) return false;
+    EditorController? openTab;
+    for (final tab in workspace.tabs) {
+      if (!tab.isDisposed && tab.documentId == docId) {
+        openTab = tab;
+        break;
+      }
+    }
+    final outlineCtrl = openTab?.outlineController;
+    if (outlineCtrl != null && !outlineCtrl.isDisposed) {
+      final ok = await outlineCtrl.toggleTaskByIndex(
+        pageId: pageId,
+        taskIndex: task.taskIndex,
+        expectedCompleted: task.completed,
+        expectedText: task.title,
+      );
+      if (ok) cache?.invalidateDoc(docId);
+      return ok;
+    }
     final page = workspace.repository.getOutlinePage(docId, pageId);
-    final toggled = toggleMarkdownTaskAt(page.contentMarkdown, task.taskIndex);
-    if (toggled == page.contentMarkdown) return false;
+    final toggled = toggleVerifiedMarkdownTaskAt(
+      page.contentMarkdown,
+      task.taskIndex,
+      expectedCompleted: task.completed,
+      expectedText: task.title,
+    );
+    if (toggled == null) return false;
     workspace.repository.updateOutlinePage(
       docId,
       pageId,
@@ -770,6 +867,12 @@ Future<bool> openEmbeddedTaskSource({
   if (!ok) return false;
   final active = workspace.activeTab;
   if (active != null && !active.isDisposed && active.documentId == task.documentId) {
+    if (task.sourceKind == EmbeddedTaskSourceKind.outlinePage &&
+        task.pageId != null &&
+        task.pageId!.isNotEmpty) {
+      await active.outlineController?.selectPage(task.pageId!);
+      return true;
+    }
     if (task.elementId != null) {
       final el = active.page?.elementById(task.elementId!);
       if (el != null) {

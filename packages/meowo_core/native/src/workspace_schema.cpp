@@ -690,6 +690,11 @@ CREATE INDEX embedded_tasks_open_idx ON embedded_tasks(completed, updated_at DES
     rebuild_all_derived_indexes(db);
     db.pragma("PRAGMA user_version = " + std::to_string(kWorkspaceSchemaVNext) +
               ";");
+    Statement fk(db, "PRAGMA foreign_key_check;");
+    if (fk.step_row()) {
+      throw CoreError("storage_migration_failed",
+                      "Foreign key check failed after v4->v5 migration");
+    }
     tx.commit();
   } catch (...) {
     try {
@@ -699,11 +704,6 @@ CREATE INDEX embedded_tasks_open_idx ON embedded_tasks(completed, updated_at DES
     throw;
   }
   db.exec("PRAGMA foreign_keys = ON;");
-  Statement fk(db, "PRAGMA foreign_key_check;");
-  if (fk.step_row()) {
-    throw CoreError("storage_migration_failed",
-                    "Foreign key check failed after v4->v5 migration");
-  }
 }
 
 bool pages_has_title_column(Database& db) {

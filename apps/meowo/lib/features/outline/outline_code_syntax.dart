@@ -327,11 +327,43 @@ class _CodeEditingController extends TextEditingController {
     required bool withComposing,
   }) {
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final base = style ?? const TextStyle(fontFamily: 'monospace', fontSize: 13.5);
+    final raw = text;
+    final composingValid =
+        withComposing && value.composing.isValid && !value.composing.isCollapsed;
+    if (composingValid && raw.isNotEmpty) {
+      final cStart = value.composing.start.clamp(0, raw.length);
+      final cEnd = value.composing.end.clamp(cStart, raw.length);
+      return TextSpan(
+        style: base,
+        children: [
+          if (cStart > 0)
+            OutlineCodeSyntax.highlight(
+              raw.substring(0, cStart),
+              language,
+              dark: dark,
+              baseStyle: base,
+            ),
+          if (cEnd > cStart)
+            TextSpan(
+              text: raw.substring(cStart, cEnd),
+              style: base.copyWith(decoration: TextDecoration.underline),
+            ),
+          if (cEnd < raw.length)
+            OutlineCodeSyntax.highlight(
+              raw.substring(cEnd),
+              language,
+              dark: dark,
+              baseStyle: base,
+            ),
+        ],
+      );
+    }
     return OutlineCodeSyntax.highlight(
-      text,
+      raw,
       language,
       dark: dark,
-      baseStyle: style ?? const TextStyle(fontFamily: 'monospace', fontSize: 13.5),
+      baseStyle: base,
     );
   }
 }

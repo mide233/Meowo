@@ -47,6 +47,51 @@ class OutlineTextEditingController extends TextEditingController {
     if (raw.isEmpty) return TextSpan(style: base, text: '');
 
     final children = <InlineSpan>[];
+    final composingValid =
+        withComposing && value.composing.isValid && !value.composing.isCollapsed;
+    if (composingValid) {
+      final cStart = value.composing.start.clamp(0, raw.length);
+      final cEnd = value.composing.end.clamp(cStart, raw.length);
+      if (cStart > 0) {
+        _appendStyledRange(
+          children,
+          raw.substring(0, cStart),
+          base,
+          markerStyle,
+          scheme,
+        );
+      }
+      if (cEnd > cStart) {
+        children.add(
+          TextSpan(
+            text: raw.substring(cStart, cEnd),
+            style: base.copyWith(decoration: TextDecoration.underline),
+          ),
+        );
+      }
+      if (cEnd < raw.length) {
+        _appendStyledRange(
+          children,
+          raw.substring(cEnd),
+          base,
+          markerStyle,
+          scheme,
+        );
+      }
+      return TextSpan(style: base, children: children);
+    }
+
+    _appendStyledRange(children, raw, base, markerStyle, scheme);
+    return TextSpan(style: base, children: children);
+  }
+
+  void _appendStyledRange(
+    List<InlineSpan> children,
+    String raw,
+    TextStyle base,
+    TextStyle markerStyle,
+    ColorScheme scheme,
+  ) {
     var cursor = 0;
 
     void appendPlain(String slice) {
@@ -185,7 +230,6 @@ class OutlineTextEditingController extends TextEditingController {
     if (cursor < raw.length) {
       appendPlain(raw.substring(cursor));
     }
-    return TextSpan(style: base, children: children);
   }
 }
 
