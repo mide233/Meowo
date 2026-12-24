@@ -744,7 +744,7 @@ void main() {
     expect(workspace.snippetsActive, isTrue);
     expect(snippetFinder, findsOneWidget);
 
-    await tester.tap(find.byTooltip(l10n.clearSelection));
+    await tester.tap(find.byTooltip(l10n.searchClear));
     await tester.pumpAndSettle();
     expect(workspace.query, '');
     expect(workspace.snippetsActive, isFalse);

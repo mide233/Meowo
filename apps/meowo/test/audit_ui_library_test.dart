@@ -45,7 +45,7 @@ void main() {
     await tester.pumpAndSettle();
     final field = tester.widget<TextField>(find.byType(TextField).first);
     expect(field.controller?.text, 'Alpha');
-    expect(find.byTooltip(l10n.clearSelection), findsOneWidget);
+    expect(find.byTooltip(l10n.searchClear), findsOneWidget);
     expect(harness.workspace.documents.map((d) => d.title), ['Alpha']);
   });
 
