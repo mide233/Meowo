@@ -379,12 +379,16 @@ extension _LibraryScreenActions on LibraryScreenState {
             unawaited(_createDialog(DocumentKind.paged));
           case 'infinite':
             unawaited(_createDialog(DocumentKind.infinite));
+          case 'outline':
+            unawaited(_createDialog(DocumentKind.outline));
           case 'import_pdf':
             unawaited(_guard(() => _pickAndImport(ImportKind.pdf)));
           case 'import_epub':
             unawaited(_guard(() => _pickAndImport(ImportKind.epub)));
           case 'import_md':
             unawaited(_guard(() => _pickAndImport(ImportKind.markdown)));
+          case 'import_md_tree':
+            unawaited(_guard(_importMarkdownFolder));
           case 'import_meowo':
             unawaited(_guard(() => _pickAndImport(ImportKind.meowo)));
         }
@@ -402,6 +406,13 @@ extension _LibraryScreenActions on LibraryScreenState {
           child: MeowoMenuRow(
             icon: Icons.open_with,
             label: l10n.newInfinite,
+          ),
+        ),
+        PopupMenuItem(
+          value: 'outline',
+          child: MeowoMenuRow(
+            icon: Icons.account_tree_outlined,
+            label: l10n.newOutline,
           ),
         ),
         if (!workspace.importing) ...[
@@ -425,6 +436,13 @@ extension _LibraryScreenActions on LibraryScreenState {
             child: MeowoMenuRow(
               icon: Icons.code,
               label: l10n.importMarkdown,
+            ),
+          ),
+          PopupMenuItem(
+            value: 'import_md_tree',
+            child: MeowoMenuRow(
+              icon: Icons.drive_folder_upload_outlined,
+              label: l10n.importMarkdownFolder,
             ),
           ),
           PopupMenuItem(
@@ -779,7 +797,9 @@ extension _LibraryScreenActions on LibraryScreenState {
     final spec = isPhone
         ? await showMeowoAdaptiveSheet<_NewDocumentSpec>(
             context: context,
-            initialChildSize: kind == DocumentKind.paged ? 0.84 : 0.72,
+            initialChildSize: kind == DocumentKind.paged
+                ? 0.84
+                : (kind == DocumentKind.outline ? 0.48 : 0.72),
             minChildSize: 0.36,
             maxChildSize: 0.94,
             builder: (sheetContext, scrollController) => _CreateDocumentDialog(
@@ -795,9 +815,12 @@ extension _LibraryScreenActions on LibraryScreenState {
     await _guard(() async {
       await workspace.createDocument(
         title: spec.title.isEmpty
-            ? (kind == DocumentKind.paged
-                  ? l10n.documentTitleDefaultPaged
-                  : l10n.documentTitleDefaultInfinite)
+            ? switch (kind) {
+                DocumentKind.paged => l10n.documentTitleDefaultPaged,
+                DocumentKind.infinite => l10n.documentTitleDefaultInfinite,
+                DocumentKind.outline => l10n.documentTitleDefaultOutline,
+                DocumentKind.book => l10n.documentTitleDefaultPaged,
+              }
             : spec.title,
         kind: kind,
         paperPreset: spec.preset,
@@ -806,6 +829,19 @@ extension _LibraryScreenActions on LibraryScreenState {
         folderId: workspace.selectedFolderId,
       );
     });
+  }
+
+  Future<void> _importMarkdownFolder() async {
+    if (workspace.readOnly || workspace.importing) return;
+    final dir = await getDirectoryPath();
+    if (dir == null || !mounted) return;
+    final res = workspace.repository.importOutlineMarkdownTree(
+      dir,
+      folderId: workspace.selectedFolderId,
+    );
+    await workspace.refresh(reloadFolders: false, reloadReadingProgress: false);
+    if (!mounted) return;
+    await workspace.openDocument(res.document.id);
   }
 
   Future<void> _pickAndImport(ImportKind kind) async {

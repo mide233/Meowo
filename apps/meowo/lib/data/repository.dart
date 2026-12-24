@@ -1603,12 +1603,15 @@ class MeowoRepository {
   DocumentBacklinks listDocumentBacklinks(
     String documentId, {
     int? pageIndex,
+    String? pageTitle,
     int limit = 50,
     int? nowMs,
   }) {
     final result = _call('list_document_backlinks', {
       'documentId': documentId,
       'pageIndex': ?pageIndex,
+      if (pageTitle != null && pageTitle.trim().isNotEmpty)
+        'pageTitle': pageTitle.trim(),
       'limit': limit,
       'nowMs': ?nowMs,
     });
@@ -1619,17 +1622,233 @@ class MeowoRepository {
   Future<DocumentBacklinks> listDocumentBacklinksAsync(
     String documentId, {
     int? pageIndex,
+    String? pageTitle,
     int limit = 50,
     int? nowMs,
   }) async {
     final result = await _worker('list_document_backlinks', {
       'documentId': documentId,
       'pageIndex': ?pageIndex,
+      if (pageTitle != null && pageTitle.trim().isNotEmpty)
+        'pageTitle': pageTitle.trim(),
       'limit': limit,
       'nowMs': ?nowMs,
     });
     return DocumentBacklinks.fromJson(result);
   }
+
+  // ---------------------------------------------------------------------------
+  // Outline Wiki Notebook APIs
+  // ---------------------------------------------------------------------------
+
+  List<OutlinePageSummary> listOutlinePages(
+    String documentId, {
+    bool includeTrashed = false,
+    bool includeArchived = false,
+    bool includeTemplates = false,
+  }) {
+    final result = _call('list_outline_pages', {
+      'documentId': documentId,
+      'includeTrashed': includeTrashed,
+      'includeArchived': includeArchived,
+      'includeTemplates': includeTemplates,
+    });
+    return List.unmodifiable(
+      asList(result['items']).map((e) => OutlinePageSummary.fromJson(asMap(e))),
+    );
+  }
+
+  Future<List<OutlinePageSummary>> listOutlinePagesAsync(
+    String documentId, {
+    bool includeTrashed = false,
+    bool includeArchived = false,
+    bool includeTemplates = false,
+  }) async {
+    final result = await _worker('list_outline_pages', {
+      'documentId': documentId,
+      'includeTrashed': includeTrashed,
+      'includeArchived': includeArchived,
+      'includeTemplates': includeTemplates,
+    });
+    return List.unmodifiable(
+      asList(result['items']).map((e) => OutlinePageSummary.fromJson(asMap(e))),
+    );
+  }
+
+  OutlinePage getOutlinePage(String documentId, String pageId) =>
+      OutlinePage.fromJson(
+        _call('get_outline_page', {
+          'documentId': documentId,
+          'pageId': pageId,
+        }),
+      );
+
+  Future<OutlinePage> getOutlinePageAsync(
+    String documentId,
+    String pageId,
+  ) async => OutlinePage.fromJson(
+    await _worker('get_outline_page', {
+      'documentId': documentId,
+      'pageId': pageId,
+    }),
+  );
+
+  OutlinePage createOutlinePage(
+    String documentId, {
+    String? parentId,
+    String title = '',
+    String icon = '',
+    String? coverJson,
+    String contentMarkdown = '',
+    bool isTemplate = false,
+    bool pinned = false,
+    String? afterPageId,
+  }) => OutlinePage.fromJson(
+    _call('create_outline_page', {
+      'documentId': documentId,
+      if (parentId != null && parentId.isNotEmpty) 'parentId': parentId,
+      'title': title,
+      'icon': icon,
+      'coverJson': ?coverJson,
+      'contentMarkdown': contentMarkdown,
+      'isTemplate': isTemplate,
+      'pinned': pinned,
+      if (afterPageId != null && afterPageId.isNotEmpty)
+        'afterPageId': afterPageId,
+    }),
+  );
+
+  ({int updatedAt, int wordCount, String excerpt}) updateOutlinePage(
+    String documentId,
+    String pageId, {
+    String? title,
+    String? icon,
+    String? coverJson,
+    bool clearCover = false,
+    String? contentMarkdown,
+    bool? pinned,
+    bool? isTemplate,
+  }) {
+    final result = _call('update_outline_page', {
+      'documentId': documentId,
+      'pageId': pageId,
+      'title': ?title,
+      'icon': ?icon,
+      if (clearCover) 'coverJson': null else 'coverJson': ?coverJson,
+      'contentMarkdown': ?contentMarkdown,
+      'pinned': ?pinned,
+      'isTemplate': ?isTemplate,
+    });
+    return (
+      updatedAt: readInt(result['updatedAt']),
+      wordCount: readInt(result['wordCount']),
+      excerpt: readString(result['excerpt']),
+    );
+  }
+
+  ({String? parentId, String sortKey, int updatedAt}) moveOutlinePage(
+    String documentId,
+    String pageId, {
+    String? newParentId,
+    String? beforePageId,
+    String? afterPageId,
+  }) {
+    final result = _call('move_outline_page', {
+      'documentId': documentId,
+      'pageId': pageId,
+      'newParentId': newParentId,
+      if (beforePageId != null && beforePageId.isNotEmpty)
+        'beforePageId': beforePageId,
+      if (afterPageId != null && afterPageId.isNotEmpty)
+        'afterPageId': afterPageId,
+    });
+    return (
+      parentId: readNullableString(result['parentId']),
+      sortKey: readString(result['sortKey'], 'V'),
+      updatedAt: readInt(result['updatedAt']),
+    );
+  }
+
+  OutlinePage duplicateOutlinePage(
+    String documentId,
+    String pageId, {
+    bool includeChildren = true,
+  }) => OutlinePage.fromJson(
+    _call('duplicate_outline_page', {
+      'documentId': documentId,
+      'pageId': pageId,
+      'includeChildren': includeChildren,
+    }),
+  );
+
+  void trashOutlinePage(String documentId, String pageId) {
+    _call('trash_outline_page', {'documentId': documentId, 'pageId': pageId});
+  }
+
+  void restoreOutlinePage(String documentId, String pageId) {
+    _call('restore_outline_page', {
+      'documentId': documentId,
+      'pageId': pageId,
+    });
+  }
+
+  void purgeOutlinePage(String documentId, String pageId) {
+    _call('purge_outline_page', {'documentId': documentId, 'pageId': pageId});
+  }
+
+  int? archiveOutlinePage(
+    String documentId,
+    String pageId, {
+    required bool archived,
+  }) {
+    final result = _call('archive_outline_page', {
+      'documentId': documentId,
+      'pageId': pageId,
+      'archived': archived,
+    });
+    return readNullableInt(result['archivedAt']);
+  }
+
+  Future<List<OutlineSearchHit>> searchOutlinePagesAsync(
+    String documentId,
+    String query, {
+    int limit = 50,
+  }) async {
+    final result = await _worker('search_outline_pages', {
+      'documentId': documentId,
+      'query': query,
+      'limit': limit,
+    });
+    return List.unmodifiable(
+      asList(result['items']).map((e) => OutlineSearchHit.fromJson(asMap(e))),
+    );
+  }
+
+  OutlineExportTreeResult exportOutlineMarkdownTree(
+    String documentId,
+    String targetDir, {
+    bool overwrite = false,
+  }) => OutlineExportTreeResult.fromJson(
+    _call('export_outline_markdown_tree', {
+      'documentId': documentId,
+      'targetDir': targetDir,
+      'overwrite': overwrite,
+    }),
+  );
+
+  OutlineImportTreeResult importOutlineMarkdownTree(
+    String sourceDir, {
+    String? documentId,
+    String? folderId,
+    String? title,
+  }) => OutlineImportTreeResult.fromJson(
+    _call('import_outline_markdown_tree', {
+      'sourceDir': sourceDir,
+      if (documentId != null && documentId.isNotEmpty) 'documentId': documentId,
+      if (folderId != null && folderId.isNotEmpty) 'folderId': folderId,
+      if (title != null && title.isNotEmpty) 'title': title,
+    }),
+  );
 
   WorkspaceHealthModel getWorkspaceHealth() =>
       WorkspaceHealthModel.fromJson(_call('get_workspace_health'));

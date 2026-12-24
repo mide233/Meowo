@@ -805,6 +805,7 @@ class _FakeRepository implements MeowoRepository {
   DocumentBacklinks listDocumentBacklinks(
     String documentId, {
     int? pageIndex,
+    String? pageTitle,
     int limit = 50,
     int? nowMs,
   }) =>
@@ -814,10 +815,115 @@ class _FakeRepository implements MeowoRepository {
   Future<DocumentBacklinks> listDocumentBacklinksAsync(
     String documentId, {
     int? pageIndex,
+    String? pageTitle,
     int limit = 50,
     int? nowMs,
   }) async =>
       DocumentBacklinks.empty;
+
+  @override
+  List<OutlinePageSummary> listOutlinePages(
+    String documentId, {
+    bool includeTrashed = false,
+    bool includeArchived = false,
+    bool includeTemplates = false,
+  }) => const [];
+
+  @override
+  Future<List<OutlinePageSummary>> listOutlinePagesAsync(
+    String documentId, {
+    bool includeTrashed = false,
+    bool includeArchived = false,
+    bool includeTemplates = false,
+  }) async => const [];
+
+  @override
+  OutlinePage getOutlinePage(String documentId, String pageId) =>
+      throw UnimplementedError();
+
+  @override
+  Future<OutlinePage> getOutlinePageAsync(String documentId, String pageId) =>
+      throw UnimplementedError();
+
+  @override
+  OutlinePage createOutlinePage(
+    String documentId, {
+    String? parentId,
+    String title = '',
+    String icon = '',
+    String? coverJson,
+    String contentMarkdown = '',
+    bool isTemplate = false,
+    bool pinned = false,
+    String? afterPageId,
+  }) => throw UnimplementedError();
+
+  @override
+  ({int updatedAt, int wordCount, String excerpt}) updateOutlinePage(
+    String documentId,
+    String pageId, {
+    String? title,
+    String? icon,
+    String? coverJson,
+    bool clearCover = false,
+    String? contentMarkdown,
+    bool? pinned,
+    bool? isTemplate,
+  }) => throw UnimplementedError();
+
+  @override
+  ({String? parentId, String sortKey, int updatedAt}) moveOutlinePage(
+    String documentId,
+    String pageId, {
+    String? newParentId,
+    String? beforePageId,
+    String? afterPageId,
+  }) => throw UnimplementedError();
+
+  @override
+  OutlinePage duplicateOutlinePage(
+    String documentId,
+    String pageId, {
+    bool includeChildren = true,
+  }) => throw UnimplementedError();
+
+  @override
+  void trashOutlinePage(String documentId, String pageId) {}
+
+  @override
+  void restoreOutlinePage(String documentId, String pageId) {}
+
+  @override
+  void purgeOutlinePage(String documentId, String pageId) {}
+
+  @override
+  int? archiveOutlinePage(
+    String documentId,
+    String pageId, {
+    required bool archived,
+  }) => null;
+
+  @override
+  Future<List<OutlineSearchHit>> searchOutlinePagesAsync(
+    String documentId,
+    String query, {
+    int limit = 50,
+  }) async => const [];
+
+  @override
+  OutlineExportTreeResult exportOutlineMarkdownTree(
+    String documentId,
+    String targetDir, {
+    bool overwrite = false,
+  }) => throw UnimplementedError();
+
+  @override
+  OutlineImportTreeResult importOutlineMarkdownTree(
+    String sourceDir, {
+    String? documentId,
+    String? folderId,
+    String? title,
+  }) => throw UnimplementedError();
 
   @override
   WorkspaceHealthModel getWorkspaceHealth() => const WorkspaceHealthModel(

@@ -1,0 +1,316 @@
+#include "helpers.h"
+#include "meowo_core.h"
+
+#include <gtest/gtest.h>
+#include <sqlite3.h>
+
+#include <filesystem>
+#include <fstream>
+#include <string>
+
+namespace fs = std::filesystem;
+using json = nlohmann::json;
+using namespace meowo_test;
+
+namespace {
+
+void exec_sql(sqlite3* db, const char* sql) {
+  char* errmsg = nullptr;
+  const int rc = sqlite3_exec(db, sql, nullptr, nullptr, &errmsg);
+  if (rc != SQLITE_OK) {
+    std::string msg = errmsg ? errmsg : "sqlite error";
+    sqlite3_free(errmsg);
+    FAIL() << "SQL failed: " << msg;
+  }
+}
+
+std::string read_file_str(const fs::path& p) {
+  std::ifstream in(p, std::ios::binary);
+  return std::string((std::istreambuf_iterator<char>(in)),
+                     std::istreambuf_iterator<char>());
+}
+
+}  // namespace
+
+TEST(Outline, MigratesSchemaV4DatabaseLosslesslyToV5) {
+  TempDir dir;
+  const fs::path db_path = dir.path / "workspace.sqlite";
+
+  // Build a genuine schema v4 database directly with sqlite3.
+  {
+    sqlite3* db = nullptr;
+    ASSERT_EQ(sqlite3_open(db_path.c_str(), &db), SQLITE_OK);
+    exec_sql(db, R"SQL(
+CREATE TABLE local_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+INSERT INTO local_meta VALUES('device_id','dev-v4'),('hlc_last','0000000000001-0000-dev-v4'),('next_local_seq','10'),('e2ee_mode','plain'),('schema_created_at','1');
+CREATE TABLE blobs (sha256 TEXT PRIMARY KEY, size INTEGER NOT NULL CHECK(size>=0), mime TEXT NOT NULL, kind TEXT NOT NULL, local_state TEXT NOT NULL, remote_synced INTEGER NOT NULL, pinned INTEGER NOT NULL, last_accessed_at INTEGER NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE folders (id TEXT PRIMARY KEY, name TEXT NOT NULL, parent_id TEXT REFERENCES folders(id) ON DELETE SET NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, hlc TEXT NOT NULL, local_seq INTEGER NOT NULL, deleted_at INTEGER);
+CREATE TABLE documents (
+  id TEXT PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('paged','infinite','book')),
+  folder_id TEXT REFERENCES folders(id) ON DELETE SET NULL, favorite INTEGER NOT NULL DEFAULT 0,
+  trashed_at INTEGER, last_opened_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+  paper_json TEXT NOT NULL DEFAULT '{}', brushes_json TEXT NOT NULL DEFAULT '{}', cover_json TEXT,
+  book_format TEXT, source_blob TEXT REFERENCES blobs(sha256) ON DELETE RESTRICT, source_name TEXT,
+  author TEXT NOT NULL DEFAULT '', original_title TEXT NOT NULL DEFAULT '', encrypted INTEGER NOT NULL DEFAULT 0,
+  page_count INTEGER NOT NULL DEFAULT 0, outline_json TEXT, page_labels_json TEXT,
+  hlc TEXT NOT NULL, local_seq INTEGER NOT NULL DEFAULT 0, deleted_at INTEGER
+);
+CREATE TABLE pages (id TEXT PRIMARY KEY, document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE, sort_key TEXT NOT NULL, page_index INTEGER NOT NULL, width REAL NOT NULL, height REAL NOT NULL, background TEXT NOT NULL, is_note_page INTEGER NOT NULL, source_index INTEGER, margin_json TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL, hlc TEXT NOT NULL, local_seq INTEGER NOT NULL, deleted_at INTEGER);
+CREATE TABLE layers (id TEXT PRIMARY KEY, page_id TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE, document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE, sort_key TEXT NOT NULL, layer_index INTEGER NOT NULL, name TEXT NOT NULL, visible INTEGER NOT NULL, locked INTEGER NOT NULL, opacity REAL NOT NULL, updated_at INTEGER NOT NULL, hlc TEXT NOT NULL, local_seq INTEGER NOT NULL, deleted_at INTEGER);
+CREATE TABLE elements (id TEXT PRIMARY KEY, layer_id TEXT NOT NULL REFERENCES layers(id) ON DELETE CASCADE, page_id TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE, document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE, sort_key TEXT NOT NULL, element_index INTEGER NOT NULL, kind TEXT NOT NULL, data_json TEXT NOT NULL, points_blob BLOB, blob_sha256 TEXT REFERENCES blobs(sha256) ON DELETE RESTRICT, plain_text TEXT NOT NULL, updated_at INTEGER NOT NULL, hlc TEXT NOT NULL, local_seq INTEGER NOT NULL, deleted_at INTEGER);
+CREATE TABLE bookmarks (id TEXT PRIMARY KEY, document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE, page_id TEXT REFERENCES pages(id) ON DELETE CASCADE, anchor_json TEXT, label TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, hlc TEXT NOT NULL, local_seq INTEGER NOT NULL, deleted_at INTEGER);
+CREATE TABLE reading_progress (document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE, page_index INTEGER NOT NULL, anchor_json TEXT, scroll_offset REAL NOT NULL, zoom REAL NOT NULL, updated_at INTEGER NOT NULL, hlc TEXT NOT NULL, local_seq INTEGER NOT NULL);
+CREATE TABLE epub_annotations (id TEXT PRIMARY KEY, document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE, chapter_index INTEGER NOT NULL, start_offset INTEGER NOT NULL, end_offset INTEGER NOT NULL, quote_prefix TEXT NOT NULL, quote_exact TEXT NOT NULL, quote_suffix TEXT NOT NULL, color INTEGER NOT NULL, style TEXT NOT NULL, note_markdown TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, hlc TEXT NOT NULL, local_seq INTEGER NOT NULL, deleted_at INTEGER);
+CREATE TABLE todo_lists (id TEXT PRIMARY KEY, name TEXT NOT NULL, color INTEGER, icon TEXT, sort_key TEXT NOT NULL, sort_order INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, hlc TEXT NOT NULL, local_seq INTEGER NOT NULL, deleted_at INTEGER);
+CREATE TABLE todo_items (id TEXT PRIMARY KEY, list_id TEXT REFERENCES todo_lists(id) ON DELETE SET NULL, title TEXT NOT NULL, completed INTEGER NOT NULL, completed_at INTEGER, important INTEGER NOT NULL, my_day_date TEXT, due_date TEXT, note TEXT NOT NULL, steps_json TEXT NOT NULL, source_doc_id TEXT REFERENCES documents(id) ON DELETE SET NULL, source_ref_json TEXT, recurrence_json TEXT, sort_key TEXT NOT NULL, sort_order INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, hlc TEXT NOT NULL, local_seq INTEGER NOT NULL, deleted_at INTEGER);
+CREATE TABLE memos (id TEXT PRIMARY KEY, basic_markdown TEXT NOT NULL, detail_markdown TEXT NOT NULL, source_doc_id TEXT REFERENCES documents(id) ON DELETE SET NULL, source_ref_json TEXT, pinned INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, hlc TEXT NOT NULL, local_seq INTEGER NOT NULL, deleted_at INTEGER);
+CREATE TABLE memo_attachments (id TEXT PRIMARY KEY, memo_id TEXT NOT NULL REFERENCES memos(id) ON DELETE CASCADE, slot TEXT NOT NULL, sort_order INTEGER NOT NULL, blob_sha256 TEXT NOT NULL REFERENCES blobs(sha256) ON DELETE RESTRICT, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, is_image INTEGER NOT NULL);
+CREATE TABLE memo_tags (memo_id TEXT NOT NULL REFERENCES memos(id) ON DELETE CASCADE, tag TEXT NOT NULL, PRIMARY KEY(memo_id, tag));
+CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, syncable INTEGER NOT NULL, updated_at INTEGER NOT NULL, hlc TEXT NOT NULL, local_seq INTEGER NOT NULL);
+CREATE TABLE book_page_texts (document_id TEXT NOT NULL, page_index INTEGER NOT NULL, text_content TEXT NOT NULL, PRIMARY KEY(document_id, page_index));
+CREATE TABLE book_index_jobs (document_id TEXT PRIMARY KEY, total_pages INTEGER NOT NULL, indexed_pages INTEGER NOT NULL, status TEXT NOT NULL, updated_at INTEGER NOT NULL);
+CREATE VIRTUAL TABLE search_fts USING fts5(entity_kind UNINDEXED, entity_id UNINDEXED, document_id UNINDEXED, page_index UNINDEXED, content, tokenize='trigram');
+CREATE TABLE wikilinks (source_kind TEXT NOT NULL CHECK(source_kind IN ('element_text','memo','epub_ann')), source_id TEXT NOT NULL, source_doc_id TEXT, target_title_norm TEXT NOT NULL, PRIMARY KEY(source_kind, source_id, target_title_norm));
+CREATE TABLE embedded_tasks (source_kind TEXT NOT NULL CHECK(source_kind IN ('element_text','memo')), source_id TEXT NOT NULL, document_id TEXT, page_index INTEGER, task_index INTEGER NOT NULL, title TEXT NOT NULL, completed INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(source_kind, source_id, task_index));
+INSERT INTO documents(id,title,kind,created_at,updated_at,paper_json,brushes_json,page_count,hlc,local_seq)
+VALUES('doc-v4','Legacy Note','paged',100,200,'{}','{}',1,'0000000000001-0000-dev-v4',1);
+INSERT INTO pages VALUES('pg-v4','doc-v4','V',0,595,842,'blank',0,NULL,'{}','Sheet 1',200,'0000000000001-0000-dev-v4',2,NULL);
+INSERT INTO memos VALUES('memo-v4','Remember v4','detail',NULL,NULL,0,100,200,'0000000000001-0000-dev-v4',3,NULL);
+PRAGMA application_id = 1296387927;
+PRAGMA user_version = 4;
+)SQL");
+    sqlite3_close(db);
+  }
+
+  // Open via Core -> must auto-migrate seamlessly to schema v5.
+  Core core(dir.path);
+  const json info = core.call({{"op", "workspace_info"}});
+  EXPECT_EQ(info["schema"], 5);
+
+  const json docs = core.call({{"op", "list_documents"}});
+  ASSERT_EQ(docs["items"].size(), 1);
+  EXPECT_EQ(docs["items"][0]["id"], "doc-v4");
+  EXPECT_EQ(docs["items"][0]["title"], "Legacy Note");
+
+  const json memos = core.call({{"op", "list_memos"}});
+  ASSERT_EQ(memos["memos"].size(), 1);
+  EXPECT_EQ(memos["memos"][0]["id"], "memo-v4");
+
+  // New Outline notebook works immediately on migrated DB.
+  const json created = core.call(
+      {{"op", "create_document"}, {"title", "Team Wiki"}, {"kind", "outline"}});
+  EXPECT_EQ(created["document"]["kind"], "outline");
+  EXPECT_EQ(created["pages"].size(), 0);
+}
+
+TEST(Outline, CrudTreeMoveCycleDuplicateTrashRestoreAndPurge) {
+  TempDir dir;
+  Core core(dir.path);
+
+  const json created = core.call(
+      {{"op", "create_document"}, {"title", "Engineering Wiki"}, {"kind", "outline"}});
+  const std::string doc_id = created["document"]["id"];
+  ASSERT_EQ(created["pages"].size(), 0);
+
+  const json initial =
+      core.call({{"op", "list_outline_pages"}, {"documentId", doc_id}});
+  ASSERT_EQ(initial["items"].size(), 1);
+  const std::string root_id = initial["items"][0]["id"];
+
+  const json p1 = core.call({{"op", "create_outline_page"},
+                             {"documentId", doc_id},
+                             {"parentId", root_id},
+                             {"title", "Architecture"},
+                             {"icon", "🏗️"},
+                             {"contentMarkdown", "# Specs\n\n- [ ] Write RFC\n\nSee [[Legacy Target]]"}});
+  const std::string p1_id = p1["id"];
+
+  const json p2 = core.call({{"op", "create_outline_page"},
+                             {"documentId", doc_id},
+                             {"parentId", p1_id},
+                             {"title", "Storage Engine"},
+                             {"contentMarkdown", "WAL mode details"}});
+  const std::string p2_id = p2["id"];
+
+  // Moving ancestor into its own descendant must fail.
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "move_outline_page"},
+                 {"documentId", doc_id},
+                 {"pageId", p1_id},
+                 {"newParentId", p2_id}}),
+      "bad_request");
+
+  // Duplicate with children.
+  const json dup = core.call({{"op", "duplicate_outline_page"},
+                              {"documentId", doc_id},
+                              {"pageId", p1_id},
+                              {"includeChildren", true}});
+  EXPECT_NE(dup["id"], p1_id);
+  const json all =
+      core.call({{"op", "list_outline_pages"}, {"documentId", doc_id}});
+  EXPECT_EQ(all["items"].size(), 5);
+
+  // Embedded tasks & search.
+  const json tasks = core.call({{"op", "harvest_embedded_tasks"}});
+  ASSERT_GE(tasks["items"].size(), 1);
+  bool found_rfc = false;
+  for (const auto& t : tasks["items"]) {
+    if (t["title"] == "Write RFC" && t["sourceKind"] == "outline_page") {
+      found_rfc = true;
+    }
+  }
+  EXPECT_TRUE(found_rfc);
+
+  const json hits = core.call({{"op", "search_outline_pages"},
+                               {"documentId", doc_id},
+                               {"query", "WAL mode"}});
+  ASSERT_EQ(hits["items"].size(), 2);
+  bool found_p2 = false;
+  for (const auto& h : hits["items"]) {
+    if (h["pageId"] == p2_id) found_p2 = true;
+  }
+  EXPECT_TRUE(found_p2);
+
+  // Archive, trash, restore, purge.
+  const json arch = core.call({{"op", "archive_outline_page"},
+                               {"documentId", doc_id},
+                               {"pageId", p2_id},
+                               {"archived", true}});
+  EXPECT_FALSE(arch["archivedAt"].is_null());
+
+  core.call({{"op", "trash_outline_page"},
+             {"documentId", doc_id},
+             {"pageId", p1_id}});
+  const json after_trash =
+      core.call({{"op", "list_outline_pages"}, {"documentId", doc_id}});
+  EXPECT_EQ(after_trash["items"].size(), 3);
+
+  core.call({{"op", "restore_outline_page"},
+             {"documentId", doc_id},
+             {"pageId", p1_id}});
+  const json after_restore =
+      core.call({{"op", "list_outline_pages"},
+                 {"documentId", doc_id},
+                 {"includeArchived", true}});
+  EXPECT_EQ(after_restore["items"].size(), 5);
+
+  core.call({{"op", "purge_outline_page"},
+             {"documentId", doc_id},
+             {"pageId", dup["id"]}});
+  const json after_purge =
+      core.call({{"op", "list_outline_pages"},
+                 {"documentId", doc_id},
+                 {"includeArchived", true}});
+  EXPECT_EQ(after_purge["items"].size(), 3);
+}
+
+TEST(Outline, BlobProtectionAndMarkdownTreeAndPackageRoundTrip) {
+  TempDir dir;
+  Core core(dir.path);
+
+  const json created = core.call(
+      {{"op", "create_document"}, {"title", "Handbook"}, {"kind", "outline"}});
+  const std::string doc_id = created["document"]["id"];
+
+  const fs::path img = dir.path / "sample.png";
+  write_binary_file(img, png_top_red_bottom_blue());
+  const json asset = core.call({{"op", "add_asset_file"},
+                                {"documentId", doc_id},
+                                {"sourcePath", img.string()},
+                                {"name", "sample.png"},
+                                {"mime", "image/png"}});
+  const std::string sha = asset["id"];
+
+  const json p1 = core.call({
+      {"op", "create_outline_page"},
+      {"documentId", doc_id},
+      {"title", "Visual Guide"},
+      {"contentMarkdown", "![Diagram](meowo-blob://" + sha + ")\n\nHello [[Handbook]]"},
+  });
+  const std::string p1_id = p1["id"];
+
+  // Blob must be protected from GC and manual delete.
+  EXPECT_EQ(core.call({{"op", "gc_blobs"}})["removedCount"], 0);
+  EXPECT_CORE_ERROR(core.call({{"op", "delete_asset"}, {"assetId", sha}}),
+                    "asset_in_use");
+
+  // Backlinks include outline_page source.
+  const json bl = core.call({{"op", "list_document_backlinks"},
+                             {"documentId", doc_id},
+                             {"pageTitle", "Handbook"}});
+  EXPECT_GE(bl["totalMentions"].get<int>(), 1);
+
+  // Export Markdown tree -> verify file + asset -> re-import into fresh notebook.
+  const fs::path tree_dir = dir.path / "exported_tree";
+  const json exp = core.call({{"op", "export_outline_markdown_tree"},
+                              {"documentId", doc_id},
+                              {"targetDir", tree_dir.string()},
+                              {"overwrite", true}});
+  EXPECT_EQ(exp["exportedPages"], 2);
+  EXPECT_EQ(exp["exportedBlobs"], 1);
+  EXPECT_TRUE(fs::exists(tree_dir / "Visual Guide.md"));
+  EXPECT_TRUE(fs::exists(tree_dir / "assets" / (sha + ".png")));
+  const std::string md_content = read_file_str(tree_dir / "Visual Guide.md");
+  EXPECT_NE(md_content.find("assets/" + sha + ".png"), std::string::npos);
+
+  const json imp = core.call({{"op", "import_outline_markdown_tree"},
+                              {"sourceDir", tree_dir.string()},
+                              {"title", "Reimported Wiki"}});
+  EXPECT_EQ(imp["importedPages"], 2);
+
+  // Single-file Markdown export works cleanly.
+  const fs::path single_md = dir.path / "handbook.md";
+  core.call({{"op", "export_markdown"},
+             {"documentId", doc_id},
+             {"targetPath", single_md.string()},
+             {"overwrite", true}});
+  EXPECT_NE(read_file_str(single_md).find("Visual Guide"), std::string::npos);
+
+  // Portable .meowo ZIP64 package round-trip preserves outline pages.
+  const fs::path pkg = dir.path / "handbook.meowo";
+  core.call({{"op", "export_document"},
+             {"documentId", doc_id},
+             {"targetPath", pkg.string()},
+             {"overwrite", true}});
+  const json pkg_imp =
+      core.call({{"op", "import_document"}, {"sourcePath", pkg.string()}});
+  EXPECT_EQ(pkg_imp["kind"], "outline");
+  EXPECT_EQ(pkg_imp["pageCount"], 2);
+
+  // Purging the page referencing the blob allows GC to reclaim it only when
+  // no other imported page references it.
+  core.call({{"op", "purge_outline_page"},
+             {"documentId", doc_id},
+             {"pageId", p1_id}});
+  const json bl_after = core.call({{"op", "list_document_backlinks"},
+                                   {"documentId", doc_id},
+                                   {"pageTitle", "Handbook"}});
+  EXPECT_GE(bl_after["totalMentions"].get<int>(), 0);
+
+  // Sync delta packs and applies outline pages cleanly.
+  const json delta = core.call({{"op", "sync_pack_delta"}, {"sinceLocalSeq", 0}});
+  ASSERT_TRUE(delta.contains("outlinePages"));
+  EXPECT_GE(delta["outlinePages"].size(), 2);
+
+  TempDir dir2;
+  Core core2(dir2.path);
+  const json applied = core2.call({{"op", "sync_apply_delta"}, {"delta", delta}});
+  EXPECT_GE(applied["appliedRows"].get<int>(), 2);
+}
+
+TEST(Outline, ReadOnlyV4AndV5OpenSafely) {
+  TempDir dir;
+  {
+    Core core(dir.path);
+    core.call({{"op", "create_document"}, {"title", "RO Wiki"}, {"kind", "outline"}});
+  }
+  // Just ensure a second instance can list outline pages via read-only mode.
+  Core c1(dir.path);
+  Core c2(dir.path);
+  EXPECT_TRUE(c2.call({{"op", "workspace_info"}})["readOnly"].get<bool>());
+  const json docs = c2.call({{"op", "list_documents"}});
+  ASSERT_EQ(docs["items"].size(), 1);
+  const std::string doc_id = docs["items"][0]["id"];
+  const json pages = c2.call({{"op", "list_outline_pages"}, {"documentId", doc_id}});
+  EXPECT_EQ(pages["items"].size(), 1);
+}

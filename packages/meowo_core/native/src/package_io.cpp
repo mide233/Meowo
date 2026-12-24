@@ -277,6 +277,46 @@ PackageExportResult export_document_package(
     }
   }
 
+  // Outline pages (for kind == 'outline').
+  json outline_pages_arr = json::array();
+  if (doc_obj.value("kind", "") == "outline" &&
+      table_exists(db, "outline_pages")) {
+    Statement os(
+        db,
+        "SELECT id, parent_id, sort_key, title, icon, cover_json, "
+        "content_markdown, pinned, is_template, archived_at, trashed_at, "
+        "created_at, updated_at FROM outline_pages "
+        "WHERE document_id = ? AND deleted_at IS NULL "
+        "ORDER BY sort_key ASC, created_at ASC, id ASC;");
+    os.bind_text_static(1, document_id);
+    while (os.step_row()) {
+      outline_pages_arr.push_back(json{
+          {"id", os.column_text(0)},
+          {"parentId", os.is_null(1) ? json(nullptr) : json(os.column_text(1))},
+          {"sortKey", os.column_text(2)},
+          {"title", os.column_text(3)},
+          {"icon", os.column_text(4)},
+          {"coverJson", os.is_null(5) ? json(nullptr) : json(os.column_text(5))},
+          {"contentMarkdown", os.column_text(6)},
+          {"pinned", os.column_int(7) != 0},
+          {"isTemplate", os.column_int(8) != 0},
+          {"archivedAt", os.is_null(9) ? json(nullptr) : json(os.column_int64(9))},
+          {"trashedAt", os.is_null(10) ? json(nullptr) : json(os.column_int64(10))},
+          {"createdAt", os.column_int64(11)},
+          {"updatedAt", os.column_int64(12)},
+      });
+    }
+    Statement bs(
+        db,
+        "SELECT DISTINCT blob_sha256 FROM outline_page_blobs "
+        "WHERE document_id = ?;");
+    bs.bind_text_static(1, document_id);
+    while (bs.step_row()) {
+      const std::string sha = bs.column_text(0);
+      if (Sha256::is_valid_hex(sha)) blob_shas.insert(sha);
+    }
+  }
+
   // Collect blob metadata for manifest & smart compression.
   json blobs_meta = json::object();
   std::vector<BlobRecord> blob_records;
@@ -299,6 +339,7 @@ PackageExportResult export_document_package(
       {"pages", std::move(pages_arr)},
       {"bookmarks", std::move(bookmarks_arr)},
       {"epubAnnotations", std::move(epub_anns_arr)},
+      {"outlinePages", std::move(outline_pages_arr)},
       {"blobs", std::move(blobs_meta)},
   };
   const std::string doc_json_str = json_dump(payload);
@@ -556,7 +597,8 @@ json import_document_package(
 
   const json& doc = pkg["document"];
   const std::string kind = doc.value("kind", "paged");
-  if (kind != "paged" && kind != "infinite" && kind != "book") {
+  if (kind != "paged" && kind != "infinite" && kind != "book" &&
+      kind != "outline") {
     throw CoreError("invalid_document_format", "Invalid document kind");
   }
   const std::string new_doc_id = new_uuidv7();
@@ -603,7 +645,7 @@ json import_document_package(
   }
 
   const auto& pages = pkg["pages"];
-  if (pages.empty()) {
+  if (kind != "outline" && pages.empty()) {
     throw CoreError("invalid_document_format", "Imported document has no pages");
   }
 
@@ -859,6 +901,108 @@ json import_document_package(
     }
   }
 
+  // Outline pages (remapping ids & parentIds cleanly).
+  int64_t outline_page_count = 0;
+  if (kind == "outline" && pkg.contains("outlinePages") &&
+      pkg["outlinePages"].is_array()) {
+    std::unordered_map<std::string, std::string> op_id_map;
+    for (const auto& op : pkg["outlinePages"]) {
+      if (!op.is_object()) continue;
+      const std::string old_id = op.value("id", "");
+      if (!old_id.empty()) op_id_map[old_id] = new_uuidv7();
+    }
+    Statement ins(
+        db,
+        "INSERT INTO outline_pages(id, document_id, parent_id, sort_key, title, "
+        "icon, cover_json, content_markdown, pinned, is_template, archived_at, "
+        "trashed_at, created_at, updated_at, hlc, local_seq, deleted_at) "
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL);");
+    Statement ins_blob(
+        db,
+        "INSERT OR IGNORE INTO outline_page_blobs(page_id, document_id, "
+        "blob_sha256, kind) VALUES(?, ?, ?, ?);");
+    for (const auto& op : pkg["outlinePages"]) {
+      if (!op.is_object()) continue;
+      const std::string old_id = op.value("id", "");
+      const std::string new_pid =
+          op_id_map.count(old_id) ? op_id_map[old_id] : new_uuidv7();
+      std::optional<std::string> new_parent;
+      if (op.contains("parentId") && op["parentId"].is_string()) {
+        const auto it = op_id_map.find(op["parentId"].get<std::string>());
+        if (it != op_id_map.end()) new_parent = it->second;
+      }
+      const std::string ptitle = op.value("title", "");
+      const std::string pmd = op.value("contentMarkdown", "");
+      const bool is_tpl = op.value("isTemplate", false);
+      const bool is_trashed =
+          op.contains("trashedAt") && op["trashedAt"].is_number_integer();
+      const std::optional<std::string> cov =
+          (op.contains("coverJson") && op["coverJson"].is_string())
+              ? std::optional<std::string>(op["coverJson"].get<std::string>())
+              : std::nullopt;
+      ins.reset();
+      ins.bind_text_static(1, new_pid);
+      ins.bind_text_static(2, new_doc_id);
+      ins.bind_text_optional(3, new_parent);
+      ins.bind_text(4, op.value("sortKey", frac_index::initial()));
+      ins.bind_text_static(5, ptitle);
+      ins.bind_text(6, op.value("icon", ""));
+      ins.bind_text_optional(7, cov);
+      ins.bind_text_static(8, pmd);
+      ins.bind_int(9, op.value("pinned", false) ? 1 : 0);
+      ins.bind_int(10, is_tpl ? 1 : 0);
+      if (op.contains("archivedAt") && op["archivedAt"].is_number_integer())
+        ins.bind_int64(11, op["archivedAt"].get<int64_t>());
+      else
+        ins.bind_null(11);
+      if (is_trashed) ins.bind_int64(12, op["trashedAt"].get<int64_t>());
+      else ins.bind_null(12);
+      ins.bind_int64(13, op.value("createdAt", now));
+      ins.bind_int64(14, op.value("updatedAt", now));
+      ins.bind_text_static(15, stamp.hlc);
+      ins.bind_int64(16, stamp.local_seq);
+      ins.step_done();
+
+      // Re-link referenced blobs present in this package.
+      size_t pos = 0;
+      while ((pos = pmd.find("meowo-blob://", pos)) != std::string::npos) {
+        const size_t s = pos + 13;
+        if (s + 64 <= pmd.size()) {
+          const std::string sha = pmd.substr(s, 64);
+          if (Sha256::is_valid_hex(sha) && blobs.get_record(db, sha)) {
+            ins_blob.reset();
+            ins_blob.bind_text_static(1, new_pid);
+            ins_blob.bind_text_static(2, new_doc_id);
+            ins_blob.bind_text_static(3, sha);
+            ins_blob.bind_text_static(4, "image");
+            ins_blob.step_done();
+          }
+        }
+        pos = s;
+      }
+      if (!is_tpl && !is_trashed) {
+        ++outline_page_count;
+        std::string comb = ptitle;
+        if (!pmd.empty()) {
+          if (!comb.empty()) comb.push_back('\n');
+          comb.append(pmd);
+        }
+        upsert_fts_row(db, "outline_page", new_pid, new_doc_id, std::nullopt,
+                       comb);
+        if (!pmd.empty()) {
+          sync_wikilinks_for_source(db, "outline_page", new_pid, new_doc_id,
+                                    pmd);
+          sync_embedded_tasks_for_source(db, "outline_page", new_pid,
+                                         new_doc_id, std::nullopt, pmd, now);
+        }
+      }
+    }
+    Statement uc(db, "UPDATE documents SET page_count = ? WHERE id = ?;");
+    uc.bind_int64(1, outline_page_count);
+    uc.bind_text_static(2, new_doc_id);
+    uc.step_done();
+  }
+
   // Schedule background full-text indexing if imported book is unencrypted.
   if (kind == "book") {
     Statement job(
@@ -896,8 +1040,10 @@ json import_document_package(
       {"favorite", false},
       {"deletedAt", nullptr},
       {"lastOpened", nullptr},
-      {"pageCount", static_cast<int>(pages.size())},
-      {"pages", static_cast<int>(pages.size())},
+      {"pageCount", kind == "outline" ? static_cast<int>(outline_page_count)
+                                      : static_cast<int>(pages.size())},
+      {"pages", kind == "outline" ? static_cast<int>(outline_page_count)
+                                  : static_cast<int>(pages.size())},
       {"bookFormat", book_format ? json(*book_format) : json(nullptr)},
       {"author", author.empty() ? json(nullptr) : json(author)},
   };

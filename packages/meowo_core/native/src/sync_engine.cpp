@@ -420,6 +420,38 @@ json pack_sync_delta(Database& db, const SyncMetaState& sync,
     }
   }
 
+  json outline_pages = json::array();
+  if (table_exists(db, "outline_pages")) {
+    Statement s(
+        db,
+        "SELECT id, document_id, parent_id, sort_key, title, icon, cover_json, "
+        "content_markdown, pinned, is_template, archived_at, trashed_at, "
+        "created_at, updated_at, hlc, local_seq, deleted_at "
+        "FROM outline_pages WHERE local_seq > ? ORDER BY local_seq ASC;");
+    s.bind_int64(1, since_local_seq);
+    while (s.step_row()) {
+      track(s.column_int64(15));
+      outline_pages.push_back(json{
+          {"id", s.column_text(0)},
+          {"documentId", s.column_text(1)},
+          {"parentId", s.is_null(2) ? json(nullptr) : json(s.column_text(2))},
+          {"sortKey", s.column_text(3)},
+          {"title", s.column_text(4)},
+          {"icon", s.column_text(5)},
+          {"coverJson", s.is_null(6) ? json(nullptr) : json(s.column_text(6))},
+          {"contentMarkdown", s.column_text(7)},
+          {"pinned", s.column_int(8)},
+          {"isTemplate", s.column_int(9)},
+          {"archivedAt", s.is_null(10) ? json(nullptr) : json(s.column_int64(10))},
+          {"trashedAt", s.is_null(11) ? json(nullptr) : json(s.column_int64(11))},
+          {"createdAt", s.column_int64(12)},
+          {"updatedAt", s.column_int64(13)},
+          {"hlc", s.column_text(14)},
+          {"deletedAt", s.is_null(16) ? json(nullptr) : json(s.column_int64(16))},
+      });
+    }
+  }
+
   return json{
       {"deviceId", sync.device_id},
       {"fromSeq", since_local_seq},
@@ -432,6 +464,7 @@ json pack_sync_delta(Database& db, const SyncMetaState& sync,
       {"elements", std::move(elements)},
       {"memos", std::move(memos)},
       {"todoItems", std::move(todo_items)},
+      {"outlinePages", std::move(outline_pages)},
   };
 }
 
@@ -906,6 +939,125 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         ups.bind_null(19);
       ups.step_done();
       ++stats.applied_rows;
+    }
+  }
+
+  // 8. Outline pages (with Conflict Copy on concurrent markdown edits)
+  if (table_exists(db, "outline_pages") &&
+      delta.contains("outlinePages") && delta["outlinePages"].is_array()) {
+    Statement sel(
+        db,
+        "SELECT hlc, local_seq, title, content_markdown "
+        "FROM outline_pages WHERE id = ? LIMIT 1;");
+    Statement ups(
+        db,
+        "INSERT INTO outline_pages(id, document_id, parent_id, sort_key, title, "
+        "icon, cover_json, content_markdown, pinned, is_template, archived_at, "
+        "trashed_at, created_at, updated_at, hlc, local_seq, deleted_at) "
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?) "
+        "ON CONFLICT(id) DO UPDATE SET parent_id=excluded.parent_id, "
+        "sort_key=excluded.sort_key, title=excluded.title, icon=excluded.icon, "
+        "cover_json=excluded.cover_json, content_markdown=excluded.content_markdown, "
+        "pinned=excluded.pinned, is_template=excluded.is_template, "
+        "archived_at=excluded.archived_at, trashed_at=excluded.trashed_at, "
+        "updated_at=excluded.updated_at, hlc=excluded.hlc, local_seq=0, "
+        "deleted_at=excluded.deleted_at;");
+    for (const auto& op : delta["outlinePages"]) {
+      const std::string id = op.at("id").get<std::string>();
+      const std::string doc_id = op.at("documentId").get<std::string>();
+      const std::string rhlc = op.at("hlc").get<std::string>();
+      const std::string rtitle = op.value("title", "");
+      const std::string rmd = op.value("contentMarkdown", "");
+
+      sel.reset();
+      sel.bind_text_static(1, id);
+      std::string loser_title;
+      std::string loser_md;
+      bool has_conflict = false;
+      bool remote_wins = true;
+      if (sel.step_row()) {
+        const std::string lhlc = sel.column_text(0);
+        const int64_t lseq = sel.column_int64(1);
+        const std::string ltitle = sel.column_text(2);
+        const std::string lmd = sel.column_text(3);
+        const bool local_dirty = (lseq > last_synced_local_seq);
+        if (local_dirty && lmd != rmd) {
+          has_conflict = true;
+          if (rhlc > lhlc) {
+            loser_title = ltitle;
+            loser_md = lmd;
+            remote_wins = true;
+          } else {
+            loser_title = rtitle;
+            loser_md = rmd;
+            remote_wins = false;
+          }
+        } else if (lhlc >= rhlc) {
+          ++stats.skipped_stale;
+          continue;
+        }
+      }
+
+      if (remote_wins) {
+        ups.reset();
+        ups.bind_text_static(1, id);
+        ups.bind_text_static(2, doc_id);
+        if (op.contains("parentId") && op["parentId"].is_string())
+          ups.bind_text(3, op["parentId"].get<std::string>());
+        else
+          ups.bind_null(3);
+        ups.bind_text(4, op.value("sortKey", frac_index::initial()));
+        ups.bind_text_static(5, rtitle);
+        ups.bind_text(6, op.value("icon", ""));
+        if (op.contains("coverJson") && op["coverJson"].is_string())
+          ups.bind_text(7, op["coverJson"].get<std::string>());
+        else
+          ups.bind_null(7);
+        ups.bind_text_static(8, rmd);
+        ups.bind_int(9, op.value("pinned", 0));
+        ups.bind_int(10, op.value("isTemplate", 0));
+        if (op.contains("archivedAt") && op["archivedAt"].is_number_integer())
+          ups.bind_int64(11, op["archivedAt"].get<int64_t>());
+        else
+          ups.bind_null(11);
+        if (op.contains("trashedAt") && op["trashedAt"].is_number_integer())
+          ups.bind_int64(12, op["trashedAt"].get<int64_t>());
+        else
+          ups.bind_null(12);
+        ups.bind_int64(13, op.value("createdAt", int64_t{0}));
+        ups.bind_int64(14, op.value("updatedAt", int64_t{0}));
+        ups.bind_text_static(15, rhlc);
+        if (op.contains("deletedAt") && op["deletedAt"].is_number_integer())
+          ups.bind_int64(16, op["deletedAt"].get<int64_t>());
+        else
+          ups.bind_null(16);
+        ups.step_done();
+        ++stats.applied_rows;
+      }
+
+      if (has_conflict) {
+        const std::string cid = new_uuidv7();
+        const int64_t now = now_ms();
+        const SyncStamp cstamp = next_sync_stamp(db, sync, now);
+        Statement cins(
+            db,
+            "INSERT INTO outline_pages(id, document_id, parent_id, sort_key, "
+            "title, icon, cover_json, content_markdown, pinned, is_template, "
+            "archived_at, trashed_at, created_at, updated_at, hlc, local_seq, "
+            "deleted_at) VALUES(?, ?, NULL, ?, ?, '', NULL, ?, 0, 0, NULL, NULL, "
+            "?, ?, ?, ?, NULL);");
+        cins.bind_text_static(1, cid);
+        cins.bind_text_static(2, doc_id);
+        cins.bind_text(3, frac_index::after(op.value("sortKey", frac_index::initial())));
+        cins.bind_text(4, "[Conflict Copy] " + loser_title);
+        cins.bind_text_static(5, loser_md);
+        cins.bind_int64(6, now);
+        cins.bind_int64(7, now);
+        cins.bind_text_static(8, cstamp.hlc);
+        cins.bind_int64(9, cstamp.local_seq);
+        cins.step_done();
+        ++stats.conflict_copies;
+      }
     }
   }
 

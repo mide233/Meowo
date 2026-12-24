@@ -138,8 +138,8 @@ TEST(Workspace, CreatesOpensRenamesFavoritesAndTrashesDocument) {
   TempDir temp;
   Core core(temp.path);
   const json info = core.call({{"op", "workspace_info"}});
-  EXPECT_EQ(info["schema"], 4);
-  EXPECT_EQ(info["documentSchema"], 4);
+  EXPECT_EQ(info["schema"], 5);
+  EXPECT_EQ(info["documentSchema"], 5);
   EXPECT_EQ(info["readOnly"], false);
 
   const json created = core.call({{"op", "create_document"},
@@ -1583,7 +1583,7 @@ TEST(Workspace, WorkspaceHealthAndOptimizeReportsIntegrityAndReclaimsWal) {
 
   const json health = core.call({{"op", "get_workspace_health"}});
   EXPECT_EQ(health["ok"], true);
-  EXPECT_EQ(health["schemaVersion"], 4);
+  EXPECT_EQ(health["schemaVersion"], 5);
   EXPECT_EQ(health["orphanDocumentFiles"], 0);
   EXPECT_EQ(health["counts"]["notes"], 1);
   EXPECT_EQ(health["counts"]["documents"], 1);
@@ -1647,7 +1647,7 @@ TEST(Workspace, VaultBackupExportInspectCorruptRejectAndAtomicRestore) {
       {{"op", "inspect_workspace_backup"}, {"sourcePath", backup_path.string()}});
   EXPECT_EQ(inspected["valid"], true);
   EXPECT_EQ(inspected["version"], 2);
-  EXPECT_EQ(inspected["schemaVersion"], 4);
+  EXPECT_EQ(inspected["schemaVersion"], 5);
   EXPECT_EQ(inspected["documentCount"], exported["documentCount"]);
   EXPECT_TRUE(inspected["error"].is_null());
 

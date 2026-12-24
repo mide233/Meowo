@@ -55,6 +55,7 @@ set(MEOWO_CORE_SOURCES
   src/package_io.cpp
   src/sync_engine.cpp
   src/todo_memo_ops.cpp
+  src/outline_ops.cpp
   src/book_ops.cpp
   src/book_session_cache.cpp
   src/markdown_export.cpp
@@ -149,6 +150,7 @@ else()
   set_source_files_properties(
     src/workspace.cpp
     src/todo_memo_ops.cpp
+    src/outline_ops.cpp
     src/package_io.cpp
     src/vault_backup.cpp
     src/sync_engine.cpp
@@ -223,6 +225,7 @@ if(NOT ANDROID)
     tests/markdown_export_test.cpp
     tests/alpha23_overhaul_test.cpp
     tests/todo_memo_test.cpp
+    tests/outline_test.cpp
   )
   target_include_directories(meowo_core_tests PRIVATE include ../../../third_party src tests)
   target_compile_definitions(meowo_core_tests PRIVATE

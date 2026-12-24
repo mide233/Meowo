@@ -238,16 +238,20 @@ Workspace::ProbeResult Workspace::probe_workspace_db(
       res.message = "Not a Meowo workspace database";
       return res;
     }
-    if (version != kWorkspaceSchemaVNext) {
+    if (version != kWorkspaceSchemaVNext && version != kWorkspaceSchemaV4) {
       res.status = ProbeStatus::kInvalidFormat;
       res.message = "Incompatible workspace schema version " +
                     std::to_string(version) + " (expected vNext " +
                     std::to_string(kWorkspaceSchemaVNext) + ")";
       return res;
     }
-    if (!validate_workspace_vnext_schema(db)) {
+    const bool valid = (version == kWorkspaceSchemaVNext)
+                           ? validate_workspace_vnext_schema(db)
+                           : validate_workspace_v4_schema(db);
+    if (!valid) {
       res.status = ProbeStatus::kInvalidFormat;
-      res.message = "Workspace schema v4 is incomplete";
+      res.message = "Workspace schema v" + std::to_string(version) +
+                    " is incomplete";
       return res;
     }
     res.status = ProbeStatus::kValid;
@@ -277,8 +281,10 @@ void Workspace::open_readonly_workspace_db() {
   }
   const int64_t app_id = pragma_int(*candidate, "application_id");
   const int64_t ver = pragma_int(*candidate, "user_version");
-  if (app_id != kApplicationId || ver != kWorkspaceSchemaVNext ||
-      !validate_workspace_vnext_schema(*candidate)) {
+  const bool schema_ok =
+      (ver == kWorkspaceSchemaVNext && validate_workspace_vnext_schema(*candidate)) ||
+      (ver == kWorkspaceSchemaV4 && validate_workspace_v4_schema(*candidate));
+  if (app_id != kApplicationId || !schema_ok) {
     throw CoreError("invalid_document_format",
                     "Workspace database is invalid or incompatible");
   }
@@ -322,8 +328,30 @@ void Workspace::open_or_create_workspace_db(bool fresh, bool take_lock) {
     }
     const int64_t app_id = pragma_int(*db, "application_id");
     const int64_t ver = pragma_int(*db, "user_version");
-    if (app_id != kApplicationId || ver != kWorkspaceSchemaVNext ||
-        !validate_workspace_vnext_schema(*db)) {
+    if (app_id != kApplicationId) {
+      throw CoreError("invalid_document_format",
+                      "Workspace database is invalid or incompatible with vNext");
+    }
+    if (ver == kWorkspaceSchemaV4) {
+      if (!validate_workspace_v4_schema(*db)) {
+        throw CoreError("invalid_document_format",
+                        "Workspace database v4 schema is incomplete");
+      }
+      if (take_lock) {
+        db->exec("PRAGMA journal_mode = WAL;");
+        db->exec("PRAGMA synchronous = NORMAL;");
+        db->exec("PRAGMA temp_store = MEMORY;");
+        db->exec("PRAGMA cache_size = -16000;");
+        db->exec("PRAGMA mmap_size = 67108864;");
+        migrate_workspace_v4_to_v5(*db);
+      } else {
+        // Non-locking worker: open strictly read-only until main handle migrates.
+        db.reset();
+        open_readonly_workspace_db();
+        return;
+      }
+    } else if (ver != kWorkspaceSchemaVNext ||
+               !validate_workspace_vnext_schema(*db)) {
       throw CoreError("invalid_document_format",
                       "Workspace database is invalid or incompatible with vNext");
     }
@@ -579,6 +607,10 @@ json Workspace::invoke(const json& request) {
       "get_memo",
       "list_document_backlinks",
       "harvest_embedded_tasks",
+      "list_outline_pages",
+      "get_outline_page",
+      "search_outline_pages",
+      "export_outline_markdown_tree",
       "get_workspace_health",
       "export_workspace_backup",
       "inspect_workspace_backup",
@@ -672,6 +704,21 @@ json Workspace::invoke(const json& request) {
   if (op == "promote_memo_to_note") return promote_memo_to_note(request);
   if (op == "list_document_backlinks") return list_document_backlinks(request);
   if (op == "harvest_embedded_tasks") return harvest_embedded_tasks(request);
+  if (op == "list_outline_pages") return list_outline_pages(request);
+  if (op == "get_outline_page") return get_outline_page(request);
+  if (op == "create_outline_page") return create_outline_page(request);
+  if (op == "update_outline_page") return update_outline_page(request);
+  if (op == "move_outline_page") return move_outline_page(request);
+  if (op == "duplicate_outline_page") return duplicate_outline_page(request);
+  if (op == "trash_outline_page") return trash_outline_page(request);
+  if (op == "restore_outline_page") return restore_outline_page(request);
+  if (op == "purge_outline_page") return purge_outline_page(request);
+  if (op == "archive_outline_page") return archive_outline_page(request);
+  if (op == "search_outline_pages") return search_outline_pages(request);
+  if (op == "export_outline_markdown_tree")
+    return export_outline_markdown_tree(request);
+  if (op == "import_outline_markdown_tree")
+    return import_outline_markdown_tree(request);
   if (op == "get_workspace_health") return get_workspace_health();
   if (op == "optimize_workspace") return optimize_workspace();
   if (op == "export_workspace_backup") return export_workspace_backup(request);
@@ -1333,6 +1380,17 @@ json Workspace::delete_document(const json& request) {
   upd.bind_int64(4, stamp.local_seq);
   upd.bind_text_static(5, id);
   upd.step_done();
+  // Remove outline pages from derived indexes while document is trashed.
+  if (table_exists(*db_, "outline_pages")) {
+    Statement os(*db_, "SELECT id FROM outline_pages WHERE document_id = ?;");
+    os.bind_text_static(1, id);
+    while (os.step_row()) {
+      const std::string pid = os.column_text(0);
+      delete_fts_row(*db_, "outline_page", pid);
+      delete_wikilinks_for_source(*db_, "outline_page", pid);
+      delete_embedded_tasks_for_source(*db_, "outline_page", pid);
+    }
+  }
   tx.commit();
   return json{{"id", id}, {"deletedAt", now}};
 }
@@ -1356,6 +1414,31 @@ json Workspace::restore_document(const json& request) {
   upd.bind_int64(3, stamp.local_seq);
   upd.bind_text_static(4, id);
   upd.step_done();
+  if (table_exists(*db_, "outline_pages")) {
+    Statement os(
+        *db_,
+        "SELECT id, title, content_markdown, updated_at FROM outline_pages "
+        "WHERE document_id = ? AND deleted_at IS NULL AND trashed_at IS NULL "
+        "AND is_template = 0;");
+    os.bind_text_static(1, id);
+    while (os.step_row()) {
+      const std::string pid = os.column_text(0);
+      const std::string ptitle = os.column_text(1);
+      const std::string md = os.column_text(2);
+      const int64_t pupd = os.column_int64(3);
+      std::string comb = ptitle;
+      if (!md.empty()) {
+        if (!comb.empty()) comb.push_back('\n');
+        comb.append(md);
+      }
+      upsert_fts_row(*db_, "outline_page", pid, id, std::nullopt, comb);
+      if (!md.empty()) {
+        sync_wikilinks_for_source(*db_, "outline_page", pid, id, md);
+        sync_embedded_tasks_for_source(*db_, "outline_page", pid, id,
+                                       std::nullopt, md, pupd);
+      }
+    }
+  }
   tx.commit();
   return json{{"id", id}, {"restored", true}};
 }
@@ -1384,6 +1467,11 @@ json Workspace::purge_document(const json& request) {
     Statement s2(*db_, "SELECT DISTINCT blob_sha256 FROM elements WHERE document_id = ? AND blob_sha256 IS NOT NULL;");
     s2.bind_text_static(1, id);
     while (s2.step_row()) candidate_blobs.push_back(s2.column_text(0));
+    if (table_exists(*db_, "outline_page_blobs")) {
+      Statement s2b(*db_, "SELECT DISTINCT blob_sha256 FROM outline_page_blobs WHERE document_id = ?;");
+      s2b.bind_text_static(1, id);
+      while (s2b.step_row()) candidate_blobs.push_back(s2b.column_text(0));
+    }
     Statement s3(*db_, "SELECT value FROM settings WHERE key = ?;");
     s3.bind_text(1, "audioNotes." + id);
     if (s3.step_row()) {
@@ -1435,6 +1523,16 @@ json Workspace::purge_document(const json& request) {
     Statement d8(*db_, "DELETE FROM pages WHERE document_id = ?;");
     d8.bind_text_static(1, id);
     d8.step_done();
+    if (table_exists(*db_, "outline_page_blobs")) {
+      Statement d9(*db_, "DELETE FROM outline_page_blobs WHERE document_id = ?;");
+      d9.bind_text_static(1, id);
+      d9.step_done();
+    }
+    if (table_exists(*db_, "outline_pages")) {
+      Statement d10(*db_, "DELETE FROM outline_pages WHERE document_id = ?;");
+      d10.bind_text_static(1, id);
+      d10.step_done();
+    }
   }
 
   Statement tomb(
@@ -2459,15 +2557,23 @@ json Workspace::delete_asset(const json& request) {
     throw CoreError("asset_not_found", "Asset not found");
   }
   // Check references atomically inside BEGIN IMMEDIATE transaction!
+  const bool has_opb = table_exists(*db_, "outline_page_blobs");
   Statement ref_chk(
       *db_,
-      "SELECT "
-      "(SELECT COUNT(*) FROM documents WHERE source_blob = ?) + "
-      "(SELECT COUNT(*) FROM elements WHERE blob_sha256 = ? AND deleted_at IS NULL) + "
-      "(SELECT COUNT(*) FROM memo_attachments WHERE blob_sha256 = ?);");
+      has_opb
+          ? "SELECT "
+            "(SELECT COUNT(*) FROM documents WHERE source_blob = ?) + "
+            "(SELECT COUNT(*) FROM elements WHERE blob_sha256 = ? AND deleted_at IS NULL) + "
+            "(SELECT COUNT(*) FROM memo_attachments WHERE blob_sha256 = ?) + "
+            "(SELECT COUNT(*) FROM outline_page_blobs WHERE blob_sha256 = ?);"
+          : "SELECT "
+            "(SELECT COUNT(*) FROM documents WHERE source_blob = ?) + "
+            "(SELECT COUNT(*) FROM elements WHERE blob_sha256 = ? AND deleted_at IS NULL) + "
+            "(SELECT COUNT(*) FROM memo_attachments WHERE blob_sha256 = ?);");
   ref_chk.bind_text_static(1, asset_id);
   ref_chk.bind_text_static(2, asset_id);
   ref_chk.bind_text_static(3, asset_id);
+  if (has_opb) ref_chk.bind_text_static(4, asset_id);
   ref_chk.step_row();
   const auto audio_refs = BlobStore::collect_audio_note_blob_refs(*db_);
   if (ref_chk.column_int64(0) > 0 ||

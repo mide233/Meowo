@@ -1,0 +1,881 @@
+part of 'outline_controller.dart';
+
+extension OutlineControllerEditing on OutlineController {
+  // ---------------------------------------------------------------------------
+  // Undo / Redo
+  // ---------------------------------------------------------------------------
+
+  void _pushUndo(String? coalesceKey) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (coalesceKey != null &&
+        _undoStack.isNotEmpty &&
+        _undoStack.last.coalesceKey == coalesceKey &&
+        now - _undoStack.last.timestamp < 900) {
+      return;
+    }
+    _undoStack.add(
+      _OutlineHistoryEntry(
+        blocks: List<OutlineBlock>.from(_blocks),
+        title: _title,
+        timestamp: now,
+        coalesceKey: coalesceKey,
+      ),
+    );
+    if (_undoStack.length > 100) _undoStack.removeAt(0);
+    _redoStack.clear();
+  }
+
+  void undo() {
+    if (_undoStack.isEmpty) return;
+    _redoStack.add(
+      _OutlineHistoryEntry(
+        blocks: List<OutlineBlock>.from(_blocks),
+        title: _title,
+        timestamp: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
+    final prev = _undoStack.removeLast();
+    _blocks = List<OutlineBlock>.from(prev.blocks);
+    _title = prev.title;
+    _bufferVersion++;
+    _slashTrigger = null;
+    _wikiTrigger = null;
+    _markDirty();
+    if (_findOpen) _recomputeFindMatches();
+    _notify();
+  }
+
+  void redo() {
+    if (_redoStack.isEmpty) return;
+    _undoStack.add(
+      _OutlineHistoryEntry(
+        blocks: List<OutlineBlock>.from(_blocks),
+        title: _title,
+        timestamp: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
+    final next = _redoStack.removeLast();
+    _blocks = List<OutlineBlock>.from(next.blocks);
+    _title = next.title;
+    _bufferVersion++;
+    _slashTrigger = null;
+    _wikiTrigger = null;
+    _markDirty();
+    if (_findOpen) _recomputeFindMatches();
+    _notify();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Title & Focus
+  // ---------------------------------------------------------------------------
+
+  void updateTitle(String next) {
+    if (readOnly || _title == next) return;
+    _pushUndo('title');
+    _title = next;
+    final active = _activePage;
+    if (active != null) {
+      _allPages = [
+        for (final p in _allPages)
+          if (p.id == active.id) p.copyWith(title: next) else p,
+      ];
+    }
+    _markDirty();
+    _notify();
+  }
+
+  void focusBlock(String? blockId, {int offset = -1}) {
+    _focusedBlockId = blockId;
+    _pendingFocusOffset = offset;
+    if (blockId == null) {
+      _slashTrigger = null;
+      _wikiTrigger = null;
+    }
+    _notify();
+  }
+
+  void focusFirstBlock() {
+    if (_blocks.isEmpty) {
+      _blocks = [OutlineBlock(kind: OutlineBlockKind.paragraph)];
+      _bufferVersion++;
+    }
+    focusBlock(_blocks.first.id, offset: 0);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Block CRUD & Real-Time Markdown Input Rules
+  // ---------------------------------------------------------------------------
+
+  void updateBlockText(
+    int index,
+    String text, {
+    int cursorOffset = -1,
+    bool applyInputRules = true,
+  }) {
+    if (readOnly || index < 0 || index >= _blocks.length) return;
+    final cur = _blocks[index];
+
+    if (applyInputRules && cur.kind == OutlineBlockKind.paragraph) {
+      final transformed = _tryMarkdownInputRule(cur, text);
+      if (transformed != null) {
+        _pushUndo(null);
+        _blocks[index] = transformed;
+        _focusedBlockId = transformed.id;
+        _pendingFocusOffset = transformed.text.length;
+        _bufferVersion++;
+        _slashTrigger = null;
+        _wikiTrigger = null;
+        _markDirty();
+        _notify();
+        return;
+      }
+    }
+
+    if (cur.text == text) {
+      _updateTriggers(index, text, cursorOffset);
+      return;
+    }
+    _pushUndo('edit-${cur.id}');
+    _blocks[index] = cur.copyWith(text: text);
+    _updateTriggers(index, text, cursorOffset);
+    _markDirty();
+    if (_findOpen) _recomputeFindMatches();
+    _notify();
+  }
+
+  OutlineBlock? _tryMarkdownInputRule(OutlineBlock cur, String text) {
+    if (text == '# ') {
+      return cur.copyWith(kind: OutlineBlockKind.heading1, text: '');
+    }
+    if (text == '## ') {
+      return cur.copyWith(kind: OutlineBlockKind.heading2, text: '');
+    }
+    if (text == '### ') {
+      return cur.copyWith(kind: OutlineBlockKind.heading3, text: '');
+    }
+    if (text == '#### ') {
+      return cur.copyWith(kind: OutlineBlockKind.heading4, text: '');
+    }
+    if (text == '- ' || text == '* ') {
+      return cur.copyWith(kind: OutlineBlockKind.bulletList, text: '', indent: 0);
+    }
+    if (RegExp(r'^\d+[.)] $').hasMatch(text)) {
+      return cur.copyWith(kind: OutlineBlockKind.orderedList, text: '', indent: 0);
+    }
+    if (text == '[] ' || text == '[ ] ') {
+      return cur.copyWith(
+        kind: OutlineBlockKind.todoList,
+        text: '',
+        checked: false,
+        indent: 0,
+      );
+    }
+    if (text == '[x] ' || text == '[X] ') {
+      return cur.copyWith(
+        kind: OutlineBlockKind.todoList,
+        text: '',
+        checked: true,
+        indent: 0,
+      );
+    }
+    if (text == '> ') {
+      return cur.copyWith(kind: OutlineBlockKind.blockquote, text: '');
+    }
+    if (text == ':::info ') {
+      return cur.copyWith(
+        kind: OutlineBlockKind.callout,
+        calloutVariant: CalloutVariant.info,
+        text: '',
+      );
+    }
+    if (text == ':::tip ') {
+      return cur.copyWith(
+        kind: OutlineBlockKind.callout,
+        calloutVariant: CalloutVariant.tip,
+        text: '',
+      );
+    }
+    if (text == ':::warning ') {
+      return cur.copyWith(
+        kind: OutlineBlockKind.callout,
+        calloutVariant: CalloutVariant.warning,
+        text: '',
+      );
+    }
+    if (text == ':::danger ') {
+      return cur.copyWith(
+        kind: OutlineBlockKind.callout,
+        calloutVariant: CalloutVariant.danger,
+        text: '',
+      );
+    }
+    if (text == '+++ ') {
+      return cur.copyWith(
+        kind: OutlineBlockKind.toggle,
+        text: '',
+        secondaryText: '',
+        collapsed: false,
+      );
+    }
+    if (text == '```' || text == '``` ') {
+      return cur.copyWith(kind: OutlineBlockKind.code, language: '', text: '');
+    }
+    if (text == '---' || text == '***') {
+      return cur.copyWith(kind: OutlineBlockKind.divider, text: '');
+    }
+    if (text == r'$$ ' || text == r'$$') {
+      return cur.copyWith(kind: OutlineBlockKind.math, text: '');
+    }
+    if (text.toUpperCase() == '[TOC]') {
+      return cur.copyWith(kind: OutlineBlockKind.toc, text: '');
+    }
+    return null;
+  }
+
+  void _updateTriggers(int blockIndex, String text, int cursorOffset) {
+    final pos = cursorOffset < 0
+        ? text.length
+        : cursorOffset.clamp(0, text.length);
+    final before = text.substring(0, pos);
+
+    // Check `[[wiki-link` trigger first.
+    final wikiStart = before.lastIndexOf('[[');
+    if (wikiStart >= 0 && !before.substring(wikiStart).contains(']]')) {
+      final q = before.substring(wikiStart + 2);
+      if (!q.contains('\n') && q.length <= 64) {
+        _wikiTrigger = OutlineWikiTrigger(
+          blockIndex: blockIndex,
+          query: q,
+          triggerStartOffset: wikiStart,
+          cursorOffset: pos,
+        );
+        _slashTrigger = null;
+        return;
+      }
+    }
+    _wikiTrigger = null;
+
+    // Check `/` slash command trigger at line start or after whitespace.
+    final slashPos = before.lastIndexOf('/');
+    if (slashPos >= 0) {
+      final validPrefix = slashPos == 0 ||
+          before[slashPos - 1] == ' ' ||
+          before[slashPos - 1] == '\n';
+      final q = before.substring(slashPos + 1);
+      if (validPrefix &&
+          !q.contains(' ') &&
+          !q.contains('\n') &&
+          q.length <= 24) {
+        _slashTrigger = OutlineSlashTrigger(
+          blockIndex: blockIndex,
+          query: q,
+          slashStartOffset: slashPos,
+          cursorOffset: pos,
+        );
+        return;
+      }
+    }
+    _slashTrigger = null;
+  }
+
+  void dismissOverlays() {
+    if (_slashTrigger == null && _wikiTrigger == null) return;
+    _slashTrigger = null;
+    _wikiTrigger = null;
+    _notify();
+  }
+
+  void applySlashCommand(
+    OutlineBlockKind kind, {
+    CalloutVariant? calloutVariant,
+  }) {
+    final trig = _slashTrigger;
+    _slashTrigger = null;
+    if (trig == null || trig.blockIndex < 0 || trig.blockIndex >= _blocks.length) {
+      return;
+    }
+    final idx = trig.blockIndex;
+    final cur = _blocks[idx];
+    final cleaned =
+        '${cur.text.substring(0, trig.slashStartOffset)}${cur.text.substring(trig.cursorOffset)}'
+            .trimLeft();
+
+    _pushUndo(null);
+    if (kind == OutlineBlockKind.table) {
+      _blocks[idx] = OutlineBlock(
+        id: cur.id,
+        kind: OutlineBlockKind.table,
+        rows: [
+          ['Column 1', 'Column 2', 'Column 3'],
+          ['', '', ''],
+          ['', '', ''],
+        ],
+        alignments: const [
+          TableColumnAlign.left,
+          TableColumnAlign.left,
+          TableColumnAlign.left,
+        ],
+      );
+    } else if (kind == OutlineBlockKind.divider ||
+        kind == OutlineBlockKind.toc) {
+      _blocks[idx] = OutlineBlock(id: cur.id, kind: kind);
+      if (idx + 1 >= _blocks.length) {
+        _blocks.add(OutlineBlock(kind: OutlineBlockKind.paragraph));
+      }
+      _focusedBlockId = _blocks[idx + 1].id;
+      _pendingFocusOffset = 0;
+    } else {
+      final converted = OutlineBlock(
+        id: cur.id,
+        kind: kind,
+        text: cleaned,
+        calloutVariant: calloutVariant ?? cur.calloutVariant,
+        secondaryText: kind == OutlineBlockKind.toggle ? '' : '',
+        collapsed: false,
+      );
+      _blocks[idx] = converted;
+      _focusedBlockId = converted.id;
+      _pendingFocusOffset = cleaned.length;
+    }
+    _bufferVersion++;
+    _markDirty();
+    _notify();
+  }
+
+  void applyWikiSuggestion(String targetTitle) {
+    final trig = _wikiTrigger;
+    _wikiTrigger = null;
+    if (trig == null || trig.blockIndex < 0 || trig.blockIndex >= _blocks.length) {
+      return;
+    }
+    final idx = trig.blockIndex;
+    final cur = _blocks[idx];
+    final before = cur.text.substring(0, trig.triggerStartOffset);
+    final after = cur.text.substring(trig.cursorOffset);
+    final insert = '[[$targetTitle]]';
+    _pushUndo(null);
+    _blocks[idx] = cur.copyWith(text: '$before$insert$after');
+    _focusedBlockId = cur.id;
+    _pendingFocusOffset = before.length + insert.length;
+    _bufferVersion++;
+    _markDirty();
+    _notify();
+  }
+
+  void updateToggleBody(int index, String body) {
+    if (readOnly || index < 0 || index >= _blocks.length) return;
+    final cur = _blocks[index];
+    if (cur.secondaryText == body) return;
+    _pushUndo('toggle-${cur.id}');
+    _blocks[index] = cur.copyWith(secondaryText: body);
+    _markDirty();
+    _notify();
+  }
+
+  void toggleCollapseBlock(int index) {
+    if (index < 0 || index >= _blocks.length) return;
+    final cur = _blocks[index];
+    _blocks[index] = cur.copyWith(collapsed: !cur.collapsed);
+    _notify();
+  }
+
+  void toggleTodoBlock(int index) {
+    if (readOnly || index < 0 || index >= _blocks.length) return;
+    final cur = _blocks[index];
+    if (cur.kind != OutlineBlockKind.todoList) return;
+    _pushUndo(null);
+    _blocks[index] = cur.copyWith(checked: !cur.checked);
+    _markDirty();
+    _notify();
+  }
+
+  void setCalloutVariant(int index, CalloutVariant variant) {
+    if (readOnly || index < 0 || index >= _blocks.length) return;
+    final cur = _blocks[index];
+    if (cur.calloutVariant == variant) return;
+    _pushUndo(null);
+    _blocks[index] = cur.copyWith(calloutVariant: variant);
+    _markDirty();
+    _notify();
+  }
+
+  void setCodeLanguage(int index, String language) {
+    if (readOnly || index < 0 || index >= _blocks.length) return;
+    final cur = _blocks[index];
+    _pushUndo(null);
+    _blocks[index] = cur.copyWith(language: language);
+    _markDirty();
+    _notify();
+  }
+
+  void setImageStyle(
+    int index, {
+    ImageWidthPreset? width,
+    String? align,
+    String? caption,
+  }) {
+    if (readOnly || index < 0 || index >= _blocks.length) return;
+    final cur = _blocks[index];
+    _pushUndo(null);
+    _blocks[index] = cur.copyWith(
+      imageWidth: width ?? cur.imageWidth,
+      imageAlign: align ?? cur.imageAlign,
+      text: caption ?? cur.text,
+    );
+    _markDirty();
+    _notify();
+  }
+
+  void convertBlockKind(int index, OutlineBlockKind targetKind) {
+    if (readOnly || index < 0 || index >= _blocks.length) return;
+    final cur = _blocks[index];
+    if (cur.kind == targetKind) return;
+    _pushUndo(null);
+    if (targetKind == OutlineBlockKind.table) {
+      _blocks[index] = OutlineBlock(
+        id: cur.id,
+        kind: OutlineBlockKind.table,
+        rows: [
+          ['Column 1', 'Column 2'],
+          [cur.text, ''],
+        ],
+        alignments: const [TableColumnAlign.left, TableColumnAlign.left],
+      );
+    } else {
+      _blocks[index] = cur.copyWith(
+        kind: targetKind,
+        indent: targetKind.isList ? cur.indent : 0,
+      );
+    }
+    _bufferVersion++;
+    _markDirty();
+    _notify();
+  }
+
+  void insertBlockAfter(
+    int index, {
+    OutlineBlockKind kind = OutlineBlockKind.paragraph,
+    int indent = 0,
+    String text = '',
+    bool focus = true,
+  }) {
+    if (readOnly) return;
+    _pushUndo(null);
+    final insertAt = (index + 1).clamp(0, _blocks.length);
+    final nb = kind == OutlineBlockKind.table
+        ? OutlineBlock(
+            kind: OutlineBlockKind.table,
+            rows: [
+              ['Column 1', 'Column 2', 'Column 3'],
+              ['', '', ''],
+            ],
+            alignments: const [
+              TableColumnAlign.left,
+              TableColumnAlign.left,
+              TableColumnAlign.left,
+            ],
+          )
+        : OutlineBlock(kind: kind, indent: indent, text: text);
+    _blocks.insert(insertAt, nb);
+    if (focus) {
+      _focusedBlockId = nb.id;
+      _pendingFocusOffset = text.length;
+    }
+    _bufferVersion++;
+    _markDirty();
+    _notify();
+  }
+
+  void splitBlockAt(int index, int offset) {
+    if (readOnly || index < 0 || index >= _blocks.length) return;
+    final cur = _blocks[index];
+    // Pressing Enter on an empty list item exits the list to paragraph.
+    if (cur.isList && cur.text.isEmpty) {
+      _pushUndo(null);
+      if (cur.indent > 0) {
+        _blocks[index] = cur.copyWith(indent: cur.indent - 1);
+      } else {
+        _blocks[index] = cur.copyWith(kind: OutlineBlockKind.paragraph, indent: 0);
+      }
+      _focusedBlockId = cur.id;
+      _pendingFocusOffset = 0;
+      _bufferVersion++;
+      _markDirty();
+      _notify();
+      return;
+    }
+    final safeOff = offset.clamp(0, cur.text.length);
+    final left = cur.text.substring(0, safeOff);
+    final right = cur.text.substring(safeOff);
+    final nextKind = cur.isList ? cur.kind : OutlineBlockKind.paragraph;
+    final nextIndent = cur.isList ? cur.indent : 0;
+
+    _pushUndo(null);
+    _blocks[index] = cur.copyWith(text: left);
+    final nb = OutlineBlock(kind: nextKind, indent: nextIndent, text: right);
+    _blocks.insert(index + 1, nb);
+    _focusedBlockId = nb.id;
+    _pendingFocusOffset = 0;
+    _bufferVersion++;
+    _slashTrigger = null;
+    _wikiTrigger = null;
+    _markDirty();
+    _notify();
+  }
+
+  void mergeWithPreviousBlock(int index) {
+    if (readOnly || index < 0 || index >= _blocks.length) return;
+    final cur = _blocks[index];
+    if (cur.isList && cur.indent > 0) {
+      outdentBlock(index);
+      return;
+    }
+    if (cur.kind != OutlineBlockKind.paragraph) {
+      convertBlockKind(index, OutlineBlockKind.paragraph);
+      return;
+    }
+    if (index == 0) return;
+    final prev = _blocks[index - 1];
+    if (!prev.isTextual) {
+      deleteBlock(index);
+      return;
+    }
+    _pushUndo(null);
+    final joinAt = prev.text.length;
+    _blocks[index - 1] = prev.copyWith(text: '${prev.text}${cur.text}');
+    _blocks.removeAt(index);
+    _focusedBlockId = prev.id;
+    _pendingFocusOffset = joinAt;
+    _bufferVersion++;
+    _markDirty();
+    _notify();
+  }
+
+  void deleteBlock(int index) {
+    if (readOnly || index < 0 || index >= _blocks.length) return;
+    _pushUndo(null);
+    if (_blocks.length == 1) {
+      _blocks[0] = OutlineBlock(kind: OutlineBlockKind.paragraph);
+      _focusedBlockId = _blocks[0].id;
+    } else {
+      _blocks.removeAt(index);
+      final target = (index - 1).clamp(0, _blocks.length - 1);
+      _focusedBlockId = _blocks[target].id;
+      _pendingFocusOffset = _blocks[target].text.length;
+    }
+    _bufferVersion++;
+    _markDirty();
+    _notify();
+  }
+
+  void duplicateBlock(int index) {
+    if (readOnly || index < 0 || index >= _blocks.length) return;
+    final cur = _blocks[index];
+    _pushUndo(null);
+    final copy = cur.copyWith(
+      id: null,
+      rows: [for (final r in cur.rows) List<String>.from(r)],
+      alignments: List<TableColumnAlign>.from(cur.alignments),
+    );
+    _blocks.insert(
+      index + 1,
+      OutlineBlock(
+        kind: copy.kind,
+        text: copy.text,
+        indent: copy.indent,
+        checked: copy.checked,
+        collapsed: copy.collapsed,
+        secondaryText: copy.secondaryText,
+        calloutVariant: copy.calloutVariant,
+        language: copy.language,
+        rows: copy.rows,
+        alignments: copy.alignments,
+        url: copy.url,
+        metaName: copy.metaName,
+        metaMime: copy.metaMime,
+        metaSize: copy.metaSize,
+        imageWidth: copy.imageWidth,
+        imageAlign: copy.imageAlign,
+      ),
+    );
+    _bufferVersion++;
+    _markDirty();
+    _notify();
+  }
+
+  void moveBlock(int oldIndex, int newIndex) {
+    if (readOnly || oldIndex < 0 || oldIndex >= _blocks.length) return;
+    var target = newIndex;
+    if (target > oldIndex) target -= 1;
+    target = target.clamp(0, _blocks.length - 1);
+    if (target == oldIndex) return;
+    _pushUndo(null);
+    final item = _blocks.removeAt(oldIndex);
+    _blocks.insert(target, item);
+    _bufferVersion++;
+    _markDirty();
+    _notify();
+  }
+
+  void indentBlock(int index) {
+    if (readOnly || index < 0 || index >= _blocks.length) return;
+    final cur = _blocks[index];
+    if (!cur.isList || cur.indent >= 5) return;
+    _pushUndo(null);
+    _blocks[index] = cur.copyWith(indent: cur.indent + 1);
+    _markDirty();
+    _notify();
+  }
+
+  void outdentBlock(int index) {
+    if (readOnly || index < 0 || index >= _blocks.length) return;
+    final cur = _blocks[index];
+    if (!cur.isList || cur.indent <= 0) return;
+    _pushUndo(null);
+    _blocks[index] = cur.copyWith(indent: cur.indent - 1);
+    _markDirty();
+    _notify();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Table Operations
+  // ---------------------------------------------------------------------------
+
+  void updateTableCell(int blockIndex, int row, int col, String value) {
+    if (readOnly || blockIndex < 0 || blockIndex >= _blocks.length) return;
+    final cur = _blocks[blockIndex];
+    if (cur.kind != OutlineBlockKind.table) return;
+    if (row < 0 || row >= cur.rows.length || col < 0 || col >= cur.rows[row].length) {
+      return;
+    }
+    if (cur.rows[row][col] == value) return;
+    _pushUndo('tbl-${cur.id}');
+    final nextRows = [for (final r in cur.rows) List<String>.from(r)];
+    nextRows[row][col] = value;
+    _blocks[blockIndex] = cur.copyWith(rows: nextRows);
+    _markDirty();
+    _notify();
+  }
+
+  void addTableRow(int blockIndex) {
+    if (readOnly || blockIndex < 0 || blockIndex >= _blocks.length) return;
+    final cur = _blocks[blockIndex];
+    if (cur.kind != OutlineBlockKind.table) return;
+    final cols = cur.rows.isEmpty ? 2 : cur.rows.first.length;
+    _pushUndo(null);
+    final nextRows = [
+      for (final r in cur.rows) List<String>.from(r),
+      List<String>.filled(cols, ''),
+    ];
+    _blocks[blockIndex] = cur.copyWith(rows: nextRows);
+    _bufferVersion++;
+    _markDirty();
+    _notify();
+  }
+
+  void removeTableRow(int blockIndex, int row) {
+    if (readOnly || blockIndex < 0 || blockIndex >= _blocks.length) return;
+    final cur = _blocks[blockIndex];
+    if (cur.kind != OutlineBlockKind.table || cur.rows.length <= 2 || row <= 0) {
+      return;
+    }
+    _pushUndo(null);
+    final nextRows = [for (final r in cur.rows) List<String>.from(r)]
+      ..removeAt(row);
+    _blocks[blockIndex] = cur.copyWith(rows: nextRows);
+    _bufferVersion++;
+    _markDirty();
+    _notify();
+  }
+
+  void addTableColumn(int blockIndex) {
+    if (readOnly || blockIndex < 0 || blockIndex >= _blocks.length) return;
+    final cur = _blocks[blockIndex];
+    if (cur.kind != OutlineBlockKind.table) return;
+    _pushUndo(null);
+    final nextRows = [
+      for (var r = 0; r < cur.rows.length; r++)
+        [...cur.rows[r], r == 0 ? 'Column ${cur.rows[r].length + 1}' : ''],
+    ];
+    final nextAligns = [...cur.alignments, TableColumnAlign.left];
+    _blocks[blockIndex] = cur.copyWith(rows: nextRows, alignments: nextAligns);
+    _bufferVersion++;
+    _markDirty();
+    _notify();
+  }
+
+  void removeTableColumn(int blockIndex, int col) {
+    if (readOnly || blockIndex < 0 || blockIndex >= _blocks.length) return;
+    final cur = _blocks[blockIndex];
+    if (cur.kind != OutlineBlockKind.table ||
+        cur.rows.isEmpty ||
+        cur.rows.first.length <= 1) {
+      return;
+    }
+    _pushUndo(null);
+    final nextRows = [
+      for (final r in cur.rows)
+        [
+          for (var c = 0; c < r.length; c++)
+            if (c != col) r[c],
+        ],
+    ];
+    final nextAligns = [
+      for (var c = 0; c < cur.alignments.length; c++)
+        if (c != col) cur.alignments[c],
+    ];
+    _blocks[blockIndex] = cur.copyWith(rows: nextRows, alignments: nextAligns);
+    _bufferVersion++;
+    _markDirty();
+    _notify();
+  }
+
+  void cycleTableColumnAlign(int blockIndex, int col) {
+    if (readOnly || blockIndex < 0 || blockIndex >= _blocks.length) return;
+    final cur = _blocks[blockIndex];
+    if (cur.kind != OutlineBlockKind.table) return;
+    final cols = cur.rows.isEmpty ? 0 : cur.rows.first.length;
+    if (col < 0 || col >= cols) return;
+    _pushUndo(null);
+    final nextAligns = List<TableColumnAlign>.generate(
+      cols,
+      (c) => c < cur.alignments.length ? cur.alignments[c] : TableColumnAlign.left,
+    );
+    nextAligns[col] = nextAligns[col].next;
+    _blocks[blockIndex] = cur.copyWith(alignments: nextAligns);
+    _markDirty();
+    _notify();
+  }
+
+  Future<void> insertSubPageEmbed(int afterIndex, String childTitle) async {
+    if (readOnly || _activePage == null) return;
+    final child = await createPage(
+      parentId: _activePage!.id,
+      title: childTitle,
+      openAfter: false,
+    );
+    if (child == null) return;
+    _pushUndo(null);
+    final idx = (afterIndex + 1).clamp(0, _blocks.length);
+    _blocks.insert(
+      idx,
+      OutlineBlock(
+        kind: OutlineBlockKind.embed,
+        url: child.id,
+        metaName: child.title,
+        text: '',
+      ),
+    );
+    _bufferVersion++;
+    _markDirty();
+    _notify();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Find & Replace
+  // ---------------------------------------------------------------------------
+
+  void setFindOpen(bool open) {
+    if (_findOpen == open) return;
+    _findOpen = open;
+    if (!open) {
+      _findQuery = '';
+      _findMatches = const [];
+      _findActiveIndex = 0;
+    } else {
+      _recomputeFindMatches();
+    }
+    _notify();
+  }
+
+  void setFindQuery(String q) {
+    _findQuery = q;
+    _recomputeFindMatches();
+    _notify();
+  }
+
+  void _recomputeFindMatches() {
+    final needle = _findQuery.trim().toLowerCase();
+    if (needle.isEmpty) {
+      _findMatches = const [];
+      _findActiveIndex = 0;
+      return;
+    }
+    final hits = <OutlineFindMatch>[];
+    for (var i = 0; i < _blocks.length; i++) {
+      final b = _blocks[i];
+      if (!b.isTextual && b.kind != OutlineBlockKind.code && b.kind != OutlineBlockKind.math) {
+        continue;
+      }
+      final hay = b.text.toLowerCase();
+      var idx = 0;
+      while ((idx = hay.indexOf(needle, idx)) >= 0) {
+        hits.add(
+          OutlineFindMatch(
+            blockIndex: i,
+            start: idx,
+            end: idx + needle.length,
+          ),
+        );
+        idx += needle.length;
+      }
+    }
+    _findMatches = hits;
+    if (_findActiveIndex >= hits.length) _findActiveIndex = 0;
+  }
+
+  OutlineFindMatch? nextFindMatch() {
+    if (_findMatches.isEmpty) return null;
+    _findActiveIndex = (_findActiveIndex + 1) % _findMatches.length;
+    _notify();
+    return _findMatches[_findActiveIndex];
+  }
+
+  OutlineFindMatch? prevFindMatch() {
+    if (_findMatches.isEmpty) return null;
+    _findActiveIndex =
+        (_findActiveIndex - 1 + _findMatches.length) % _findMatches.length;
+    _notify();
+    return _findMatches[_findActiveIndex];
+  }
+
+  void replaceActiveMatch(String replacement) {
+    if (readOnly || _findMatches.isEmpty) return;
+    final m = _findMatches[_findActiveIndex];
+    final b = _blocks[m.blockIndex];
+    if (m.end > b.text.length) return;
+    _pushUndo(null);
+    _blocks[m.blockIndex] = b.copyWith(
+      text: '${b.text.substring(0, m.start)}$replacement${b.text.substring(m.end)}',
+    );
+    _bufferVersion++;
+    _recomputeFindMatches();
+    _markDirty();
+    _notify();
+  }
+
+  void replaceAllMatches(String replacement) {
+    if (readOnly || _findMatches.isEmpty) return;
+    final needle = _findQuery.trim();
+    if (needle.isEmpty) return;
+    final re = RegExp(RegExp.escape(needle), caseSensitive: false);
+    _pushUndo(null);
+    var changed = false;
+    for (var i = 0; i < _blocks.length; i++) {
+      final b = _blocks[i];
+      if (!b.isTextual && b.kind != OutlineBlockKind.code && b.kind != OutlineBlockKind.math) {
+        continue;
+      }
+      final next = b.text.replaceAll(re, replacement);
+      if (next != b.text) {
+        _blocks[i] = b.copyWith(text: next);
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    _bufferVersion++;
+    _recomputeFindMatches();
+    _markDirty();
+    _notify();
+  }
+}

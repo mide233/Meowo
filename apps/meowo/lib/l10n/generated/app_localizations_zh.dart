@@ -2598,4 +2598,19 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get searchInNote => '文内搜索';
+
+  @override
+  String get newOutline => '大纲笔记';
+
+  @override
+  String get newOutlineTitle => '新建大纲笔记';
+
+  @override
+  String get kindOutline => '大纲';
+
+  @override
+  String get documentTitleDefaultOutline => '无标题知识库';
+
+  @override
+  String get importMarkdownFolder => '导入 Markdown 文件夹';
 }

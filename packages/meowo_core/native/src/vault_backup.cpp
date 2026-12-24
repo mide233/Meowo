@@ -70,7 +70,8 @@ ParsedManifest parse_vault_manifest(const ZipReader& reader) {
   out.document_count = j.value("documentCount", int64_t{0});
   out.blob_count = j.value("blobCount", int64_t{0});
   if (out.version != kVaultFormatVersion ||
-      out.schema_version != static_cast<uint32_t>(kWorkspaceSchemaVNext)) {
+      (out.schema_version != static_cast<uint32_t>(kWorkspaceSchemaVNext) &&
+       out.schema_version != static_cast<uint32_t>(kWorkspaceSchemaV4))) {
     throw CoreError("invalid_backup", "Unsupported vault backup version");
   }
   for (const auto& item : j["entries"]) {
@@ -348,16 +349,20 @@ VaultBackupInfo extract_and_verify_vault_backup(
     write_vault_progress(progress_path, "extracting", completed, total_steps);
   }
 
-  // Verify extracted workspace.sqlite integrity, schema v4, and blob completeness.
+  // Verify extracted workspace.sqlite integrity, schema v4/v5, and blob completeness.
   write_vault_progress(progress_path, "verifying", completed, total_steps);
   {
     Database verify_db = Database::open_readonly(staged_db_path);
+    const int64_t ver = pragma_int(verify_db, "user_version");
     if (pragma_int(verify_db, "application_id") != kApplicationId ||
-        pragma_int(verify_db, "user_version") != kWorkspaceSchemaVNext) {
+        (ver != kWorkspaceSchemaVNext && ver != kWorkspaceSchemaV4)) {
       throw CoreError("invalid_backup",
                       "Restored workspace.sqlite has incompatible header/version");
     }
-    if (!validate_workspace_vnext_schema(verify_db)) {
+    const bool valid = (ver == kWorkspaceSchemaVNext)
+                           ? validate_workspace_vnext_schema(verify_db)
+                           : validate_workspace_v4_schema(verify_db);
+    if (!valid) {
       throw CoreError("invalid_backup",
                       "Restored workspace.sqlite schema is incomplete");
     }

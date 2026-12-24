@@ -4957,6 +4957,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Search in note'**
   String get searchInNote;
+
+  /// No description provided for @newOutline.
+  ///
+  /// In en, this message translates to:
+  /// **'Outline notebook'**
+  String get newOutline;
+
+  /// No description provided for @newOutlineTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'New outline notebook'**
+  String get newOutlineTitle;
+
+  /// No description provided for @kindOutline.
+  ///
+  /// In en, this message translates to:
+  /// **'Outline'**
+  String get kindOutline;
+
+  /// No description provided for @documentTitleDefaultOutline.
+  ///
+  /// In en, this message translates to:
+  /// **'Untitled wiki'**
+  String get documentTitleDefaultOutline;
+
+  /// No description provided for @importMarkdownFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Import Markdown folder'**
+  String get importMarkdownFolder;
 }
 
 class _AppLocalizationsDelegate

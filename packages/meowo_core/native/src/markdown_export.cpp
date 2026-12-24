@@ -8,6 +8,7 @@
 #include <cmath>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -206,6 +207,54 @@ int64_t write_markdown_notes_export(Database& db,
   out.append("# ");
   out.append(title);
   out.append("\n");
+
+  if (kind == "outline") {
+    if (table_exists(db, "outline_pages")) {
+      struct OutlineNode {
+        std::string id;
+        std::string parent_id;
+        std::string title;
+        std::string md;
+      };
+      std::vector<OutlineNode> nodes;
+      std::unordered_map<std::string, std::vector<size_t>> children;
+      Statement os(
+          db,
+          "SELECT id, COALESCE(parent_id, ''), title, content_markdown "
+          "FROM outline_pages "
+          "WHERE document_id = ? AND deleted_at IS NULL AND trashed_at IS NULL "
+          "  AND is_template = 0 "
+          "ORDER BY sort_key ASC, created_at ASC, id ASC;");
+      os.bind_text_static(1, document_id);
+      while (os.step_row()) {
+        const size_t idx = nodes.size();
+        nodes.push_back(OutlineNode{os.column_text(0), os.column_text(1),
+                                    os.column_text(2), os.column_text(3)});
+        children[nodes[idx].parent_id].push_back(idx);
+      }
+      auto emit = [&](auto&& self, const std::string& pid, int depth) -> void {
+        auto it = children.find(pid);
+        if (it == children.end()) return;
+        for (size_t idx : it->second) {
+          const auto& n = nodes[idx];
+          const int hlevel = std::clamp(depth + 2, 2, 6);
+          out.append("\n---\n\n");
+          out.append(std::string(static_cast<size_t>(hlevel), '#'));
+          out.append(" ");
+          out.append(n.title.empty() ? "Untitled" : n.title);
+          out.append("\n");
+          if (!n.md.empty()) {
+            out.append("\n");
+            out.append(n.md);
+            if (n.md.back() != '\n') out.append("\n");
+          }
+          self(self, n.id, depth + 1);
+        }
+      };
+      emit(emit, "", 0);
+    }
+    return out.finish();
+  }
 
   const bool is_book = (kind == "book");
   if (is_book) {

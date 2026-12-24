@@ -1,0 +1,337 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../ui/surfaces.dart';
+
+/// Lightweight syntax highlighter for Outline code blocks (zero external deps,
+/// theme-aware light & dark palettes).
+class OutlineCodeSyntax {
+  static const List<String> commonLanguages = [
+    '',
+    'dart',
+    'typescript',
+    'javascript',
+    'python',
+    'cpp',
+    'c',
+    'rust',
+    'go',
+    'java',
+    'kotlin',
+    'swift',
+    'sql',
+    'bash',
+    'json',
+    'yaml',
+    'markdown',
+    'html',
+    'css',
+  ];
+
+  static final Set<String> _keywords = {
+    'abstract', 'as', 'async', 'await', 'bool', 'break', 'case', 'catch',
+    'class', 'const', 'continue', 'def', 'default', 'do', 'double', 'else',
+    'enum', 'export', 'extends', 'false', 'final', 'finally', 'float', 'fn',
+    'for', 'from', 'func', 'function', 'if', 'impl', 'implements', 'import',
+    'in', 'int', 'interface', 'is', 'late', 'let', 'match', 'namespace', 'new',
+    'null', 'nullptr', 'override', 'package', 'private', 'pub', 'public',
+    'required', 'return', 'select', 'static', 'struct', 'super', 'switch',
+    'this', 'throw', 'true', 'try', 'type', 'typedef', 'using', 'val', 'var',
+    'void', 'where', 'while', 'with', 'yield',
+    'CREATE', 'TABLE', 'SELECT', 'FROM', 'WHERE', 'INSERT', 'INTO', 'UPDATE',
+    'DELETE', 'JOIN', 'ON', 'AND', 'OR', 'NOT', 'NULL', 'PRIMARY', 'KEY',
+  };
+
+  static final RegExp _tokenRe = RegExp(
+    r'(//[^\n]*|#[^\n]*|--[^\n]*)'
+    r'|("(?:\\.|[^"\\])*"|' "'" r"(?:\\.|[^'\\])*'" r'|`(?:\\.|[^`\\])*`)'
+    r'|(\b\d+(?:\.\d+)?\b)'
+    r'|(\b[A-Za-z_][A-Za-z0-9_]*\b)',
+  );
+
+  static TextSpan highlight(
+    String code,
+    String language, {
+    required bool dark,
+    required TextStyle baseStyle,
+  }) {
+    final commentColor =
+        dark ? const Color(0xFF7D8590) : const Color(0xFF6B7280);
+    final stringColor =
+        dark ? const Color(0xFFA5D6FF) : const Color(0xFF0F766E);
+    final numberColor =
+        dark ? const Color(0xFFF2CC60) : const Color(0xFFB45309);
+    final keywordColor =
+        dark ? const Color(0xFFFF7B72) : const Color(0xFF1D4ED8);
+
+    final spans = <InlineSpan>[];
+    var cursor = 0;
+    for (final m in _tokenRe.allMatches(code)) {
+      if (m.start > cursor) {
+        spans.add(
+          TextSpan(text: code.substring(cursor, m.start), style: baseStyle),
+        );
+      }
+      final tok = m.group(0)!;
+      if (m.group(1) != null) {
+        // Only treat `#` as comment in scripting languages.
+        if (tok.startsWith('#') &&
+            language != 'python' &&
+            language != 'bash' &&
+            language != 'yaml' &&
+            language != '') {
+          spans.add(TextSpan(text: tok, style: baseStyle));
+        } else if (tok.startsWith('--') && language != 'sql') {
+          spans.add(TextSpan(text: tok, style: baseStyle));
+        } else {
+          spans.add(
+            TextSpan(
+              text: tok,
+              style: baseStyle.copyWith(
+                color: commentColor,
+                fontStyle: FontStyle.italic,
+              ),
+            ),
+          );
+        }
+      } else if (m.group(2) != null) {
+        spans.add(
+          TextSpan(text: tok, style: baseStyle.copyWith(color: stringColor)),
+        );
+      } else if (m.group(3) != null) {
+        spans.add(
+          TextSpan(text: tok, style: baseStyle.copyWith(color: numberColor)),
+        );
+      } else if (m.group(4) != null && _keywords.contains(tok)) {
+        spans.add(
+          TextSpan(
+            text: tok,
+            style: baseStyle.copyWith(
+              color: keywordColor,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        );
+      } else {
+        spans.add(TextSpan(text: tok, style: baseStyle));
+      }
+      cursor = m.end;
+    }
+    if (cursor < code.length) {
+      spans.add(TextSpan(text: code.substring(cursor), style: baseStyle));
+    }
+    return TextSpan(style: baseStyle, children: spans);
+  }
+}
+
+class OutlineCodeBlockWidget extends StatefulWidget {
+  const OutlineCodeBlockWidget({
+    super.key,
+    required this.language,
+    required this.code,
+    required this.readOnly,
+    required this.onLanguageChanged,
+    required this.onCodeChanged,
+    required this.onCopyFeedback,
+    this.bufferVersion = 0,
+  });
+
+  final String language;
+  final String code;
+  final bool readOnly;
+  final ValueChanged<String> onLanguageChanged;
+  final ValueChanged<String> onCodeChanged;
+  final VoidCallback onCopyFeedback;
+  final int bufferVersion;
+
+  @override
+  State<OutlineCodeBlockWidget> createState() => _OutlineCodeBlockWidgetState();
+}
+
+class _OutlineCodeBlockWidgetState extends State<OutlineCodeBlockWidget> {
+  late final _CodeEditingController _controller;
+  bool _wrapLines = true;
+  bool _copied = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = _CodeEditingController(
+      text: widget.code,
+      language: widget.language,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant OutlineCodeBlockWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _controller.language = widget.language;
+    if (oldWidget.bufferVersion != widget.bufferVersion &&
+        _controller.text != widget.code) {
+      _controller.text = widget.code;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _copy() async {
+    await Clipboard.setData(ClipboardData(text: _controller.text));
+    if (!mounted) return;
+    setState(() => _copied = true);
+    widget.onCopyFeedback();
+    Future<void>.delayed(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _copied = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final dark = scheme.brightness == Brightness.dark;
+    final bg = dark ? const Color(0xFF16181D) : const Color(0xFFF6F5F1);
+    final headerBg = dark ? const Color(0xFF1F232B) : const Color(0xFFECEAE3);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: scheme.outlineVariant.withValues(alpha: dark ? 0.35 : 0.6),
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            height: 34,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            color: headerBg,
+            child: Row(
+              children: [
+                if (!widget.readOnly)
+                  DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      value: OutlineCodeSyntax.commonLanguages
+                              .contains(widget.language)
+                          ? widget.language
+                          : '',
+                      isDense: true,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontFamily: 'monospace',
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      items: [
+                        for (final lang in OutlineCodeSyntax.commonLanguages)
+                          DropdownMenuItem(
+                            value: lang,
+                            child: Text(lang.isEmpty ? 'plain text' : lang),
+                          ),
+                      ],
+                      onChanged: (v) => widget.onLanguageChanged(v ?? ''),
+                    ),
+                  )
+                else
+                  Text(
+                    widget.language.isEmpty ? 'plain text' : widget.language,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontFamily: 'monospace',
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                const Spacer(),
+                IconButton(
+                  iconSize: 16,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                  tooltip: _wrapLines ? 'No wrap' : 'Wrap lines',
+                  icon: Icon(
+                    _wrapLines ? Icons.wrap_text_rounded : Icons.notes_rounded,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  onPressed: () => setState(() => _wrapLines = !_wrapLines),
+                ),
+                IconButton(
+                  iconSize: 16,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                  tooltip: 'Copy',
+                  icon: Icon(
+                    _copied ? Icons.check_rounded : Icons.content_copy_rounded,
+                    color: _copied ? scheme.primary : scheme.onSurfaceVariant,
+                  ),
+                  onPressed: _copy,
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: _wrapLines
+                ? _buildEditor(dark, scheme)
+                : SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: IntrinsicWidth(child: _buildEditor(dark, scheme)),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEditor(bool dark, ColorScheme scheme) {
+    final style = TextStyle(
+      fontFamily: 'monospace',
+      fontSize: 13.5,
+      height: 1.55,
+      color: scheme.onSurface,
+    );
+    if (widget.readOnly) {
+      return SelectableText.rich(
+        OutlineCodeSyntax.highlight(
+          widget.code,
+          widget.language,
+          dark: dark,
+          baseStyle: style,
+        ),
+      );
+    }
+    return TextField(
+      controller: _controller,
+      maxLines: null,
+      style: style,
+      keyboardType: TextInputType.multiline,
+      decoration: MeowoSurface.borderlessInputDecoration(
+        hintText: '// Code...',
+        contentPadding: EdgeInsets.zero,
+      ),
+      onChanged: widget.onCodeChanged,
+    );
+  }
+}
+
+class _CodeEditingController extends TextEditingController {
+  _CodeEditingController({super.text, required this.language});
+  String language;
+
+  @override
+  TextSpan buildTextSpan({
+    required BuildContext context,
+    TextStyle? style,
+    required bool withComposing,
+  }) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return OutlineCodeSyntax.highlight(
+      text,
+      language,
+      dark: dark,
+      baseStyle: style ?? const TextStyle(fontFamily: 'monospace', fontSize: 13.5),
+    );
+  }
+}

@@ -1,6 +1,11 @@
-# Meowo 协议与 C ABI 规范（vNext / Schema v4）
+# Meowo 协议与 C ABI 规范（vNext / Schema v5）
 
-> 版本：`1.0.0-alpha.27`（`kCoreVersion`）。仅记录当前代码已实现的边界契约；源码：`packages/meowo_core/native/include/meowo_core.h`、`src/core.cpp`、`src/workspace.cpp`、`apps/meowo/lib/core/meowo_core.dart`、`apps/meowo/lib/data/repository.dart`。
+> 版本：`1.0.0-alpha.27`（`kCoreVersion`）。仅记录当前代码已实现的边界契约；源码：`packages/meowo_core/native/include/meowo_core.h`、`src/core.cpp`、`src/workspace.cpp`、`src/outline_ops.cpp`、`apps/meowo/lib/core/meowo_core.dart`、`apps/meowo/lib/data/repository.dart`。
+>
+> **Outline 大纲笔记本 op**（`outline_ops.cpp`）：
+> - 只读允许：`list_outline_pages`、`get_outline_page`、`search_outline_pages`、`export_outline_markdown_tree`
+> - 可写：`create_outline_page`、`update_outline_page`、`move_outline_page`、`duplicate_outline_page`、`trash_outline_page`、`restore_outline_page`、`purge_outline_page`、`archive_outline_page`、`import_outline_markdown_tree`
+> - `list_document_backlinks` 新增可选 `pageTitle`，并在 `mentioningDocuments` 项中对大纲页来源附带 `outlinePageId`、`outlinePageTitle`。
 
 ## 1. C ABI 导出函数
 

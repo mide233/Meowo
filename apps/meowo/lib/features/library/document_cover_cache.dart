@@ -175,7 +175,9 @@ class DocumentCoverCache extends ChangeNotifier {
     final epoch = _epoch;
     ui.Image? image;
     try {
-      if (doc.kind == DocumentKind.book) {
+      if (doc.kind == DocumentKind.outline) {
+        image = null;
+      } else if (doc.kind == DocumentKind.book) {
         if (repository.supportsNativeRgbaRender) {
           try {
             final rendered = await NativeRenderWorker.runWithLowPriority(

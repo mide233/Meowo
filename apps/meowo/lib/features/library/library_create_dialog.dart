@@ -120,9 +120,12 @@ class _CreateDocumentDialogState extends State<_CreateDocumentDialog> {
     super.didChangeDependencies();
     if (_titleInitialized) return;
     _titleInitialized = true;
-    _title.text = widget.kind == DocumentKind.paged
-        ? context.l10n.documentTitleDefaultPaged
-        : context.l10n.documentTitleDefaultInfinite;
+    _title.text = switch (widget.kind) {
+      DocumentKind.paged => context.l10n.documentTitleDefaultPaged,
+      DocumentKind.infinite => context.l10n.documentTitleDefaultInfinite,
+      DocumentKind.outline => context.l10n.documentTitleDefaultOutline,
+      DocumentKind.book => context.l10n.documentTitleDefaultPaged,
+    };
   }
 
   @override
@@ -134,6 +137,7 @@ class _CreateDocumentDialogState extends State<_CreateDocumentDialog> {
   Widget _buildFormContent(BuildContext context) {
     final l10n = context.l10n;
     final paged = widget.kind == DocumentKind.paged;
+    final outline = widget.kind == DocumentKind.outline;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -222,26 +226,28 @@ class _CreateDocumentDialogState extends State<_CreateDocumentDialog> {
             onChanged: (value) => setState(() => _landscape = value),
           ),
         ],
-        const SizedBox(height: 10),
-        Text(
-          l10n.paperBackground,
-          style: Theme.of(context).textTheme.labelLarge,
-        ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final option
-                in paged ? PageBackground.values : kInfinitePageBackgrounds)
-              _PaperTemplateCard(
-                background: option,
-                label: pageBackgroundLabel(l10n, option),
-                selected: _background == option,
-                onTap: () => setState(() => _background = option),
-              ),
-          ],
-        ),
+        if (!outline) ...[
+          const SizedBox(height: 10),
+          Text(
+            l10n.paperBackground,
+            style: Theme.of(context).textTheme.labelLarge,
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final option
+                  in paged ? PageBackground.values : kInfinitePageBackgrounds)
+                _PaperTemplateCard(
+                  background: option,
+                  label: pageBackgroundLabel(l10n, option),
+                  selected: _background == option,
+                  onTap: () => setState(() => _background = option),
+                ),
+            ],
+          ),
+        ],
       ],
     );
   }
@@ -261,8 +267,12 @@ class _CreateDocumentDialogState extends State<_CreateDocumentDialog> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final paged = widget.kind == DocumentKind.paged;
-    final title = paged ? l10n.newPagedTitle : l10n.newInfiniteTitle;
+    final title = switch (widget.kind) {
+      DocumentKind.paged => l10n.newPagedTitle,
+      DocumentKind.infinite => l10n.newInfiniteTitle,
+      DocumentKind.outline => l10n.newOutlineTitle,
+      DocumentKind.book => l10n.newPagedTitle,
+    };
     final sc = widget.scrollController;
     if (sc != null) {
       return Column(

@@ -1,6 +1,6 @@
 # Meowo 交互与界面规范（UX）
 
-> 版本：`1.0.0-alpha.27`（`dev-agent`）。基于当前代码与 `app_zh.arb` 核实，仅记录当前分支已实现功能。
+> 版本：`1.0.0-alpha.27`（`feat/outline-notebook`）。基于当前代码与 `app_zh.arb` 核实，仅记录当前分支已实现功能。新增第三种笔记本类型「大纲笔记」（Collection + 无限嵌套文档树 + 19 种块级 WYSIWYG Markdown 编辑器，支持 `/` 斜杠命令、`[[双链]]`、模板、页内查找替换、目录/反链/信息侧栏及 Markdown 目录导入导出）。
 
 ## 1. 应用外壳与导航
 

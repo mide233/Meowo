@@ -7,25 +7,34 @@ class WikiLinkMentionDoc {
     required this.title,
     required this.kind,
     required this.updatedAt,
+    this.outlinePageId,
+    this.outlinePageTitle,
   });
 
   final String id;
   final String title;
   final DocumentKind kind;
   final int updatedAt;
+  final String? outlinePageId;
+  final String? outlinePageTitle;
 
   factory WikiLinkMentionDoc.fromJson(Map<String, dynamic> json) {
     final rawKind = readString(json['kind'], 'paged');
     final kind = switch (rawKind) {
       'book' => DocumentKind.book,
       'infinite' => DocumentKind.infinite,
+      'outline' => DocumentKind.outline,
       _ => DocumentKind.paged,
     };
+    final opId = readNullableString(json['outlinePageId']);
+    final opTitle = readNullableString(json['outlinePageTitle']);
     return WikiLinkMentionDoc(
       id: readString(json['id']),
       title: readString(json['title'], 'Untitled'),
       kind: kind,
       updatedAt: readInt(json['updatedAt']),
+      outlinePageId: (opId != null && opId.isNotEmpty) ? opId : null,
+      outlinePageTitle: (opTitle != null && opTitle.isNotEmpty) ? opTitle : null,
     );
   }
 }

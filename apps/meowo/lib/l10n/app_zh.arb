@@ -1056,6 +1056,11 @@
   "noFavorites": "暂无收藏文档",
   "noFavoritesBody": "点击文档卡片上的星标，即可收藏到这里。",
   "searchInNote": "文内搜索",
+  "newOutline": "大纲笔记",
+  "newOutlineTitle": "新建大纲笔记",
+  "kindOutline": "大纲",
+  "documentTitleDefaultOutline": "无标题知识库",
+  "importMarkdownFolder": "导入 Markdown 文件夹",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

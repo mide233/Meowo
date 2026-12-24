@@ -2665,4 +2665,19 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get searchInNote => 'Search in note';
+
+  @override
+  String get newOutline => 'Outline notebook';
+
+  @override
+  String get newOutlineTitle => 'New outline notebook';
+
+  @override
+  String get kindOutline => 'Outline';
+
+  @override
+  String get documentTitleDefaultOutline => 'Untitled wiki';
+
+  @override
+  String get importMarkdownFolder => 'Import Markdown folder';
 }

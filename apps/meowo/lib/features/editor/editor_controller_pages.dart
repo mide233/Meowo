@@ -399,6 +399,11 @@ extension _EditorControllerPages on EditorController {
 
   Future<void> _initializeImpl() async {
     if (_disposed) return;
+    if (outlineController != null) {
+      _loading = false;
+      _loadError = null;
+      return;
+    }
     _loading = true;
     _loadError = null;
     _bookSearchGeneration++;

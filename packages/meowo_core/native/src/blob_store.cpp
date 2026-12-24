@@ -463,13 +463,21 @@ BlobGcStats BlobStore::gc_orphans(Database& db, int64_t grace_ms) const {
   const auto audio_refs = collect_audio_note_blob_refs(db);
 
   // Single SQL mark query across all foreign-key references in workspace.sqlite.
+  const bool has_opb = table_exists(db, "outline_page_blobs");
   Statement find_stmt(
       db,
-      "SELECT b.sha256, b.size FROM blobs b "
-      "WHERE b.created_at <= ? "
-      "  AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.source_blob = b.sha256) "
-      "  AND NOT EXISTS (SELECT 1 FROM elements e WHERE e.blob_sha256 = b.sha256 AND e.deleted_at IS NULL) "
-      "  AND NOT EXISTS (SELECT 1 FROM memo_attachments m WHERE m.blob_sha256 = b.sha256);");
+      has_opb
+          ? "SELECT b.sha256, b.size FROM blobs b "
+            "WHERE b.created_at <= ? "
+            "  AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.source_blob = b.sha256) "
+            "  AND NOT EXISTS (SELECT 1 FROM elements e WHERE e.blob_sha256 = b.sha256 AND e.deleted_at IS NULL) "
+            "  AND NOT EXISTS (SELECT 1 FROM memo_attachments m WHERE m.blob_sha256 = b.sha256) "
+            "  AND NOT EXISTS (SELECT 1 FROM outline_page_blobs opb WHERE opb.blob_sha256 = b.sha256);"
+          : "SELECT b.sha256, b.size FROM blobs b "
+            "WHERE b.created_at <= ? "
+            "  AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.source_blob = b.sha256) "
+            "  AND NOT EXISTS (SELECT 1 FROM elements e WHERE e.blob_sha256 = b.sha256 AND e.deleted_at IS NULL) "
+            "  AND NOT EXISTS (SELECT 1 FROM memo_attachments m WHERE m.blob_sha256 = b.sha256);");
   find_stmt.bind_int64(1, cutoff);
   std::vector<std::pair<std::string, int64_t>> orphans;
   while (find_stmt.step_row()) {
@@ -498,13 +506,21 @@ BlobGcStats BlobStore::reclaim_candidates(
   const auto audio_refs = collect_audio_note_blob_refs(db);
   std::unordered_set<std::string> seen;
 
+  const bool has_opb = table_exists(db, "outline_page_blobs");
   Statement chk_stmt(
       db,
-      "SELECT b.size, "
-      "  (SELECT COUNT(*) FROM documents d WHERE d.source_blob = b.sha256) + "
-      "  (SELECT COUNT(*) FROM elements e WHERE e.blob_sha256 = b.sha256 AND e.deleted_at IS NULL) + "
-      "  (SELECT COUNT(*) FROM memo_attachments m WHERE m.blob_sha256 = b.sha256) "
-      "FROM blobs b WHERE b.sha256 = ? LIMIT 1;");
+      has_opb
+          ? "SELECT b.size, "
+            "  (SELECT COUNT(*) FROM documents d WHERE d.source_blob = b.sha256) + "
+            "  (SELECT COUNT(*) FROM elements e WHERE e.blob_sha256 = b.sha256 AND e.deleted_at IS NULL) + "
+            "  (SELECT COUNT(*) FROM memo_attachments m WHERE m.blob_sha256 = b.sha256) + "
+            "  (SELECT COUNT(*) FROM outline_page_blobs opb WHERE opb.blob_sha256 = b.sha256) "
+            "FROM blobs b WHERE b.sha256 = ? LIMIT 1;"
+          : "SELECT b.size, "
+            "  (SELECT COUNT(*) FROM documents d WHERE d.source_blob = b.sha256) + "
+            "  (SELECT COUNT(*) FROM elements e WHERE e.blob_sha256 = b.sha256 AND e.deleted_at IS NULL) + "
+            "  (SELECT COUNT(*) FROM memo_attachments m WHERE m.blob_sha256 = b.sha256) "
+            "FROM blobs b WHERE b.sha256 = ? LIMIT 1;");
   Statement del_stmt(db, "DELETE FROM blobs WHERE sha256 = ?;");
 
   for (const auto& sha : candidates) {

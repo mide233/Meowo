@@ -1,0 +1,491 @@
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+
+import '../editor/math_text.dart';
+
+/// Live-preview Markdown [TextEditingController] that preserves exact UTF-16
+/// character offsets (100% CJK IME safe) while styling bold, italic, strike,
+/// highlight, inline code, inline math, links, wiki-links, and Find matches.
+class OutlineTextEditingController extends TextEditingController {
+  OutlineTextEditingController({super.text});
+
+  String _highlightQuery = '';
+  bool _isActiveFindBlock = false;
+
+  void setFindHighlight(String query, {bool isActiveBlock = false}) {
+    final q = query.trim();
+    if (_highlightQuery == q && _isActiveFindBlock == isActiveBlock) return;
+    _highlightQuery = q;
+    _isActiveFindBlock = isActiveBlock;
+    notifyListeners();
+  }
+
+  static final RegExp _kTokenRe = RegExp(
+    r'(`[^`\n]+`)'
+    r'|(\$\$[^$\n]+\$\$|\$[^$\n]+\$)'
+    r'|(\*\*[^*\n]+\*\*|__[^_\n]+__)'
+    r'|(\*[^*\n]+\*|_[^_\n]+_)'
+    r'|(~~[^~\n]+~~)'
+    r'|(==[^=\n]+==)'
+    r'|(\[\[[^\]\n]+\]\])'
+    r'|(\[[^\]\n]+\]\([^)\n]+\))',
+  );
+
+  @override
+  TextSpan buildTextSpan({
+    required BuildContext context,
+    TextStyle? style,
+    required bool withComposing,
+  }) {
+    final base = style ?? DefaultTextStyle.of(context).style;
+    final scheme = Theme.of(context).colorScheme;
+    final markerStyle = base.copyWith(
+      color: (base.color ?? scheme.onSurface).withValues(alpha: 0.34),
+      fontWeight: FontWeight.w400,
+    );
+    final raw = text;
+    if (raw.isEmpty) return TextSpan(style: base, text: '');
+
+    final children = <InlineSpan>[];
+    var cursor = 0;
+
+    void appendPlain(String slice) {
+      if (slice.isEmpty) return;
+      if (_highlightQuery.isEmpty) {
+        children.add(TextSpan(text: slice, style: base));
+        return;
+      }
+      _appendWithFindHighlight(
+        children,
+        slice,
+        base,
+        _highlightQuery,
+        scheme,
+        _isActiveFindBlock,
+      );
+    }
+
+    for (final m in _kTokenRe.allMatches(raw)) {
+      if (m.start > cursor) {
+        appendPlain(raw.substring(cursor, m.start));
+      }
+      final token = m.group(0)!;
+      if (m.group(1) != null) {
+        // Inline code
+        children.add(TextSpan(text: '`', style: markerStyle));
+        children.add(
+          TextSpan(
+            text: token.substring(1, token.length - 1),
+            style: base.copyWith(
+              fontFamily: 'monospace',
+              fontSize: (base.fontSize ?? 15.5) * 0.9,
+              backgroundColor: scheme.surfaceContainerHighest.withValues(alpha: 0.72),
+            ),
+          ),
+        );
+        children.add(TextSpan(text: '`', style: markerStyle));
+      } else if (m.group(2) != null) {
+        // Inline math
+        final delim = token.startsWith(r'$$') ? r'$$' : r'$';
+        final inner = token.substring(delim.length, token.length - delim.length);
+        children.add(TextSpan(text: delim, style: markerStyle));
+        children.add(
+          TextSpan(
+            text: inner,
+            style: base.copyWith(
+              fontFamily: 'monospace',
+              color: scheme.primary,
+              backgroundColor: scheme.primaryContainer.withValues(alpha: 0.35),
+            ),
+          ),
+        );
+        children.add(TextSpan(text: delim, style: markerStyle));
+      } else if (m.group(3) != null) {
+        // Bold
+        final delim = token.substring(0, 2);
+        children.add(TextSpan(text: delim, style: markerStyle));
+        children.add(
+          TextSpan(
+            text: token.substring(2, token.length - 2),
+            style: base.copyWith(fontWeight: FontWeight.w700),
+          ),
+        );
+        children.add(TextSpan(text: delim, style: markerStyle));
+      } else if (m.group(4) != null) {
+        // Italic
+        final delim = token[0];
+        children.add(TextSpan(text: delim, style: markerStyle));
+        children.add(
+          TextSpan(
+            text: token.substring(1, token.length - 1),
+            style: base.copyWith(fontStyle: FontStyle.italic),
+          ),
+        );
+        children.add(TextSpan(text: delim, style: markerStyle));
+      } else if (m.group(5) != null) {
+        // Strikethrough
+        children.add(TextSpan(text: '~~', style: markerStyle));
+        children.add(
+          TextSpan(
+            text: token.substring(2, token.length - 2),
+            style: base.copyWith(
+              decoration: TextDecoration.lineThrough,
+              color: (base.color ?? scheme.onSurface).withValues(alpha: 0.62),
+            ),
+          ),
+        );
+        children.add(TextSpan(text: '~~', style: markerStyle));
+      } else if (m.group(6) != null) {
+        // Highlight
+        children.add(TextSpan(text: '==', style: markerStyle));
+        children.add(
+          TextSpan(
+            text: token.substring(2, token.length - 2),
+            style: base.copyWith(
+              backgroundColor: const Color(0xFFFDE68A).withValues(alpha: 0.58),
+              color: const Color(0xFF1F2937),
+            ),
+          ),
+        );
+        children.add(TextSpan(text: '==', style: markerStyle));
+      } else if (m.group(7) != null) {
+        // Wiki-link
+        children.add(TextSpan(text: '[[', style: markerStyle));
+        children.add(
+          TextSpan(
+            text: token.substring(2, token.length - 2),
+            style: base.copyWith(
+              color: scheme.primary,
+              decoration: TextDecoration.underline,
+              decorationColor: scheme.primary.withValues(alpha: 0.45),
+            ),
+          ),
+        );
+        children.add(TextSpan(text: ']]', style: markerStyle));
+      } else if (m.group(8) != null) {
+        // Link [label](url)
+        final sep = token.indexOf('](');
+        final label = token.substring(1, sep);
+        final urlPart = token.substring(sep + 2, token.length - 1);
+        children.add(TextSpan(text: '[', style: markerStyle));
+        children.add(
+          TextSpan(
+            text: label,
+            style: base.copyWith(
+              color: scheme.primary,
+              decoration: TextDecoration.underline,
+              decorationColor: scheme.primary.withValues(alpha: 0.55),
+            ),
+          ),
+        );
+        children.add(TextSpan(text: ']($urlPart)', style: markerStyle));
+      }
+      cursor = m.end;
+    }
+    if (cursor < raw.length) {
+      appendPlain(raw.substring(cursor));
+    }
+    return TextSpan(style: base, children: children);
+  }
+}
+
+void _appendWithFindHighlight(
+  List<InlineSpan> out,
+  String text,
+  TextStyle style,
+  String query,
+  ColorScheme scheme,
+  bool isActive,
+) {
+  final lower = text.toLowerCase();
+  final needle = query.toLowerCase();
+  var idx = 0;
+  while (idx < text.length) {
+    final hit = lower.indexOf(needle, idx);
+    if (hit < 0) {
+      out.add(TextSpan(text: text.substring(idx), style: style));
+      break;
+    }
+    if (hit > idx) {
+      out.add(TextSpan(text: text.substring(idx, hit), style: style));
+    }
+    out.add(
+      TextSpan(
+        text: text.substring(hit, hit + needle.length),
+        style: style.copyWith(
+          backgroundColor: isActive
+              ? const Color(0xFFF59E0B).withValues(alpha: 0.65)
+              : const Color(0xFFFDE68A).withValues(alpha: 0.45),
+          color: scheme.brightness == Brightness.dark
+              ? const Color(0xFF111827)
+              : null,
+        ),
+      ),
+    );
+    idx = hit + needle.length;
+  }
+}
+
+/// Clean WYSIWYG inline display used when a block is unfocused or in Read Mode.
+/// Renders clickable links, clickable `[[wikilinks]]`, inline LaTeX math,
+/// inline code chips, bold/italic/strike/highlight without visible markers.
+class OutlineInlineDisplay extends StatefulWidget {
+  const OutlineInlineDisplay({
+    super.key,
+    required this.text,
+    required this.style,
+    this.placeholder = '',
+    this.highlightQuery = '',
+    this.isActiveFindBlock = false,
+    this.onWikiLinkTap,
+    this.onLinkTap,
+  });
+
+  final String text;
+  final TextStyle style;
+  final String placeholder;
+  final String highlightQuery;
+  final bool isActiveFindBlock;
+  final ValueChanged<String>? onWikiLinkTap;
+  final ValueChanged<String>? onLinkTap;
+
+  @override
+  State<OutlineInlineDisplay> createState() => _OutlineInlineDisplayState();
+}
+
+class _OutlineInlineDisplayState extends State<OutlineInlineDisplay> {
+  final List<TapGestureRecognizer> _recognizers = [];
+
+  @override
+  void dispose() {
+    for (final r in _recognizers) {
+      r.dispose();
+    }
+    _recognizers.clear();
+    super.dispose();
+  }
+
+  void _resetRecognizers() {
+    for (final r in _recognizers) {
+      r.dispose();
+    }
+    _recognizers.clear();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _resetRecognizers();
+    final scheme = Theme.of(context).colorScheme;
+    final raw = widget.text;
+    if (raw.isEmpty) {
+      if (widget.placeholder.isEmpty) return const SizedBox(height: 22);
+      return Text(
+        widget.placeholder,
+        style: widget.style.copyWith(
+          color: scheme.onSurfaceVariant.withValues(alpha: 0.45),
+        ),
+      );
+    }
+
+    final base = widget.style;
+    final q = widget.highlightQuery.trim();
+    final spans = <InlineSpan>[];
+    var cursor = 0;
+
+    void pushStyled(String slice, TextStyle s, {GestureRecognizer? rec}) {
+      if (slice.isEmpty) return;
+      if (q.isEmpty || rec != null) {
+        spans.add(TextSpan(text: slice, style: s, recognizer: rec));
+        return;
+      }
+      _appendWithFindHighlight(spans, slice, s, q, scheme, widget.isActiveFindBlock);
+    }
+
+    for (final m in OutlineTextEditingController._kTokenRe.allMatches(raw)) {
+      if (m.start > cursor) {
+        pushStyled(raw.substring(cursor, m.start), base);
+      }
+      final token = m.group(0)!;
+      if (m.group(1) != null) {
+        pushStyled(
+          token.substring(1, token.length - 1),
+          base.copyWith(
+            fontFamily: 'monospace',
+            fontSize: (base.fontSize ?? 15.5) * 0.88,
+            backgroundColor: scheme.surfaceContainerHighest.withValues(alpha: 0.82),
+          ),
+        );
+      } else if (m.group(2) != null) {
+        final delim = token.startsWith(r'$$') ? 2 : 1;
+        final expr = token.substring(delim, token.length - delim);
+        pushStyled(
+          renderLatexToUnicode(expr),
+          base.copyWith(
+            fontStyle: FontStyle.italic,
+            color: scheme.primary,
+          ),
+        );
+      } else if (m.group(3) != null) {
+        pushStyled(
+          token.substring(2, token.length - 2),
+          base.copyWith(fontWeight: FontWeight.w700),
+        );
+      } else if (m.group(4) != null) {
+        pushStyled(
+          token.substring(1, token.length - 1),
+          base.copyWith(fontStyle: FontStyle.italic),
+        );
+      } else if (m.group(5) != null) {
+        pushStyled(
+          token.substring(2, token.length - 2),
+          base.copyWith(
+            decoration: TextDecoration.lineThrough,
+            color: (base.color ?? scheme.onSurface).withValues(alpha: 0.58),
+          ),
+        );
+      } else if (m.group(6) != null) {
+        pushStyled(
+          token.substring(2, token.length - 2),
+          base.copyWith(
+            backgroundColor: const Color(0xFFFDE68A).withValues(alpha: 0.65),
+            color: const Color(0xFF1F2937),
+          ),
+        );
+      } else if (m.group(7) != null) {
+        final inner = token.substring(2, token.length - 2);
+        final pipe = inner.indexOf('|');
+        final target = pipe >= 0 ? inner.substring(0, pipe).trim() : inner.trim();
+        final label = pipe >= 0 ? inner.substring(pipe + 1).trim() : target;
+        final rec = TapGestureRecognizer()
+          ..onTap = widget.onWikiLinkTap == null
+              ? null
+              : () => widget.onWikiLinkTap!(target);
+        _recognizers.add(rec);
+        pushStyled(
+          label,
+          base.copyWith(
+            color: scheme.primary,
+            fontWeight: FontWeight.w500,
+            decoration: TextDecoration.underline,
+            decorationColor: scheme.primary.withValues(alpha: 0.45),
+          ),
+          rec: widget.onWikiLinkTap != null ? rec : null,
+        );
+      } else if (m.group(8) != null) {
+        final sep = token.indexOf('](');
+        final label = token.substring(1, sep);
+        final href = token.substring(sep + 2, token.length - 1).trim();
+        final rec = TapGestureRecognizer()
+          ..onTap = widget.onLinkTap == null ? null : () => widget.onLinkTap!(href);
+        _recognizers.add(rec);
+        pushStyled(
+          label,
+          base.copyWith(
+            color: scheme.primary,
+            decoration: TextDecoration.underline,
+            decorationColor: scheme.primary.withValues(alpha: 0.55),
+          ),
+          rec: widget.onLinkTap != null ? rec : null,
+        );
+      }
+      cursor = m.end;
+    }
+    if (cursor < raw.length) {
+      pushStyled(raw.substring(cursor), base);
+    }
+    return Text.rich(TextSpan(style: base, children: spans));
+  }
+}
+
+/// Wraps or unwraps the active selection with symmetric Markdown [marker]
+/// (`**`, `*`, `~~`, `==`, `` ` ``, `$`).
+TextEditingValue toggleInlineMarker(TextEditingValue value, String marker) {
+  final text = value.text;
+  final sel = value.selection;
+  if (!sel.isValid) return value;
+  final start = sel.start.clamp(0, text.length);
+  final end = sel.end.clamp(0, text.length);
+  final mLen = marker.length;
+
+  if (start == end) {
+    final next = '${text.substring(0, start)}$marker$marker${text.substring(end)}';
+    return TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: start + mLen),
+    );
+  }
+  final selected = text.substring(start, end);
+  // Unwrap if markers surround selection.
+  if (start >= mLen &&
+      end + mLen <= text.length &&
+      text.substring(start - mLen, start) == marker &&
+      text.substring(end, end + mLen) == marker) {
+    final next =
+        '${text.substring(0, start - mLen)}$selected${text.substring(end + mLen)}';
+    return TextEditingValue(
+      text: next,
+      selection: TextSelection(
+        baseOffset: start - mLen,
+        extentOffset: end - mLen,
+      ),
+    );
+  }
+  // Unwrap if selection itself includes markers.
+  if (selected.length >= mLen * 2 &&
+      selected.startsWith(marker) &&
+      selected.endsWith(marker)) {
+    final inner = selected.substring(mLen, selected.length - mLen);
+    final next = '${text.substring(0, start)}$inner${text.substring(end)}';
+    return TextEditingValue(
+      text: next,
+      selection: TextSelection(
+        baseOffset: start,
+        extentOffset: start + inner.length,
+      ),
+    );
+  }
+  final next =
+      '${text.substring(0, start)}$marker$selected$marker${text.substring(end)}';
+  return TextEditingValue(
+    text: next,
+    selection: TextSelection(
+      baseOffset: start + mLen,
+      extentOffset: end + mLen,
+    ),
+  );
+}
+
+TextEditingValue applyInlineLink(
+  TextEditingValue value,
+  String url, {
+  String? fallbackLabel,
+}) {
+  final text = value.text;
+  final sel = value.selection.isValid
+      ? value.selection
+      : TextSelection.collapsed(offset: text.length);
+  final start = sel.start.clamp(0, text.length);
+  final end = sel.end.clamp(0, text.length);
+  final label = start == end ? (fallbackLabel ?? url) : text.substring(start, end);
+  final insert = '[$label]($url)';
+  final next = '${text.substring(0, start)}$insert${text.substring(end)}';
+  return TextEditingValue(
+    text: next,
+    selection: TextSelection.collapsed(offset: start + insert.length),
+  );
+}
+
+TextEditingValue applyWikiLink(TextEditingValue value, String target) {
+  final text = value.text;
+  final sel = value.selection.isValid
+      ? value.selection
+      : TextSelection.collapsed(offset: text.length);
+  final start = sel.start.clamp(0, text.length);
+  final end = sel.end.clamp(0, text.length);
+  final insert = '[[$target]]';
+  final next = '${text.substring(0, start)}$insert${text.substring(end)}';
+  return TextEditingValue(
+    text: next,
+    selection: TextSelection.collapsed(offset: start + insert.length),
+  );
+}

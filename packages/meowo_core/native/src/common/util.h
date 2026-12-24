@@ -15,7 +15,7 @@ using json = nlohmann::json;
 
 constexpr int32_t kApplicationId = 0x4D454F57;  // "MEOW"
 constexpr const char* kCoreVersion = "1.0.0-alpha.27";
-constexpr int kDocumentSchemaVersion = 4;
+constexpr int kDocumentSchemaVersion = 5;
 constexpr int kWorkspaceSchemaVersion = 4;
 constexpr int64_t kMaxAssetBytes = 256ll * 1024ll * 1024ll;
 constexpr size_t kAssetCopyChunkBytes = 1024ull * 1024ull;

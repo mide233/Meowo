@@ -8,7 +8,7 @@ import '../editor/editor_controller.dart';
 import '../editor/markdown_text.dart';
 
 /// Origin of a Markdown `- [ ]` / `- [x]` task harvested across the workspace.
-enum EmbeddedTaskSourceKind { canvasCard, memoBasic, memoDetail }
+enum EmbeddedTaskSourceKind { canvasCard, outlinePage, memoBasic, memoDetail }
 
 /// A live, bidirectional Markdown checklist task harvested from a Note,
 /// Infinite Study Board card, Book Note page, or IM Memo.
@@ -521,6 +521,26 @@ Future<List<EmbeddedMarkdownTask>> harvestEmbeddedTasksNative(
     final docTitle = readString(row['documentTitle']).trim();
     final docKind = docKindById[docId] ?? DocumentKind.paged;
 
+    if (rawSourceKind == 'outline_page') {
+      final opTitle = readString(row['outlinePageTitle']).trim();
+      final label = opTitle.isNotEmpty ? '$docTitle · $opTitle' : docTitle;
+      out.add(
+        EmbeddedMarkdownTask(
+          key: 'outline:$docId:$sourceId:$taskIndex',
+          sourceKind: EmbeddedTaskSourceKind.outlinePage,
+          title: title,
+          completed: completed,
+          taskIndex: taskIndex,
+          sourceTitle: label,
+          updatedAt: updatedAt,
+          documentId: docId,
+          documentKind: DocumentKind.outline,
+          pageId: sourceId,
+        ),
+      );
+      continue;
+    }
+
     if (rawSourceKind == 'element_text') {
       final openTab = openTabByDocId[docId];
       String? resolvedPageId;
@@ -621,11 +641,27 @@ Future<bool> toggleEmbeddedMarkdownTask({
     }
   }
 
-  // 2. Document source (Note / Infinite Study Board / Book note page).
+  // 2. Document source (Outline page / Note / Infinite Study Board / Book note page).
   final docId = task.documentId;
-  final pageIndex = task.pageIndex;
   final pageId = task.pageId;
-  if (docId == null || pageIndex == null) return false;
+  if (docId == null) return false;
+
+  if (task.sourceKind == EmbeddedTaskSourceKind.outlinePage) {
+    if (pageId == null || pageId.isEmpty) return false;
+    final page = workspace.repository.getOutlinePage(docId, pageId);
+    final toggled = toggleMarkdownTaskAt(page.contentMarkdown, task.taskIndex);
+    if (toggled == page.contentMarkdown) return false;
+    workspace.repository.updateOutlinePage(
+      docId,
+      pageId,
+      contentMarkdown: toggled,
+    );
+    cache?.invalidateDoc(docId);
+    return true;
+  }
+
+  final pageIndex = task.pageIndex;
+  if (pageIndex == null) return false;
 
   // If the document is already open in a live EditorController tab:
   EditorController? openTab;

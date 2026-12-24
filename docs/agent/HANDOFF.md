@@ -1,14 +1,14 @@
 # HANDOFF — 当前状态与交接
 
-最后更新：2026-12-24 · 版本 `1.0.0-alpha.27` · 分支 `dev-agent`（**未 push**）
+最后更新：2026-12-24 · 版本 `1.0.0-alpha.27` · 分支 `feat/outline-notebook`（**未 push**）
 
 ## 1. 状态一览
 
 | 项 | 状态 |
 |---|---|
-| 存储 | Storage vNext：单 `workspace.sqlite`（schema v4）+ `blobs/` + ZIP vault；页面正文列已移除，不兼容旧库 |
+| 存储 | Storage vNext：单 `workspace.sqlite`（schema v5，自动无损迁移 v4）+ `blobs/` + ZIP vault；新增 `outline_pages` 与 `outline_page_blobs` |
 | 平台 | Android arm64（主力）、Linux x64；Windows 工程就绪但未在真实 Windows 验证 |
-| 门禁 | C++ GTest **151/151**；`flutter analyze` 无问题；Flutter **716/716**；arm64 Release APK **32.5 MB** |
+| 门禁 | C++ GTest **155/155**；`flutter analyze` 无问题；Flutter **723/723**；arm64 Release APK **33.2 MB** |
 | 设备 | Pixel 3 XL（Android 15）为自动化调试设备；用户平板/手机仅人工查看 |
 | 同步 | 仅数据层就绪（HLC、`local_seq`、墓碑、blob 状态），无传输层/UI |
 
@@ -21,6 +21,12 @@
 | `feat/todo-and-memo`、`feat/storage-vnext-perf`、`feat/flagship-evolution`、`feat/alpha11-reading-studio` | 已合并回主线的历史功能分支 |
 
 ## 3. 近期重要变更
+
+### feat/outline-notebook（基于 alpha.27）
+
+- **第三种笔记本类型：Outline 大纲笔记（`kind='outline'`）**：Collection + 无限层级嵌套文档树（置顶、拖拽重排/嵌套、Emoji 图标、封面、模板、归档、回收站），原生 Flutter 19 种块级 WYSIWYG Markdown 编辑器（标题 H1–H4、嵌套无序/有序/待办清单、引用、4 种 Callout 提示块、可折叠 Toggle + `<details>` 兼容导入、语法高亮代码块 + 复制、交互式表格 + 列对齐、分割线、2D LaTeX 公式块、流式图片 + 缩放灯箱、文件附件、页内 `[TOC]`、嵌入子页面卡片）。
+- **编辑与知识库体验**：实时 Markdown 输入规则、`/` 斜杠命令面板（中英搜索）、`[[双链]]` 自动补全与反链、移动端键盘上方格式化工具栏、页内查找与替换、可读宽/全宽切换、目录/反链/信息三栏侧栏与抽屉、单文件及整棵 Markdown 目录树原子导入/导出。
+- **Schema v5 自动无损迁移**：扩展 `documents.kind`、`wikilinks`、`embedded_tasks`，新增 `outline_pages` 与 `outline_page_blobs`（纳入 blob GC 保护、`.meowo` ZIP64 与同步 delta 冲突副本）；已有 v4 资料库可写打开时自动事务升级，只读打开同时兼容 v4 与 v5。
 
 ### alpha.26 → alpha.27
 

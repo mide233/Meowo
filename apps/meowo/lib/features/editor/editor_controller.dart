@@ -25,6 +25,7 @@ import 'ink_geometry.dart';
 import 'markdown_text.dart';
 import 'page_render.dart';
 import 'page_thumbnail_cache.dart';
+import '../outline/outline_controller.dart';
 import 'reader_page_labels.dart';
 import 'reader_text_selection.dart';
 import 'reading_pace.dart';
@@ -91,6 +92,26 @@ class EditorController extends ChangeNotifier {
     pages = UnmodifiableListView(_pages);
     assetCache = AssetImageCache(repository: repository, documentId: _meta.id)
       ..addListener(_onAssetCacheChanged);
+    if (_meta.kind == DocumentKind.outline) {
+      outlineController = OutlineController(
+        repository: repository,
+        meta: _meta,
+        readOnly: readOnly,
+        onDocumentChanged: (nextMeta) {
+          _meta = nextMeta;
+          onDocumentChanged?.call(nextMeta);
+          _notify();
+        },
+      )..addListener(_onOutlineChanged);
+      _loading = false;
+      unawaited(outlineController!.initialize());
+    }
+  }
+
+  OutlineController? outlineController;
+
+  void _onOutlineChanged() {
+    if (!_disposed) notifyListeners();
   }
 
   final MeowoRepository repository;
@@ -351,9 +372,10 @@ class EditorController extends ChangeNotifier {
   double get eraserRadius => _eraserRadius;
   bool get lassoRectangle => _lassoRectangle;
   String? get activeLayerId => _activeLayerId;
-  SaveStatus get saveStatus => _saveStatus;
-  String? get saveError => _saveError;
-  bool get hasUnsavedChanges => _pending.isNotEmpty;
+  SaveStatus get saveStatus => outlineController?.saveStatus ?? _saveStatus;
+  String? get saveError => outlineController?.saveError ?? _saveError;
+  bool get hasUnsavedChanges =>
+      outlineController?.hasUnsavedChanges ?? _pending.isNotEmpty;
   bool get canUndo => _undoStack.isNotEmpty;
   bool get canRedo => _redoStack.isNotEmpty;
   bool get hasSelection => _selectedIds.isNotEmpty;
@@ -2091,6 +2113,7 @@ class EditorController extends ChangeNotifier {
   void applyExternalMeta({required String title, int? updatedAt}) {
     if (_disposed) return;
     _meta = _meta.copyWith(title: title, updatedAt: updatedAt ?? _meta.updatedAt);
+    outlineController?.applyExternalMeta(title: title, updatedAt: updatedAt);
     _notify();
   }
 
@@ -2149,6 +2172,17 @@ class EditorController extends ChangeNotifier {
   @override
   void dispose() {
     if (_disposed) return;
+    final outline = outlineController;
+    if (outline != null) {
+      outlineController = null;
+      _disposed = true;
+      outline.removeListener(_onOutlineChanged);
+      outline.dispose();
+      assetCache.removeListener(_onAssetCacheChanged);
+      assetCache.dispose();
+      super.dispose();
+      return;
+    }
     _commitLiveGestures();
     if (!readOnly && hasUnsavedChanges) {
       flushSync();

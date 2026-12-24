@@ -47,7 +47,7 @@ CREATE INDEX folders_sync_idx ON folders(local_seq);
 CREATE TABLE documents (
   id               TEXT PRIMARY KEY,
   title            TEXT NOT NULL,
-  kind             TEXT NOT NULL CHECK(kind IN ('paged','infinite','book')),
+  kind             TEXT NOT NULL CHECK(kind IN ('paged','infinite','book','outline')),
   folder_id        TEXT REFERENCES folders(id) ON DELETE SET NULL,
   favorite         INTEGER NOT NULL DEFAULT 0,
   trashed_at       INTEGER,
@@ -269,6 +269,39 @@ CREATE TABLE memo_tags (
 );
 CREATE INDEX memo_tags_tag_idx ON memo_tags(tag, memo_id);
 
+-- 4b. Outline Wiki Notebooks (nested document tree, Markdown blocks)
+CREATE TABLE outline_pages (
+  id               TEXT PRIMARY KEY,
+  document_id      TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  parent_id        TEXT REFERENCES outline_pages(id) ON DELETE SET NULL,
+  sort_key         TEXT NOT NULL,
+  title            TEXT NOT NULL DEFAULT '',
+  icon             TEXT NOT NULL DEFAULT '',
+  cover_json       TEXT,
+  content_markdown TEXT NOT NULL DEFAULT '',
+  pinned           INTEGER NOT NULL DEFAULT 0,
+  is_template      INTEGER NOT NULL DEFAULT 0,
+  archived_at      INTEGER,
+  trashed_at       INTEGER,
+  created_at       INTEGER NOT NULL,
+  updated_at       INTEGER NOT NULL,
+  hlc              TEXT NOT NULL,
+  local_seq        INTEGER NOT NULL DEFAULT 0,
+  deleted_at       INTEGER
+);
+CREATE INDEX outline_pages_doc_tree_idx ON outline_pages(document_id, deleted_at, trashed_at, is_template, parent_id, sort_key);
+CREATE INDEX outline_pages_sync_idx     ON outline_pages(local_seq);
+
+CREATE TABLE outline_page_blobs (
+  page_id     TEXT NOT NULL REFERENCES outline_pages(id) ON DELETE CASCADE,
+  document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  blob_sha256 TEXT NOT NULL REFERENCES blobs(sha256) ON DELETE RESTRICT,
+  kind        TEXT NOT NULL CHECK(kind IN ('image','attachment','cover')),
+  PRIMARY KEY (page_id, blob_sha256, kind)
+);
+CREATE INDEX outline_page_blobs_doc_idx  ON outline_page_blobs(document_id);
+CREATE INDEX outline_page_blobs_blob_idx ON outline_page_blobs(blob_sha256);
+
 -- 5. Global Preferences
 CREATE TABLE settings (
   key        TEXT PRIMARY KEY,
@@ -305,7 +338,7 @@ CREATE VIRTUAL TABLE search_fts USING fts5(
 );
 
 CREATE TABLE wikilinks (
-  source_kind       TEXT NOT NULL CHECK(source_kind IN ('element_text','memo','epub_ann')),
+  source_kind       TEXT NOT NULL CHECK(source_kind IN ('element_text','memo','epub_ann','outline_page')),
   source_id         TEXT NOT NULL,
   source_doc_id     TEXT,
   target_title_norm TEXT NOT NULL,
@@ -314,7 +347,7 @@ CREATE TABLE wikilinks (
 CREATE INDEX wikilinks_target_idx ON wikilinks(target_title_norm);
 
 CREATE TABLE embedded_tasks (
-  source_kind   TEXT NOT NULL CHECK(source_kind IN ('element_text','memo')),
+  source_kind   TEXT NOT NULL CHECK(source_kind IN ('element_text','memo','outline_page')),
   source_id     TEXT NOT NULL,
   document_id   TEXT,
   page_index    INTEGER,
@@ -413,7 +446,7 @@ void create_workspace_vnext_schema(Database& db) {
   db.pragma("PRAGMA user_version = " + std::to_string(kWorkspaceSchemaVNext) + ";");
 }
 
-bool validate_workspace_vnext_schema(Database& db) {
+bool validate_workspace_v4_schema(Database& db) {
   return table_has_columns(db, "local_meta", {"key", "value"}, {"key"}) &&
          table_has_columns(
              db, "blobs",
@@ -518,6 +551,159 @@ bool validate_workspace_vnext_schema(Database& db) {
              {"source_kind", "source_id", "document_id", "page_index",
               "task_index", "title", "completed", "updated_at"},
              {"source_kind", "source_id", "task_index"});
+}
+
+bool validate_workspace_vnext_schema(Database& db) {
+  return validate_workspace_v4_schema(db) &&
+         table_has_columns(
+             db, "outline_pages",
+             {"id", "document_id", "parent_id", "sort_key", "title", "icon",
+              "cover_json", "content_markdown", "pinned", "is_template",
+              "archived_at", "trashed_at", "created_at", "updated_at", "hlc",
+              "local_seq", "deleted_at"},
+             {"id"}) &&
+         table_has_columns(
+             db, "outline_page_blobs",
+             {"page_id", "document_id", "blob_sha256", "kind"},
+             {"page_id", "blob_sha256", "kind"});
+}
+
+void migrate_workspace_v4_to_v5(Database& db) {
+  db.exec("PRAGMA foreign_keys = OFF;");
+  try {
+    Transaction tx(db);
+
+    // 1. Rebuild `documents` to extend kind CHECK constraint with 'outline'.
+    db.exec(R"SQL(
+CREATE TABLE documents_v5 (
+  id               TEXT PRIMARY KEY,
+  title            TEXT NOT NULL,
+  kind             TEXT NOT NULL CHECK(kind IN ('paged','infinite','book','outline')),
+  folder_id        TEXT REFERENCES folders(id) ON DELETE SET NULL,
+  favorite         INTEGER NOT NULL DEFAULT 0,
+  trashed_at       INTEGER,
+  last_opened_at   INTEGER,
+  created_at       INTEGER NOT NULL,
+  updated_at       INTEGER NOT NULL,
+  paper_json       TEXT NOT NULL DEFAULT '{}',
+  brushes_json     TEXT NOT NULL DEFAULT '{}',
+  cover_json       TEXT,
+  book_format      TEXT CHECK(book_format IS NULL OR book_format IN ('pdf','epub')),
+  source_blob      TEXT REFERENCES blobs(sha256) ON DELETE RESTRICT,
+  source_name      TEXT,
+  author           TEXT NOT NULL DEFAULT '',
+  original_title   TEXT NOT NULL DEFAULT '',
+  encrypted        INTEGER NOT NULL DEFAULT 0,
+  page_count       INTEGER NOT NULL DEFAULT 0,
+  outline_json     TEXT,
+  page_labels_json TEXT,
+  hlc              TEXT NOT NULL,
+  local_seq        INTEGER NOT NULL DEFAULT 0,
+  deleted_at       INTEGER
+);
+INSERT INTO documents_v5(
+  id, title, kind, folder_id, favorite, trashed_at, last_opened_at,
+  created_at, updated_at, paper_json, brushes_json, cover_json,
+  book_format, source_blob, source_name, author, original_title,
+  encrypted, page_count, outline_json, page_labels_json,
+  hlc, local_seq, deleted_at
+)
+SELECT
+  id, title, kind, folder_id, favorite, trashed_at, last_opened_at,
+  created_at, updated_at, paper_json, brushes_json, cover_json,
+  book_format, source_blob, source_name, author, original_title,
+  encrypted, page_count, outline_json, page_labels_json,
+  hlc, local_seq, deleted_at
+FROM documents;
+DROP TABLE documents;
+ALTER TABLE documents_v5 RENAME TO documents;
+CREATE INDEX docs_active_updated_idx ON documents(deleted_at, trashed_at, updated_at DESC);
+CREATE INDEX docs_folder_idx         ON documents(deleted_at, trashed_at, folder_id);
+CREATE INDEX docs_favorite_idx       ON documents(deleted_at, trashed_at, favorite);
+CREATE INDEX docs_source_blob_idx    ON documents(source_blob) WHERE source_blob IS NOT NULL;
+CREATE INDEX docs_sync_idx           ON documents(local_seq);
+)SQL");
+
+    // 2. Create outline_pages and outline_page_blobs tables.
+    db.exec(R"SQL(
+CREATE TABLE IF NOT EXISTS outline_pages (
+  id               TEXT PRIMARY KEY,
+  document_id      TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  parent_id        TEXT REFERENCES outline_pages(id) ON DELETE SET NULL,
+  sort_key         TEXT NOT NULL,
+  title            TEXT NOT NULL DEFAULT '',
+  icon             TEXT NOT NULL DEFAULT '',
+  cover_json       TEXT,
+  content_markdown TEXT NOT NULL DEFAULT '',
+  pinned           INTEGER NOT NULL DEFAULT 0,
+  is_template      INTEGER NOT NULL DEFAULT 0,
+  archived_at      INTEGER,
+  trashed_at       INTEGER,
+  created_at       INTEGER NOT NULL,
+  updated_at       INTEGER NOT NULL,
+  hlc              TEXT NOT NULL,
+  local_seq        INTEGER NOT NULL DEFAULT 0,
+  deleted_at       INTEGER
+);
+CREATE INDEX IF NOT EXISTS outline_pages_doc_tree_idx ON outline_pages(document_id, deleted_at, trashed_at, is_template, parent_id, sort_key);
+CREATE INDEX IF NOT EXISTS outline_pages_sync_idx     ON outline_pages(local_seq);
+
+CREATE TABLE IF NOT EXISTS outline_page_blobs (
+  page_id     TEXT NOT NULL REFERENCES outline_pages(id) ON DELETE CASCADE,
+  document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  blob_sha256 TEXT NOT NULL REFERENCES blobs(sha256) ON DELETE RESTRICT,
+  kind        TEXT NOT NULL CHECK(kind IN ('image','attachment','cover')),
+  PRIMARY KEY (page_id, blob_sha256, kind)
+);
+CREATE INDEX IF NOT EXISTS outline_page_blobs_doc_idx  ON outline_page_blobs(document_id);
+CREATE INDEX IF NOT EXISTS outline_page_blobs_blob_idx ON outline_page_blobs(blob_sha256);
+)SQL");
+
+    // 3. Rebuild derived index tables with extended CHECK constraints.
+    db.exec(R"SQL(
+DROP TABLE IF EXISTS wikilinks;
+CREATE TABLE wikilinks (
+  source_kind       TEXT NOT NULL CHECK(source_kind IN ('element_text','memo','epub_ann','outline_page')),
+  source_id         TEXT NOT NULL,
+  source_doc_id     TEXT,
+  target_title_norm TEXT NOT NULL,
+  PRIMARY KEY (source_kind, source_id, target_title_norm)
+);
+CREATE INDEX wikilinks_target_idx ON wikilinks(target_title_norm);
+
+DROP TABLE IF EXISTS embedded_tasks;
+CREATE TABLE embedded_tasks (
+  source_kind   TEXT NOT NULL CHECK(source_kind IN ('element_text','memo','outline_page')),
+  source_id     TEXT NOT NULL,
+  document_id   TEXT,
+  page_index    INTEGER,
+  task_index    INTEGER NOT NULL,
+  title         TEXT NOT NULL,
+  completed     INTEGER NOT NULL DEFAULT 0,
+  updated_at    INTEGER NOT NULL,
+  PRIMARY KEY (source_kind, source_id, task_index)
+);
+CREATE INDEX embedded_tasks_open_idx ON embedded_tasks(completed, updated_at DESC);
+)SQL");
+
+    ensure_workspace_vnext_additive_columns(db);
+    rebuild_all_derived_indexes(db);
+    db.pragma("PRAGMA user_version = " + std::to_string(kWorkspaceSchemaVNext) +
+              ";");
+    tx.commit();
+  } catch (...) {
+    try {
+      db.exec("PRAGMA foreign_keys = ON;");
+    } catch (...) {
+    }
+    throw;
+  }
+  db.exec("PRAGMA foreign_keys = ON;");
+  Statement fk(db, "PRAGMA foreign_key_check;");
+  if (fk.step_row()) {
+    throw CoreError("storage_migration_failed",
+                    "Foreign key check failed after v4->v5 migration");
+  }
 }
 
 bool pages_has_title_column(Database& db) {
@@ -1011,6 +1197,38 @@ void rebuild_all_derived_indexes(Database& db) {
         combined.append(note);
       }
       upsert_fts_row(db, "todo", tid, std::nullopt, std::nullopt, combined);
+    }
+  }
+
+  // 8. Outline pages
+  if (table_exists(db, "outline_pages")) {
+    Statement stmt(
+        db,
+        "SELECT op.id, op.document_id, op.title, op.content_markdown, "
+        "op.updated_at, op.is_template "
+        "FROM outline_pages op "
+        "JOIN documents d ON d.id = op.document_id "
+        "WHERE d.deleted_at IS NULL AND d.trashed_at IS NULL "
+        "  AND op.deleted_at IS NULL AND op.trashed_at IS NULL;");
+    while (stmt.step_row()) {
+      const std::string pid = stmt.column_text(0);
+      const std::string did = stmt.column_text(1);
+      const std::string title = stmt.column_text(2);
+      const std::string md = stmt.column_text(3);
+      const int64_t upd = stmt.column_int64(4);
+      const bool is_template = stmt.column_int(5) != 0;
+      if (is_template) continue;
+      std::string combined = title;
+      if (!md.empty()) {
+        if (!combined.empty()) combined.push_back('\n');
+        combined.append(md);
+      }
+      upsert_fts_row(db, "outline_page", pid, did, std::nullopt, combined);
+      if (!md.empty()) {
+        sync_wikilinks_for_source(db, "outline_page", pid, did, md);
+        sync_embedded_tasks_for_source(db, "outline_page", pid, did,
+                                       std::nullopt, md, upd);
+      }
     }
   }
 }

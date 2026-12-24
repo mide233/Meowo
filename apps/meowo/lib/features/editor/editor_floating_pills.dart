@@ -214,6 +214,7 @@ Future<void> showDocumentDetailsDialog(
     DocumentKind.book =>
       format.isNotEmpty ? '${l10n.kindBook} · $format' : l10n.kindBook,
     DocumentKind.infinite => l10n.kindInfinite,
+    DocumentKind.outline => l10n.kindOutline,
     DocumentKind.paged => l10n.kindPaged,
   };
   final author = book?.author.trim() ?? '';

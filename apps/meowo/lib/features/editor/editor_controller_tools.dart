@@ -73,6 +73,8 @@ extension _EditorControllerTools on EditorController {
 
   bool _flushSyncImpl() {
     if (_disposed) return false;
+    final outline = outlineController;
+    if (outline != null) return outline.flushSync();
     _commitLiveGestures();
     _saveTimer?.cancel();
     _saveTimer = null;
@@ -81,6 +83,8 @@ extension _EditorControllerTools on EditorController {
 
   Future<bool> _flushImpl() async {
     if (_disposed) return false;
+    final outline = outlineController;
+    if (outline != null) return outline.flush();
     await _commitPendingScrollAnchorCandidate(loadMissing: true);
     if (_disposed) return false;
     _commitLiveGestures();

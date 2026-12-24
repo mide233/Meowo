@@ -211,6 +211,7 @@ class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
                 icon: switch (doc.kind) {
                   DocumentKind.book => Icons.menu_book_outlined,
                   DocumentKind.infinite => Icons.open_with,
+                  DocumentKind.outline => Icons.account_tree_outlined,
                   DocumentKind.paged => Icons.description_outlined,
                 },
                 title: doc.title.isEmpty ? l10n.untitled : doc.title,

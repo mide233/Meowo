@@ -2124,7 +2124,10 @@ json Workspace::list_document_backlinks(const json& request) {
   int64_t total_mentions = 0;
   if (!page_index) {
     std::string title_norm;
-    {
+    if (auto override_title = optional_string_field(request, "pageTitle");
+        override_title && !override_title->empty()) {
+      title_norm = normalize_wikilink_target(*override_title);
+    } else {
       Statement t(*db_,
                   "SELECT title FROM documents WHERE id = ? AND deleted_at IS NULL LIMIT 1;");
       t.bind_text_static(1, doc_id);
@@ -2136,24 +2139,43 @@ json Workspace::list_document_backlinks(const json& request) {
       }
     }
     if (!title_norm.empty()) {
+      const bool has_outline_pages = table_exists(*db_, "outline_pages");
       Statement dstmt(
           *db_,
-          "SELECT DISTINCT d.id, d.title, d.kind, d.updated_at "
-          "FROM wikilinks w JOIN documents d ON d.id = w.source_doc_id "
-          "WHERE w.target_title_norm = ? AND w.source_doc_id IS NOT NULL "
-          "  AND w.source_doc_id != ? AND d.deleted_at IS NULL "
-          "  AND d.trashed_at IS NULL "
-          "ORDER BY d.updated_at DESC LIMIT ?;");
+          has_outline_pages
+              ? "SELECT DISTINCT d.id, d.title, d.kind, d.updated_at, "
+                "CASE WHEN w.source_kind = 'outline_page' THEN w.source_id ELSE NULL END, "
+                "CASE WHEN w.source_kind = 'outline_page' THEN COALESCE(op.title, '') ELSE '' END "
+                "FROM wikilinks w "
+                "JOIN documents d ON d.id = w.source_doc_id "
+                "LEFT JOIN outline_pages op ON w.source_kind = 'outline_page' AND op.id = w.source_id "
+                "WHERE w.target_title_norm = ? AND w.source_doc_id IS NOT NULL "
+                "  AND (w.source_doc_id != ? OR w.source_kind = 'outline_page') "
+                "  AND d.deleted_at IS NULL AND d.trashed_at IS NULL "
+                "  AND (w.source_kind != 'outline_page' OR (op.deleted_at IS NULL AND op.trashed_at IS NULL AND op.is_template = 0)) "
+                "ORDER BY d.updated_at DESC LIMIT ?;"
+              : "SELECT DISTINCT d.id, d.title, d.kind, d.updated_at, NULL, '' "
+                "FROM wikilinks w JOIN documents d ON d.id = w.source_doc_id "
+                "WHERE w.target_title_norm = ? AND w.source_doc_id IS NOT NULL "
+                "  AND w.source_doc_id != ? AND d.deleted_at IS NULL "
+                "  AND d.trashed_at IS NULL "
+                "ORDER BY d.updated_at DESC LIMIT ?;");
       dstmt.bind_text_static(1, title_norm);
       dstmt.bind_text_static(2, doc_id);
       dstmt.bind_int64(3, limit);
       while (dstmt.step_row()) {
-        mentioning_documents.push_back(json{
+        json entry{
             {"id", dstmt.column_text(0)},
             {"title", truncate_utf8(sanitize_utf8(dstmt.column_text(1)), 120)},
             {"kind", dstmt.column_text(2)},
             {"updatedAt", dstmt.column_int64(3)},
-        });
+        };
+        if (!dstmt.is_null(4)) {
+          entry["outlinePageId"] = dstmt.column_text(4);
+          entry["outlinePageTitle"] =
+              truncate_utf8(sanitize_utf8(dstmt.column_text(5)), 120);
+        }
+        mentioning_documents.push_back(std::move(entry));
         ++total_mentions;
       }
 
@@ -2196,13 +2218,24 @@ json Workspace::harvest_embedded_tasks(const json& request) {
       optional_bool_field(request, "includeCompleted", false);
   const int64_t limit = int64_field(request, "limit", 200, 1, 1000);
 
+  const bool has_outline_pages = table_exists(*db_, "outline_pages");
   std::string sql =
-      "SELECT t.source_kind, t.source_id, t.document_id, t.page_index, "
-      "t.task_index, t.title, t.completed, t.updated_at, "
-      "COALESCE(d.title, '') "
-      "FROM embedded_tasks t "
-      "LEFT JOIN documents d ON d.id = t.document_id "
-      "WHERE (t.document_id IS NULL OR (d.deleted_at IS NULL AND d.trashed_at IS NULL))";
+      has_outline_pages
+          ? "SELECT t.source_kind, t.source_id, t.document_id, t.page_index, "
+            "t.task_index, t.title, t.completed, t.updated_at, "
+            "COALESCE(d.title, ''), "
+            "CASE WHEN t.source_kind = 'outline_page' THEN COALESCE(op.title, '') ELSE '' END "
+            "FROM embedded_tasks t "
+            "LEFT JOIN documents d ON d.id = t.document_id "
+            "LEFT JOIN outline_pages op ON t.source_kind = 'outline_page' AND op.id = t.source_id "
+            "WHERE (t.document_id IS NULL OR (d.deleted_at IS NULL AND d.trashed_at IS NULL)) "
+            "  AND (t.source_kind != 'outline_page' OR (op.deleted_at IS NULL AND op.trashed_at IS NULL AND op.is_template = 0))"
+          : "SELECT t.source_kind, t.source_id, t.document_id, t.page_index, "
+            "t.task_index, t.title, t.completed, t.updated_at, "
+            "COALESCE(d.title, ''), '' "
+            "FROM embedded_tasks t "
+            "LEFT JOIN documents d ON d.id = t.document_id "
+            "WHERE (t.document_id IS NULL OR (d.deleted_at IS NULL AND d.trashed_at IS NULL))";
   if (!include_completed) sql += " AND t.completed = 0";
   sql += " ORDER BY t.completed ASC, t.updated_at DESC, t.task_index ASC LIMIT ?;";
 
@@ -2210,9 +2243,11 @@ json Workspace::harvest_embedded_tasks(const json& request) {
   stmt.bind_int64(1, limit);
   json items = json::array();
   while (stmt.step_row()) {
-    items.push_back(json{
-        {"sourceKind", stmt.column_text(0)},
-        {"sourceId", stmt.column_text(1)},
+    const std::string skind = stmt.column_text(0);
+    const std::string sid = stmt.column_text(1);
+    json item{
+        {"sourceKind", skind},
+        {"sourceId", sid},
         {"documentId",
          stmt.is_null(2) ? json(nullptr) : json(stmt.column_text(2))},
         {"pageIndex",
@@ -2222,7 +2257,12 @@ json Workspace::harvest_embedded_tasks(const json& request) {
         {"completed", stmt.column_int(6) != 0},
         {"updatedAt", stmt.column_int64(7)},
         {"documentTitle", stmt.column_text(8)},
-    });
+    };
+    if (skind == "outline_page") {
+      item["outlinePageId"] = sid;
+      item["outlinePageTitle"] = stmt.column_text(9);
+    }
+    items.push_back(std::move(item));
   }
   return json{{"items", std::move(items)}};
 }

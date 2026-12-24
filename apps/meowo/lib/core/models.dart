@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' show Color, Offset, Rect, Size;
 
 export 'editor_preferences.dart';
+export 'outline_models.dart';
 export 'reader_models.dart';
 export 'reading_preferences.dart';
 export 'study_models.dart';
@@ -60,11 +61,13 @@ String colorToHex(Color color) {
 enum DocumentKind {
   paged,
   infinite,
-  book;
+  book,
+  outline;
 
   static DocumentKind parse(String? value) => switch (value) {
     'infinite' => DocumentKind.infinite,
     'book' => DocumentKind.book,
+    'outline' => DocumentKind.outline,
     _ => DocumentKind.paged,
   };
 

@@ -1014,8 +1014,9 @@ json create_document_rows_in_tx(Database& db, SyncMetaState& sync,
                                 const std::optional<std::string>& folder_id) {
   const std::string kind =
       optional_string_field(request, "kind").value_or("paged");
-  if (kind != "paged" && kind != "infinite") {
-    throw CoreError("bad_request", "Document kind must be paged or infinite");
+  if (kind != "paged" && kind != "infinite" && kind != "outline") {
+    throw CoreError("bad_request",
+                    "Document kind must be paged, infinite, or outline");
   }
   const std::string title =
       validate_title(optional_string_field(request, "title").value_or("Untitled"));
@@ -1049,24 +1050,45 @@ json create_document_rows_in_tx(Database& db, SyncMetaState& sync,
   doc_stmt.bind_int64(11, stamp.local_seq);
   doc_stmt.step_done();
 
-  const std::string page_id = new_uuidv7();
-  const json initial_page{{"id", page_id},
-                          {"index", 0},
-                          {"width", paper["width"]},
-                          {"height", paper["height"]},
-                          {"background", paper["background"]},
-                          {"isNotePage", false}};
-  insert_page_in_tx(db, id, initial_page, stamp, now);
+  if (kind == "outline") {
+    const std::string root_page_id = new_uuidv7();
+    const std::string root_sort = frac_index::initial();
+    Statement op_stmt(
+        db,
+        "INSERT INTO outline_pages(id, document_id, parent_id, sort_key, title, "
+        "icon, cover_json, content_markdown, pinned, is_template, archived_at, "
+        "trashed_at, created_at, updated_at, hlc, local_seq, deleted_at) "
+        "VALUES(?, ?, NULL, ?, ?, '', NULL, '', 0, 0, NULL, NULL, ?, ?, ?, ?, NULL);");
+    op_stmt.bind_text_static(1, root_page_id);
+    op_stmt.bind_text_static(2, id);
+    op_stmt.bind_text_static(3, root_sort);
+    op_stmt.bind_text_static(4, title);
+    op_stmt.bind_int64(5, now);
+    op_stmt.bind_int64(6, now);
+    op_stmt.bind_text_static(7, stamp.hlc);
+    op_stmt.bind_int64(8, stamp.local_seq);
+    op_stmt.step_done();
+    upsert_fts_row(db, "outline_page", root_page_id, id, std::nullopt, title);
+  } else {
+    const std::string page_id = new_uuidv7();
+    const json initial_page{{"id", page_id},
+                            {"index", 0},
+                            {"width", paper["width"]},
+                            {"height", paper["height"]},
+                            {"background", paper["background"]},
+                            {"isNotePage", false}};
+    insert_page_in_tx(db, id, initial_page, stamp, now);
 
-  const std::string layer_id = new_uuidv7();
-  const json initial_layer{{"id", layer_id},
-                           {"pageId", page_id},
-                           {"index", 0},
-                           {"name", ""},
-                           {"visible", true},
-                           {"locked", false},
-                           {"opacity", 1.0}};
-  insert_layer_in_tx(db, id, initial_layer, stamp, now);
+    const std::string layer_id = new_uuidv7();
+    const json initial_layer{{"id", layer_id},
+                             {"pageId", page_id},
+                             {"index", 0},
+                             {"name", ""},
+                             {"visible", true},
+                             {"locked", false},
+                             {"opacity", 1.0}};
+    insert_layer_in_tx(db, id, initial_layer, stamp, now);
+  }
 
   upsert_fts_row(db, "doc_meta", id, id, std::nullopt, title);
 
@@ -1208,7 +1230,9 @@ json load_document_pages_in_db(Database& db, const std::string& document_id) {
 
 json load_document_header_in_db(Database& db, const std::string& document_id) {
   json meta = load_document_meta_in_db(db, document_id);
-  json pages = load_document_pages_in_db(db, document_id);
+  json pages = (meta.value("kind", "") == "outline")
+                   ? json::array()
+                   : load_document_pages_in_db(db, document_id);
   return json{{"document", std::move(meta)}, {"pages", std::move(pages)}};
 }
 

@@ -1,6 +1,6 @@
-# Meowo 存储与容器格式规范（Storage vNext / Schema v4）
+# Meowo 存储与容器格式规范（Storage vNext / Schema v5）
 
-> 版本：`1.0.0-alpha.27`。仅记录当前代码已实现的磁盘布局、Schema v4、二进制笔画与容器格式；源码：`packages/meowo_core/native/src/workspace_schema.cpp`、`blob_store.h/.cpp`、`document_store.cpp`、`package_io.cpp`、`vault_backup.cpp`、`sync_engine.cpp`。
+> 版本：`1.0.0-alpha.27`（分支 `feat/outline-notebook`）。仅记录当前代码已实现的磁盘布局、Schema v5（自动无损迁移 v4）、二进制笔画与容器格式；源码：`packages/meowo_core/native/src/workspace_schema.cpp`、`outline_ops.cpp`、`blob_store.h/.cpp`、`document_store.cpp`、`package_io.cpp`、`vault_backup.cpp`、`sync_engine.cpp`。
 
 ## 1. 磁盘布局与 SQLite 配置
 
@@ -14,12 +14,12 @@
 └── backups/pre-restore-<ms>-<uuidv7>.meowo-vault  # 恢复前自动快照（最多保留 3 份）
 ```
 
-- **SQLite 头标识**：`PRAGMA application_id = 0x4D454F57`（`"MEOW"`），`PRAGMA user_version = 4`。
+- **SQLite 头标识**：`PRAGMA application_id = 0x4D454F57`（`"MEOW"`），`PRAGMA user_version = 5`。
 - **可写 PRAGMA**：`foreign_keys=ON`、`journal_mode=WAL`、`synchronous=NORMAL`、`temp_store=MEMORY`、`cache_size=-16000`（~16 MiB）、`mmap_size=67108864`（64 MiB）。
 - **只读模式**：锁竞争或只读文件系统时以只读打开并设 `PRAGMA query_only=ON`（无 `-wal`/`-shm` 且普通只读失败时回退 `immutable=1`），不写旁文件、不清理 `tmp/`。
-- **不兼容旧库**：`application_id`、`user_version` 或 schema 校验失败抛 `invalid_document_format`，由启动错误页处理。
+- **Schema v4 → v5 自动无损迁移**：可写打开有效 v4 数据库时自动事务执行 `migrate_workspace_v4_to_v5`（扩展 `documents.kind` 增加 `'outline'`、新增 `outline_pages` 与 `outline_page_blobs`、重建 `wikilinks`/`embedded_tasks` CHECK 约束并校验外键），只读打开同时兼容 v4 与 v5；更旧库（v1–v3）仍拒绝并交由启动错误页处理。
 
-## 2. Schema v4 表结构（共 21 张表）
+## 2. Schema v5 表结构（共 23 张表）
 
 ### 2.1 本地元数据与内容寻址 Blob（2）
 
@@ -33,7 +33,7 @@
 | 表名 | 列（主键加粗） | 约束与关键索引 |
 |---|---|---|
 | `folders` | **`id`**, `name`, `parent_id` FK(SET NULL), `created_at`, `updated_at`, `hlc`, `local_seq`, `deleted_at` | `folders_sync_idx(local_seq)` |
-| `documents` | **`id`**, `title`, `kind`, `folder_id` FK(SET NULL), `favorite`, `trashed_at`, `last_opened_at`, `created_at`, `updated_at`, `paper_json`, `brushes_json`, `cover_json`, `book_format`, `source_blob` FK→blobs(RESTRICT), `source_name`, `author`, `original_title`, `encrypted`, `page_count`, `outline_json`, `page_labels_json`, `hlc`, `local_seq`, `deleted_at` | `kind IN ('paged','infinite','book')`; `book_format IS NULL OR IN ('pdf','epub')`; 索引 `docs_active_updated_idx`, `docs_folder_idx`, `docs_favorite_idx`, `docs_source_blob_idx`, `docs_sync_idx` |
+| `documents` | **`id`**, `title`, `kind`, `folder_id` FK(SET NULL), `favorite`, `trashed_at`, `last_opened_at`, `created_at`, `updated_at`, `paper_json`, `brushes_json`, `cover_json`, `book_format`, `source_blob` FK→blobs(RESTRICT), `source_name`, `author`, `original_title`, `encrypted`, `page_count`, `outline_json`, `page_labels_json`, `hlc`, `local_seq`, `deleted_at` | `kind IN ('paged','infinite','book','outline')`; `book_format IS NULL OR IN ('pdf','epub')`; 索引 `docs_active_updated_idx`, `docs_folder_idx`, `docs_favorite_idx`, `docs_source_blob_idx`, `docs_sync_idx` |
 | `pages` | **`id`**, `document_id` FK(CASCADE), `sort_key`, `page_index`, `width` REAL, `height` REAL, `background`, `is_note_page`, `source_index`, `margin_json`, `title` (加性列，默认 `''`), `updated_at`, `hlc`, `local_seq`, `deleted_at` | `ensure_workspace_vnext_additive_columns` 兼容无 `title` 的早期 v4 库；页面正文列已彻底移除；索引 `pages_doc_order_idx`, `pages_doc_sort_idx`, `pages_sync_idx` |
 | `layers` | **`id`**, `page_id` FK(CASCADE), `document_id` FK(CASCADE), `sort_key`, `layer_index`, `name`, `visible`, `locked`, `opacity` REAL, `updated_at`, `hlc`, `local_seq`, `deleted_at` | `layers_page_idx`, `layers_sync_idx` |
 | `elements` | **`id`**, `layer_id` FK(CASCADE), `page_id` FK(CASCADE), `document_id` FK(CASCADE), `sort_key`, `element_index`, `kind`, `data_json`, `points_blob` BLOB, `blob_sha256` FK→blobs(RESTRICT), `plain_text`, `updated_at`, `hlc`, `local_seq`, `deleted_at` | `kind IN ('stroke','text','image','attachment')`; 索引 `elements_layer_idx`, `elements_layer_active_idx`, `elements_doc_page_active_idx`, `elements_non_stroke_idx`, `elements_blob_idx`, `elements_sync_idx` |
@@ -57,6 +57,13 @@
 | `memo_tags` | (**`memo_id`** FK(CASCADE), **`tag`**) | `memo_tags_tag_idx(tag, memo_id)` |
 | `settings` | **`key`**, `value`, `syncable` (默认 1), `updated_at`, `hlc`, `local_seq` | — |
 
+### 2.4b Outline 大纲笔记本（2）
+
+| 表名 | 列（主键加粗） | 约束与关键索引 |
+|---|---|---|
+| `outline_pages` | **`id`**, `document_id` FK(CASCADE), `parent_id` FK(SET NULL), `sort_key`, `title`, `icon`, `cover_json`, `content_markdown`, `pinned`, `is_template`, `archived_at`, `trashed_at`, `created_at`, `updated_at`, `hlc`, `local_seq`, `deleted_at` | `outline_pages_doc_tree_idx`, `outline_pages_sync_idx` |
+| `outline_page_blobs` | (**`page_id`** FK→outline_pages(CASCADE), **`blob_sha256`** FK→blobs(RESTRICT), **`kind`**) | `kind IN ('image','attachment','cover')`; `outline_page_blobs_doc_idx`, `outline_page_blobs_blob_idx` |
+
 ### 2.5 本地可重建派生索引（5，不同步）
 
 | 表名 | 结构与规则 |
@@ -64,8 +71,8 @@
 | `book_page_texts` | (**`document_id`**, **`page_index`**), `text_content` — 书籍已提取页文本 |
 | `book_index_jobs` | **`document_id`**, `total_pages`, `indexed_pages`, `status` (`pending\|running\|done\|skipped_encrypted\|failed`), `updated_at` |
 | `search_fts` | `FTS5` 虚表：`entity_kind`, `entity_id`, `document_id`, `page_index`（均 `UNINDEXED`）+ `content`，`tokenize='trigram'`。查询 `<3` UTF-8 码点回退 `LIKE`；损坏可由 `recreate_search_index` 重建 |
-| `wikilinks` | (**`source_kind`**, **`source_id`**, **`target_title_norm`**), `source_doc_id`；`source_kind IN ('element_text','memo','epub_ann')`。解析 `[[target#pN@coords|alias]]`（跳过代码/数学公式），小写归一化且保留标题内 `#`（如 `C#`） |
-| `embedded_tasks` | (**`source_kind`**, **`source_id`**, **`task_index`**), `document_id`, `page_index`, `title`, `completed`, `updated_at`；`source_kind IN ('element_text','memo')`。提取代码块外 Markdown 复选框任务 |
+| `wikilinks` | (**`source_kind`**, **`source_id`**, **`target_title_norm`**), `source_doc_id`；`source_kind IN ('element_text','memo','epub_ann','outline_page')`。解析 `[[target#pN@coords|alias]]`（跳过代码/数学公式），小写归一化且保留标题内 `#`（如 `C#`） |
+| `embedded_tasks` | (**`source_kind`**, **`source_id`**, **`task_index`**), `document_id`, `page_index`, `title`, `completed`, `updated_at`；`source_kind IN ('element_text','memo','outline_page')`。提取代码块外 Markdown 复选框任务 |
 
 ## 3. 同步元数据、排序与加密信封
 

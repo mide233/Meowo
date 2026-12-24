@@ -607,7 +607,7 @@ void main() {
     final second = MeowoRepository(core: secondCore, libraryRoot: harness.dir.path);
     addTearDown(second.dispose);
     expect(second.workspaceInfo().readOnly, isTrue);
-    expect(second.workspaceInfo().schema, 4);
+    expect(second.workspaceInfo().schema, 5);
     expect(second.listDocuments(), hasLength(1));
     expect(second.openDocument(id).document.title, 'Shared');
     final source = File('${harness.dir.path}/ro.bin')..writeAsBytesSync([1, 2, 3]);
@@ -1011,7 +1011,7 @@ void main() {
     test('workspace schema v4 uses single workspace.sqlite and NativeDbWorker handles warm calls', () async {
       final harness = await createHarness();
       addTearDown(harness.dispose);
-      expect(harness.repository.workspaceInfo().schema, 4);
+      expect(harness.repository.workspaceInfo().schema, 5);
       expect(File('${harness.dir.path}/workspace.sqlite').existsSync(), isTrue);
 
       final created = harness.repository.createDocument(
@@ -1027,7 +1027,7 @@ void main() {
         worker.invoke('list_documents', const {'trash': false, 'favorites': false, 'sort': 'updated'}),
         worker.invoke('list_folders', const {}),
       ]);
-      expect(results[0]['schema'], 4);
+      expect(results[0]['schema'], 5);
       final items = results[1]['items'] as List;
       expect(items, hasLength(1));
       expect((items.single as Map)['id'], created.document.id);
@@ -1035,7 +1035,7 @@ void main() {
 
       // Sequential reuse stays warm on the same isolate.
       final second = await worker.invoke('workspace_info', const {});
-      expect(second['schema'], 4);
+      expect(second['schema'], 5);
 
       worker.dispose();
       expect(worker.isDisposed, isTrue);

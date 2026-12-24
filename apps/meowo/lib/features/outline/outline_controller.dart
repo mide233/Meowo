@@ -1,0 +1,876 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../../core/models.dart';
+import '../../data/repository.dart';
+import '../editor/editor_controller.dart';
+import 'outline_block_model.dart';
+import 'outline_markdown_codec.dart';
+import 'outline_templates.dart';
+
+part 'outline_controller_editing.dart';
+
+/// Represents a live `/` slash command trigger detected in an active block.
+class OutlineSlashTrigger {
+  const OutlineSlashTrigger({
+    required this.blockIndex,
+    required this.query,
+    required this.slashStartOffset,
+    required this.cursorOffset,
+  });
+
+  final int blockIndex;
+  final String query;
+  final int slashStartOffset;
+  final int cursorOffset;
+}
+
+/// Represents a live `[[` wiki-link trigger detected in an active block.
+class OutlineWikiTrigger {
+  const OutlineWikiTrigger({
+    required this.blockIndex,
+    required this.query,
+    required this.triggerStartOffset,
+    required this.cursorOffset,
+  });
+
+  final int blockIndex;
+  final String query;
+  final int triggerStartOffset;
+  final int cursorOffset;
+}
+
+class _OutlineHistoryEntry {
+  _OutlineHistoryEntry({
+    required this.blocks,
+    required this.title,
+    required this.timestamp,
+    this.coalesceKey,
+  });
+
+  final List<OutlineBlock> blocks;
+  final String title;
+  final int timestamp;
+  final String? coalesceKey;
+}
+
+/// Find-and-replace hit inside the active Outline page.
+class OutlineFindMatch {
+  const OutlineFindMatch({
+    required this.blockIndex,
+    required this.start,
+    required this.end,
+  });
+
+  final int blockIndex;
+  final int start;
+  final int end;
+}
+
+/// Manages one Outline Wiki Notebook (`DocumentKind.outline`):
+/// - Nested page tree (active, pinned, templates, archived, trashed)
+/// - Block-based Markdown buffer with undo/redo & real-time input rules
+/// - Debounced autosave (650 ms, max 3 s) with strict failure retention
+/// - `/` slash commands, `[[` wiki-links, in-page Find & Replace
+/// - Streaming local blob asset staging (`FileImage` path cache, zero base64)
+class OutlineController extends ChangeNotifier {
+  OutlineController({
+    required this.repository,
+    required this.meta,
+    required this.readOnly,
+    this.onDocumentChanged,
+  }) {
+    _loadViewPrefs();
+  }
+
+  final MeowoRepository repository;
+  DocumentMeta meta;
+  final bool readOnly;
+  final void Function(DocumentMeta meta)? onDocumentChanged;
+
+  String get documentId => meta.id;
+
+  bool _disposed = false;
+  bool get isDisposed => _disposed;
+
+  bool _loading = true;
+  bool get loading => _loading;
+
+  String? _loadError;
+  String? get loadError => _loadError;
+
+  List<OutlinePageSummary> _allPages = const [];
+  List<OutlinePageSummary> get allPages => _allPages;
+
+  List<OutlinePageSummary> get activePages =>
+      _allPages.where((p) => p.isActive).toList(growable: false);
+
+  List<OutlineTreeNode> get activeTree => buildOutlineTree(activePages);
+
+  List<OutlinePageSummary> get pinnedPages =>
+      activePages.where((p) => p.pinned).toList(growable: false);
+
+  List<OutlinePageSummary> get templatePages => _allPages
+      .where((p) => p.isTemplate && !p.isTrashed)
+      .toList(growable: false);
+
+  List<OutlinePageSummary> get archivedPages => _allPages
+      .where((p) => p.isArchived && !p.isTrashed && !p.isTemplate)
+      .toList(growable: false);
+
+  List<OutlinePageSummary> get trashedPages =>
+      _allPages.where((p) => p.isTrashed).toList(growable: false);
+
+  OutlinePage? _activePage;
+  OutlinePage? get activePage => _activePage;
+
+  String _title = '';
+  String get title => _title;
+
+  List<OutlineBlock> _blocks = [OutlineBlock(kind: OutlineBlockKind.paragraph)];
+  List<OutlineBlock> get blocks => List.unmodifiable(_blocks);
+
+  List<OutlineHeadingAnchor> get headings => extractOutlineHeadings(_blocks);
+
+  int get wordCount => countOutlineWords(_blocks);
+
+  List<OutlinePageSummary> get breadcrumbs => _activePage == null
+      ? const []
+      : outlineAncestors(_allPages, _activePage!.id);
+
+  List<OutlinePageSummary> childPagesOf(String parentId) =>
+      activePages.where((p) => p.parentId == parentId).toList(growable: false);
+
+  // Active editing / focus state
+  String? _focusedBlockId;
+  String? get focusedBlockId => _focusedBlockId;
+  int _pendingFocusOffset = -1;
+  int consumePendingFocusOffset() {
+    final v = _pendingFocusOffset;
+    _pendingFocusOffset = -1;
+    return v;
+  }
+
+  /// Monotonically bumped when controller replaces block texts externally
+  /// (undo/redo/replaceAll/page switch/input rule), so focused TextFields sync.
+  int _bufferVersion = 0;
+  int get bufferVersion => _bufferVersion;
+
+  // Save state (strict failure retention)
+  SaveStatus _saveStatus = SaveStatus.saved;
+  SaveStatus get saveStatus => _saveStatus;
+  String? _saveError;
+  String? get saveError => _saveError;
+  bool _dirty = false;
+  bool get hasUnsavedChanges => _dirty;
+  Timer? _debounceTimer;
+  Timer? _maxWaitTimer;
+  String? _dirtyPageId;
+
+  // Undo / redo stacks
+  final List<_OutlineHistoryEntry> _undoStack = [];
+  final List<_OutlineHistoryEntry> _redoStack = [];
+  bool get canUndo => _undoStack.isNotEmpty;
+  bool get canRedo => _redoStack.isNotEmpty;
+
+  // Overlays: slash commands & wiki-links
+  OutlineSlashTrigger? _slashTrigger;
+  OutlineSlashTrigger? get slashTrigger => _slashTrigger;
+
+  OutlineWikiTrigger? _wikiTrigger;
+  OutlineWikiTrigger? get wikiTrigger => _wikiTrigger;
+
+  // Find & Replace
+  bool _findOpen = false;
+  bool get findOpen => _findOpen;
+  String _findQuery = '';
+  String get findQuery => _findQuery;
+  List<OutlineFindMatch> _findMatches = const [];
+  List<OutlineFindMatch> get findMatches => _findMatches;
+  int _findActiveIndex = 0;
+  int get findActiveIndex => _findActiveIndex;
+
+  // View preferences
+  bool _readMode = false;
+  bool get readMode => _readMode;
+  bool _fullWidth = false;
+  bool get fullWidth => _fullWidth;
+  bool _sidebarOpen = true;
+  bool get sidebarOpen => _sidebarOpen;
+  int _inspectorTab = 0;
+  int get inspectorTab => _inspectorTab;
+
+  // Sidebar search
+  String _sidebarSearchQuery = '';
+  String get sidebarSearchQuery => _sidebarSearchQuery;
+  List<OutlineSearchHit> _sidebarSearchHits = const [];
+  List<OutlineSearchHit> get sidebarSearchHits => _sidebarSearchHits;
+  int _sidebarSearchGen = 0;
+
+  // Backlinks cache for active page
+  DocumentBacklinks _backlinks = DocumentBacklinks.empty;
+  DocumentBacklinks get backlinks => _backlinks;
+  int _backlinksGen = 0;
+
+  // Local blob extracted file path cache (streaming, zero base64)
+  final Map<String, String> _blobFileCache = {};
+  final Map<String, Future<String?>> _blobFileInflight = {};
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  void _loadViewPrefs() {
+    try {
+      _readMode = repository.getSetting('outline.readMode') == '1';
+      _fullWidth = repository.getSetting('outline.fullWidth') == '1';
+      final sb = repository.getSetting('outline.sidebarOpen');
+      if (sb != null) _sidebarOpen = sb != '0';
+      final tab = int.tryParse(repository.getSetting('outline.inspectorTab') ?? '');
+      if (tab != null && tab >= 0 && tab <= 2) _inspectorTab = tab;
+    } catch (_) {}
+  }
+
+  void setReadMode(bool value) {
+    if (_readMode == value) return;
+    _readMode = value;
+    if (value) {
+      _focusedBlockId = null;
+      _slashTrigger = null;
+      _wikiTrigger = null;
+    }
+    if (!readOnly) {
+      try {
+        repository.setSetting('outline.readMode', value ? '1' : '0');
+      } catch (_) {}
+    }
+    _notify();
+  }
+
+  void setFullWidth(bool value) {
+    if (_fullWidth == value) return;
+    _fullWidth = value;
+    if (!readOnly) {
+      try {
+        repository.setSetting('outline.fullWidth', value ? '1' : '0');
+      } catch (_) {}
+    }
+    _notify();
+  }
+
+  void setSidebarOpen(bool value) {
+    if (_sidebarOpen == value) return;
+    _sidebarOpen = value;
+    if (!readOnly) {
+      try {
+        repository.setSetting('outline.sidebarOpen', value ? '1' : '0');
+      } catch (_) {}
+    }
+    _notify();
+  }
+
+  void setInspectorTab(int tab) {
+    final clamped = tab.clamp(0, 2);
+    if (_inspectorTab == clamped) return;
+    _inspectorTab = clamped;
+    if (!readOnly) {
+      try {
+        repository.setSetting('outline.inspectorTab', '$clamped');
+      } catch (_) {}
+    }
+    if (clamped == 1) unawaited(refreshBacklinks());
+    _notify();
+  }
+
+  void applyExternalMeta({String? title, int? updatedAt}) {
+    meta = DocumentMeta(
+      id: meta.id,
+      title: title ?? meta.title,
+      kind: meta.kind,
+      createdAt: meta.createdAt,
+      updatedAt: updatedAt ?? meta.updatedAt,
+      paper: meta.paper,
+      brushes: meta.brushes,
+      book: meta.book,
+    );
+    _notify();
+  }
+
+  Future<void> initialize({String? initialPageId}) async {
+    _loading = true;
+    _loadError = null;
+    _notify();
+    try {
+      await _reloadPageList();
+      if (_disposed) return;
+      OutlinePageSummary? target;
+      if (initialPageId != null && initialPageId.isNotEmpty) {
+        for (final p in _allPages) {
+          if (p.id == initialPageId) {
+            target = p;
+            break;
+          }
+        }
+      }
+      target ??= pinnedPages.isNotEmpty
+          ? pinnedPages.first
+          : (activePages.isNotEmpty ? activePages.first : null);
+      if (target != null) {
+        await _openPageInternal(target.id);
+      } else if (!readOnly) {
+        final created = repository.createOutlinePage(
+          documentId,
+          title: meta.title,
+        );
+        await _reloadPageList();
+        _applyLoadedPage(created);
+      }
+    } catch (e) {
+      _loadError = e.toString();
+    } finally {
+      _loading = false;
+      _notify();
+    }
+  }
+
+  Future<void> _reloadPageList() async {
+    final list = await repository.listOutlinePagesAsync(
+      documentId,
+      includeArchived: true,
+      includeTemplates: true,
+      includeTrashed: true,
+    );
+    if (_disposed) return;
+    _allPages = list;
+  }
+
+  Future<void> _openPageInternal(String pageId) async {
+    final page = await repository.getOutlinePageAsync(documentId, pageId);
+    if (_disposed) return;
+    _applyLoadedPage(page);
+    unawaited(refreshBacklinks());
+  }
+
+  void _applyLoadedPage(OutlinePage page) {
+    _activePage = page;
+    _title = page.title;
+    _blocks = parseOutlineMarkdown(page.contentMarkdown);
+    _focusedBlockId = null;
+    _slashTrigger = null;
+    _wikiTrigger = null;
+    _undoStack.clear();
+    _redoStack.clear();
+    _dirty = false;
+    _dirtyPageId = null;
+    _saveStatus = SaveStatus.saved;
+    _saveError = null;
+    _bufferVersion++;
+    if (_findOpen) _recomputeFindMatches();
+  }
+
+  /// Switches to [pageId]. Flushes pending changes first; aborts on save error
+  /// so edits are never silently dropped.
+  Future<bool> selectPage(String pageId) async {
+    if (_activePage?.id == pageId) return true;
+    if (_dirty) {
+      final ok = await flush();
+      if (!ok) return false;
+    }
+    try {
+      await _openPageInternal(pageId);
+      _notify();
+      return true;
+    } catch (e) {
+      _saveError = e.toString();
+      _notify();
+      return false;
+    }
+  }
+
+  Future<void> refreshBacklinks() async {
+    final page = _activePage;
+    if (page == null) return;
+    final gen = ++_backlinksGen;
+    try {
+      final result = await repository.listDocumentBacklinksAsync(
+        documentId,
+        pageTitle: page.title.isEmpty ? meta.title : page.title,
+      );
+      if (_disposed || gen != _backlinksGen) return;
+      _backlinks = result;
+      _notify();
+    } catch (_) {}
+  }
+
+  Future<void> setSidebarSearchQuery(String raw) async {
+    _sidebarSearchQuery = raw;
+    final q = raw.trim();
+    final gen = ++_sidebarSearchGen;
+    if (q.isEmpty) {
+      _sidebarSearchHits = const [];
+      _notify();
+      return;
+    }
+    _notify();
+    try {
+      final hits = await repository.searchOutlinePagesAsync(documentId, q);
+      if (_disposed || gen != _sidebarSearchGen) return;
+      _sidebarSearchHits = hits;
+      _notify();
+    } catch (_) {}
+  }
+
+  // ---------------------------------------------------------------------------
+  // Page Tree CRUD
+  // ---------------------------------------------------------------------------
+
+  Future<OutlinePage?> createPage({
+    String? parentId,
+    String title = '',
+    String icon = '',
+    String contentMarkdown = '',
+    bool isTemplate = false,
+    bool openAfter = true,
+  }) async {
+    if (readOnly) return null;
+    if (_dirty && openAfter) {
+      final ok = await flush();
+      if (!ok) return null;
+    }
+    final created = repository.createOutlinePage(
+      documentId,
+      parentId: parentId,
+      title: title,
+      icon: icon,
+      contentMarkdown: contentMarkdown,
+      isTemplate: isTemplate,
+    );
+    await _reloadPageList();
+    if (openAfter) {
+      _applyLoadedPage(created);
+      if (_blocks.isNotEmpty) _focusedBlockId = _blocks.first.id;
+      unawaited(refreshBacklinks());
+    }
+    _notify();
+    return created;
+  }
+
+  Future<OutlinePage?> createPageFromTemplate(
+    OutlineStarterTemplate tpl, {
+    required bool zh,
+    String? parentId,
+  }) => createPage(
+    parentId: parentId,
+    title: tpl.titleFor(zh),
+    icon: tpl.icon,
+    contentMarkdown: tpl.markdownFor(zh),
+    openAfter: true,
+  );
+
+  Future<OutlinePage?> instantiatePageTemplate(
+    String templatePageId, {
+    String? parentId,
+  }) async {
+    if (readOnly) return null;
+    final tpl = await repository.getOutlinePageAsync(documentId, templatePageId);
+    return createPage(
+      parentId: parentId,
+      title: tpl.title,
+      icon: tpl.icon,
+      contentMarkdown: tpl.contentMarkdown,
+      openAfter: true,
+    );
+  }
+
+  Future<void> saveActivePageAsTemplate() async {
+    if (readOnly || _activePage == null) return;
+    if (_dirty) await flush();
+    repository.createOutlinePage(
+      documentId,
+      title: _title.isEmpty ? 'Template' : _title,
+      icon: _activePage!.icon,
+      coverJson: _activePage!.summary.coverJson,
+      contentMarkdown: serializeOutlineBlocks(_blocks),
+      isTemplate: true,
+    );
+    await _reloadPageList();
+    _notify();
+  }
+
+  Future<void> setPageIcon(String pageId, String icon) async {
+    if (readOnly) return;
+    repository.updateOutlinePage(documentId, pageId, icon: icon);
+    if (_activePage?.id == pageId) {
+      _activePage = _activePage!.copyWith(
+        summary: _activePage!.summary.copyWith(icon: icon),
+      );
+    }
+    await _reloadPageList();
+    _notify();
+  }
+
+  Future<void> setPageCover(String pageId, OutlineCover cover) async {
+    if (readOnly) return;
+    final encoded = cover.toJsonString();
+    repository.updateOutlinePage(
+      documentId,
+      pageId,
+      coverJson: encoded,
+      clearCover: encoded == null,
+    );
+    if (_activePage?.id == pageId) {
+      _activePage = _activePage!.copyWith(
+        summary: _activePage!.summary.copyWith(coverJson: encoded),
+      );
+    }
+    await _reloadPageList();
+    _notify();
+  }
+
+  Future<void> togglePinPage(String pageId) async {
+    if (readOnly) return;
+    OutlinePageSummary? target;
+    for (final p in _allPages) {
+      if (p.id == pageId) target = p;
+    }
+    if (target == null) return;
+    final next = !target.pinned;
+    repository.updateOutlinePage(documentId, pageId, pinned: next);
+    if (_activePage?.id == pageId) {
+      _activePage = _activePage!.copyWith(
+        summary: _activePage!.summary.copyWith(pinned: next),
+      );
+    }
+    await _reloadPageList();
+    _notify();
+  }
+
+  Future<void> renamePage(String pageId, String newTitle) async {
+    if (readOnly) return;
+    repository.updateOutlinePage(documentId, pageId, title: newTitle);
+    if (_activePage?.id == pageId) {
+      _title = newTitle;
+      _activePage = _activePage!.copyWith(
+        summary: _activePage!.summary.copyWith(title: newTitle),
+      );
+      _bufferVersion++;
+    }
+    await _reloadPageList();
+    _notify();
+  }
+
+  Future<bool> movePage(
+    String pageId, {
+    String? newParentId,
+    String? beforePageId,
+    String? afterPageId,
+  }) async {
+    if (readOnly) return false;
+    try {
+      repository.moveOutlinePage(
+        documentId,
+        pageId,
+        newParentId: newParentId,
+        beforePageId: beforePageId,
+        afterPageId: afterPageId,
+      );
+      await _reloadPageList();
+      _notify();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<OutlinePage?> duplicatePage(
+    String pageId, {
+    bool includeChildren = true,
+  }) async {
+    if (readOnly) return null;
+    if (_dirty && _activePage?.id == pageId) await flush();
+    final copy = repository.duplicateOutlinePage(
+      documentId,
+      pageId,
+      includeChildren: includeChildren,
+    );
+    await _reloadPageList();
+    _notify();
+    return copy;
+  }
+
+  Future<void> archivePage(String pageId, {required bool archived}) async {
+    if (readOnly) return;
+    repository.archiveOutlinePage(documentId, pageId, archived: archived);
+    await _reloadPageList();
+    if (archived && _activePage?.id == pageId && activePages.isNotEmpty) {
+      await selectPage(activePages.first.id);
+    }
+    _notify();
+  }
+
+  Future<void> trashPage(String pageId) async {
+    if (readOnly) return;
+    if (_activePage?.id == pageId && _dirty) {
+      _cancelTimers();
+      _dirty = false;
+      _dirtyPageId = null;
+    }
+    repository.trashOutlinePage(documentId, pageId);
+    await _reloadPageList();
+    if (_activePage?.id == pageId) {
+      if (activePages.isNotEmpty) {
+        await _openPageInternal(activePages.first.id);
+      } else {
+        _activePage = null;
+      }
+    }
+    _notify();
+  }
+
+  Future<void> restorePage(String pageId) async {
+    if (readOnly) return;
+    repository.restoreOutlinePage(documentId, pageId);
+    await _reloadPageList();
+    _notify();
+  }
+
+  Future<void> purgePage(String pageId) async {
+    if (readOnly) return;
+    repository.purgeOutlinePage(documentId, pageId);
+    await _reloadPageList();
+    if (_activePage?.id == pageId) {
+      if (activePages.isNotEmpty) {
+        await _openPageInternal(activePages.first.id);
+      } else {
+        _activePage = null;
+      }
+    }
+    _notify();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Streaming Asset Blob File Path Cache (zero base64)
+  // ---------------------------------------------------------------------------
+
+  String? cachedBlobFilePath(String sha256) {
+    final p = _blobFileCache[sha256];
+    if (p != null && File(p).existsSync()) return p;
+    return null;
+  }
+
+  Future<String?> resolveBlobFilePath(String sha256, {String ext = '.bin'}) {
+    final existing = cachedBlobFilePath(sha256);
+    if (existing != null) return Future.value(existing);
+    final inflight = _blobFileInflight[sha256];
+    if (inflight != null) return inflight;
+    final future = () async {
+      try {
+        final dir = await getTemporaryDirectory();
+        final outDir = Directory('${dir.path}/meowo-outline-blobs');
+        if (!outDir.existsSync()) outDir.createSync(recursive: true);
+        final outPath = '${outDir.path}/$sha256$ext';
+        if (!File(outPath).existsSync()) {
+          repository.extractAsset(documentId, sha256, outPath);
+        }
+        _blobFileCache[sha256] = outPath;
+        _notify();
+        return outPath;
+      } catch (_) {
+        return null;
+      } finally {
+        _blobFileInflight.remove(sha256);
+      }
+    }();
+    _blobFileInflight[sha256] = future;
+    return future;
+  }
+
+  Future<OutlineBlock?> insertImageFromFile(
+    String path, {
+    required String name,
+    required String mime,
+    int? afterIndex,
+  }) async {
+    if (readOnly || _activePage == null) return null;
+    final asset = await repository.addAssetFromFile(
+      documentId,
+      path,
+      name: name,
+      mime: mime,
+      kind: 'image',
+    );
+    _blobFileCache[asset.id] = path;
+    final block = OutlineBlock(
+      kind: OutlineBlockKind.image,
+      text: '',
+      url: 'meowo-blob://${asset.id}',
+      metaName: name,
+      metaMime: mime,
+      metaSize: asset.size,
+      imageWidth: ImageWidthPreset.medium,
+      imageAlign: 'center',
+    );
+    _pushUndo('insert-image');
+    final idx = afterIndex == null
+        ? _blocks.length
+        : (afterIndex + 1).clamp(0, _blocks.length);
+    _blocks.insert(idx, block);
+    _blocks.insert(
+      idx + 1,
+      OutlineBlock(kind: OutlineBlockKind.paragraph),
+    );
+    _markDirty();
+    _notify();
+    return block;
+  }
+
+  Future<OutlineBlock?> insertAttachmentFromFile(
+    String path, {
+    required String name,
+    required String mime,
+    int? afterIndex,
+  }) async {
+    if (readOnly || _activePage == null) return null;
+    final asset = await repository.addAssetFromFile(
+      documentId,
+      path,
+      name: name,
+      mime: mime,
+      kind: 'attachment',
+    );
+    final block = OutlineBlock(
+      kind: OutlineBlockKind.attachment,
+      url: 'meowo-blob://${asset.id}',
+      metaName: name,
+      metaMime: mime,
+      metaSize: asset.size,
+    );
+    _pushUndo('insert-attachment');
+    final idx = afterIndex == null
+        ? _blocks.length
+        : (afterIndex + 1).clamp(0, _blocks.length);
+    _blocks.insert(idx, block);
+    _markDirty();
+    _notify();
+    return block;
+  }
+
+  Future<void> setCoverFromFile(String path, String mime) async {
+    if (readOnly || _activePage == null) return;
+    final asset = await repository.addAssetFromFile(
+      documentId,
+      path,
+      name: 'cover',
+      mime: mime,
+      kind: 'image',
+    );
+    _blobFileCache[asset.id] = path;
+    await setPageCover(
+      _activePage!.id,
+      OutlineCover(type: OutlineCoverType.blob, value: asset.id),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Debounced Persistence & Strict Save-Failure Protection
+  // ---------------------------------------------------------------------------
+
+  void _cancelTimers() {
+    _debounceTimer?.cancel();
+    _debounceTimer = null;
+    _maxWaitTimer?.cancel();
+    _maxWaitTimer = null;
+  }
+
+  void _markDirty() {
+    if (readOnly || _activePage == null) return;
+    _dirty = true;
+    _dirtyPageId = _activePage!.id;
+    if (_saveStatus != SaveStatus.saving) {
+      _saveStatus = SaveStatus.saving;
+      _saveError = null;
+    }
+    _debounceTimer?.cancel();
+    _debounceTimer = Timer(const Duration(milliseconds: 650), () {
+      unawaited(flush());
+    });
+    _maxWaitTimer ??= Timer(const Duration(seconds: 3), () {
+      _maxWaitTimer = null;
+      if (_dirty) unawaited(flush());
+    });
+  }
+
+  Future<bool> flush() async => flushSync();
+
+  bool flushSync() {
+    if (_disposed || readOnly) return true;
+    _cancelTimers();
+    if (!_dirty) return _saveStatus != SaveStatus.failed;
+    final pageId = _dirtyPageId ?? _activePage?.id;
+    if (pageId == null) return true;
+
+    final titleSnap = _title;
+    final mdSnap = serializeOutlineBlocks(_blocks);
+    try {
+      final res = repository.updateOutlinePage(
+        documentId,
+        pageId,
+        title: titleSnap,
+        contentMarkdown: mdSnap,
+      );
+      _dirty = false;
+      _dirtyPageId = null;
+      _saveStatus = SaveStatus.saved;
+      _saveError = null;
+      if (_activePage?.id == pageId) {
+        final nextSummary = _activePage!.summary.copyWith(
+          title: titleSnap,
+          updatedAt: res.updatedAt,
+          wordCount: res.wordCount,
+          excerpt: res.excerpt,
+        );
+        _activePage = _activePage!.copyWith(
+          summary: nextSummary,
+          contentMarkdown: mdSnap,
+        );
+        _allPages = [
+          for (final p in _allPages)
+            if (p.id == pageId) nextSummary else p,
+        ];
+      }
+      meta = DocumentMeta(
+        id: meta.id,
+        title: meta.title,
+        kind: meta.kind,
+        createdAt: meta.createdAt,
+        updatedAt: res.updatedAt,
+        paper: meta.paper,
+        brushes: meta.brushes,
+        book: meta.book,
+      );
+      onDocumentChanged?.call(meta);
+      _notify();
+      return true;
+    } catch (e) {
+      // STRICT: keep _dirty = true and preserve user edits in memory!
+      _saveStatus = SaveStatus.failed;
+      _saveError = e.toString();
+      _notify();
+      return false;
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_disposed) return;
+    _cancelTimers();
+    if (_dirty && !readOnly) {
+      flushSync();
+    }
+    _disposed = true;
+    super.dispose();
+  }
+}

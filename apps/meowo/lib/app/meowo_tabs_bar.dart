@@ -423,6 +423,7 @@ class _TabsBarState extends State<_TabsBar> {
     final kindIcon = switch (tab.kind) {
       DocumentKind.book => Icons.menu_book_outlined,
       DocumentKind.infinite => Icons.open_with,
+      DocumentKind.outline => Icons.account_tree_outlined,
       DocumentKind.paged => Icons.description_outlined,
     };
     final tabBorderSide = active
@@ -632,6 +633,7 @@ class _ClosingTabPhantomState extends State<_ClosingTabPhantom>
     final kindIcon = switch (widget.snapshot.kind) {
       DocumentKind.book => Icons.menu_book_outlined,
       DocumentKind.infinite => Icons.open_with,
+      DocumentKind.outline => Icons.account_tree_outlined,
       DocumentKind.paged => Icons.description_outlined,
     };
     return IgnorePointer(

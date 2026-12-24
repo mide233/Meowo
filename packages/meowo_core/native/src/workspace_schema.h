@@ -11,16 +11,24 @@
 
 namespace meowo {
 
-// Schema v4 = clean-slate unified vNext single-database + content-addressed
-// blob store + FTS5 + HLC sync architecture (no v1/v2/v3 legacy baggage).
-constexpr int kWorkspaceSchemaVNext = 4;
+// Schema v5 = unified vNext single-database + content-addressed blob store +
+// FTS5 + HLC sync architecture + Outline Wiki Notebook (outline_pages).
+// Automatically and losslessly migrates existing schema v4 databases on open.
+constexpr int kWorkspaceSchemaV4 = 4;
+constexpr int kWorkspaceSchemaVNext = 5;
 
 // Applies the full vNext DDL on a newly created workspace.sqlite database
 // and initializes local_meta (device_id, hlc_last, next_local_seq, etc.).
 void create_workspace_vnext_schema(Database& db);
 
-// Validates that an existing workspace.sqlite matches vNext schema v4.
+// Validates that an existing workspace.sqlite matches vNext schema v4 or v5.
+bool validate_workspace_v4_schema(Database& db);
 bool validate_workspace_vnext_schema(Database& db);
+
+// Atomically migrates a valid writable schema v4 database to schema v5.
+// Caller must set `PRAGMA foreign_keys = OFF;` before calling; this function
+// re-enables foreign_keys and validates `PRAGMA foreign_key_check;` afterwards.
+void migrate_workspace_v4_to_v5(Database& db);
 
 // Returns true if the `pages` table includes the additive `title` column.
 bool pages_has_title_column(Database& db);

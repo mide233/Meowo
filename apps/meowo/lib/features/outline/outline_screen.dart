@@ -1,0 +1,1042 @@
+import 'dart:async';
+
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../app/workspace_controller.dart';
+import '../../platform/export_target.dart';
+import '../../ui/confirm_dialog.dart';
+import '../../ui/error_feedback.dart';
+import '../../ui/home_chrome.dart';
+import '../../ui/input_dialog.dart';
+import '../../ui/surfaces.dart';
+import '../editor/editor_controller.dart';
+import '../editor/wiki_link_helper.dart';
+import 'outline_block_model.dart';
+import 'outline_block_widgets.dart';
+import 'outline_controller.dart';
+import 'outline_header.dart';
+import 'outline_inline_editor.dart';
+import 'outline_inspector.dart';
+import 'outline_menus.dart';
+import 'outline_sidebar.dart';
+
+class OutlineScreen extends StatefulWidget {
+  const OutlineScreen({
+    super.key,
+    required this.controller,
+    required this.workspace,
+    this.leadingTabsSlot,
+    this.initialPageId,
+  });
+
+  final OutlineController controller;
+  final WorkspaceController workspace;
+  final Widget? leadingTabsSlot;
+  final String? initialPageId;
+
+  @override
+  State<OutlineScreen> createState() => OutlineScreenState();
+}
+
+class OutlineScreenState extends State<OutlineScreen> {
+  final ScrollController _scrollCtrl = ScrollController();
+  final TextEditingController _findCtrl = TextEditingController();
+  final TextEditingController _replaceCtrl = TextEditingController();
+  OutlineTextEditingController? _activeTextCtrl;
+  bool _desktopInspectorOpen = true;
+  bool _mobileSidebarOpen = false;
+  bool _mobileInspectorOpen = false;
+
+  OutlineController get ctrl => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    ctrl.addListener(_onChanged);
+    if (widget.initialPageId != null && widget.initialPageId!.isNotEmpty) {
+      unawaited(ctrl.selectPage(widget.initialPageId!));
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant OutlineScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, widget.controller)) {
+      oldWidget.controller.removeListener(_onChanged);
+      widget.controller.addListener(_onChanged);
+    }
+    if (widget.initialPageId != null &&
+        widget.initialPageId != oldWidget.initialPageId &&
+        widget.initialPageId!.isNotEmpty) {
+      unawaited(ctrl.selectPage(widget.initialPageId!));
+    }
+  }
+
+  @override
+  void dispose() {
+    ctrl.removeListener(_onChanged);
+    _scrollCtrl.dispose();
+    _findCtrl.dispose();
+    _replaceCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  bool handleBack() {
+    if (ctrl.slashTrigger != null || ctrl.wikiTrigger != null) {
+      ctrl.dismissOverlays();
+      return true;
+    }
+    if (ctrl.findOpen) {
+      ctrl.setFindOpen(false);
+      return true;
+    }
+    if (_mobileInspectorOpen) {
+      setState(() => _mobileInspectorOpen = false);
+      return true;
+    }
+    if (_mobileSidebarOpen) {
+      setState(() => _mobileSidebarOpen = false);
+      return true;
+    }
+    return false;
+  }
+
+  bool get _zh => Localizations.localeOf(context).languageCode == 'zh';
+
+  void _applyFormatMarker(String marker) {
+    final tc = _activeTextCtrl;
+    if (tc == null || ctrl.focusedBlockId == null) return;
+    final idx = ctrl.blocks.indexWhere((b) => b.id == ctrl.focusedBlockId);
+    if (idx < 0) return;
+    final next = toggleInlineMarker(tc.value, marker);
+    tc.value = next;
+    ctrl.updateBlockText(
+      idx,
+      next.text,
+      cursorOffset: next.selection.baseOffset,
+      applyInputRules: false,
+    );
+  }
+
+  Future<void> _insertLinkDialog() async {
+    final tc = _activeTextCtrl;
+    final idx = ctrl.focusedBlockId == null
+        ? -1
+        : ctrl.blocks.indexWhere((b) => b.id == ctrl.focusedBlockId);
+    final url = await showTextInputDialog(
+      context,
+      title: _zh ? '插入链接' : 'Insert link',
+      hintText: 'https://...',
+      confirmLabel: _zh ? '插入' : 'Insert',
+    );
+    if (url == null || url.trim().isEmpty || !mounted) return;
+    if (tc != null && idx >= 0) {
+      final next = applyInlineLink(tc.value, url.trim());
+      tc.value = next;
+      ctrl.updateBlockText(
+        idx,
+        next.text,
+        cursorOffset: next.selection.baseOffset,
+        applyInputRules: false,
+      );
+    }
+  }
+
+  Future<void> _handleSlashSelect(OutlineSlashItem item) async {
+    final trig = ctrl.slashTrigger;
+    final afterIdx = trig?.blockIndex ?? ctrl.blocks.length - 1;
+    if (item.isSpecialAction) {
+      ctrl.dismissOverlays();
+      switch (item.specialId) {
+        case 'image':
+          await _pickAndInsertImage(afterIndex: afterIdx);
+        case 'attachment':
+          await _pickAndInsertAttachment(afterIndex: afterIdx);
+        case 'subpage':
+          final title = await showTextInputDialog(
+            context,
+            title: _zh ? '新建并嵌入子页面' : 'New embedded sub-page',
+            hintText: _zh ? '页面标题' : 'Page title',
+            confirmLabel: _zh ? '创建' : 'Create',
+          );
+          if (title != null && title.trim().isNotEmpty) {
+            await ctrl.insertSubPageEmbed(afterIdx, title.trim());
+          }
+      }
+      return;
+    }
+    ctrl.applySlashCommand(item.kind, calloutVariant: item.calloutVariant);
+  }
+
+  Future<void> _pickAndInsertImage({int? afterIndex}) async {
+    final file = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(
+          label: 'Images',
+          extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'],
+        ),
+      ],
+    );
+    if (file == null) return;
+    final ext = file.name.split('.').last.toLowerCase();
+    final mime = switch (ext) {
+      'jpg' || 'jpeg' => 'image/jpeg',
+      'webp' => 'image/webp',
+      'gif' => 'image/gif',
+      _ => 'image/png',
+    };
+    await ctrl.insertImageFromFile(
+      file.path,
+      name: file.name,
+      mime: mime,
+      afterIndex: afterIndex,
+    );
+  }
+
+  Future<void> _pickAndInsertAttachment({int? afterIndex}) async {
+    final file = await openFile();
+    if (file == null) return;
+    await ctrl.insertAttachmentFromFile(
+      file.path,
+      name: file.name,
+      mime: file.mimeType ?? 'application/octet-stream',
+      afterIndex: afterIndex,
+    );
+  }
+
+  Future<void> _pickCoverImage() async {
+    final file = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(
+          label: 'Images',
+          extensions: ['png', 'jpg', 'jpeg', 'webp'],
+        ),
+      ],
+    );
+    if (file == null) return;
+    final ext = file.name.split('.').last.toLowerCase();
+    final mime = (ext == 'jpg' || ext == 'jpeg') ? 'image/jpeg' : 'image/png';
+    await ctrl.setCoverFromFile(file.path, mime);
+  }
+
+  Future<void> _openAttachment(String url, String name, String mime) async {
+    if (!url.startsWith('meowo-blob://')) return;
+    final sha = url.substring('meowo-blob://'.length);
+    final path = await ctrl.resolveBlobFilePath(sha);
+    if (path == null || !mounted) return;
+    await openFileWithSystem(path: path, mime: mime);
+  }
+
+  Future<void> _handleWikiLinkTap(String target) async {
+    // 1. Check current Outline notebook pages first.
+    final norm = target.trim().toLowerCase();
+    for (final p in ctrl.activePages) {
+      if (p.title.trim().toLowerCase() == norm) {
+        await ctrl.selectPage(p.id);
+        return;
+      }
+    }
+    // 2. Fallback to workspace-wide wiki-link navigation.
+    if (!mounted) return;
+    await openOrCreateWikiLink(context, widget.workspace, target);
+  }
+
+  Future<void> _handleLinkTap(String href) async {
+    if (href.startsWith('http://') || href.startsWith('https://')) {
+      await openExternalUrl(href);
+    }
+  }
+
+  Future<void> _exportMarkdown() async {
+    final dest = await chooseExportDestination(
+      suggestedName: '${ctrl.meta.title}.md',
+      mime: 'text/markdown',
+    );
+    if (dest == null || !mounted) return;
+    try {
+      await ctrl.flush();
+      ctrl.repository.exportMarkdown(
+        ctrl.documentId,
+        dest.filePath,
+        overwrite: true,
+      );
+      await commitExportDestination(dest);
+      if (mounted) {
+        showPlainSnackBar(context, _zh ? '已导出 Markdown' : 'Markdown exported');
+      }
+    } catch (e) {
+      await discardExportDestination(dest);
+      if (mounted) showPlainSnackBar(context, e.toString());
+    }
+  }
+
+  Future<void> _exportTree() async {
+    final dir = await getDirectoryPath();
+    if (dir == null || !mounted) return;
+    try {
+      await ctrl.flush();
+      final res = ctrl.repository.exportOutlineMarkdownTree(
+        ctrl.documentId,
+        dir,
+        overwrite: true,
+      );
+      if (mounted) {
+        showPlainSnackBar(
+          context,
+          _zh
+              ? '已导出 ${res.exportedPages} 篇页面与 ${res.exportedBlobs} 个附件'
+              : 'Exported ${res.exportedPages} pages & ${res.exportedBlobs} assets',
+        );
+      }
+    } catch (e) {
+      if (mounted) showPlainSnackBar(context, e.toString());
+    }
+  }
+
+  Future<void> _importTree() async {
+    final dir = await getDirectoryPath();
+    if (dir == null || !mounted) return;
+    try {
+      final res = ctrl.repository.importOutlineMarkdownTree(
+        dir,
+        documentId: ctrl.documentId,
+      );
+      await ctrl.initialize();
+      if (mounted) {
+        showPlainSnackBar(
+          context,
+          _zh
+              ? '已导入 ${res.importedPages} 篇页面'
+              : 'Imported ${res.importedPages} pages',
+        );
+      }
+    } catch (e) {
+      if (mounted) showPlainSnackBar(context, e.toString());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final zh = _zh;
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true): () =>
+            ctrl.setFindOpen(true),
+        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): () =>
+            ctrl.setFindOpen(true),
+        const SingleActivator(LogicalKeyboardKey.keyB, control: true): () =>
+            _applyFormatMarker('**'),
+        const SingleActivator(LogicalKeyboardKey.keyB, meta: true): () =>
+            _applyFormatMarker('**'),
+        const SingleActivator(LogicalKeyboardKey.keyI, control: true): () =>
+            _applyFormatMarker('*'),
+        const SingleActivator(LogicalKeyboardKey.keyI, meta: true): () =>
+            _applyFormatMarker('*'),
+        const SingleActivator(LogicalKeyboardKey.keyE, control: true): () =>
+            _applyFormatMarker('`'),
+        const SingleActivator(LogicalKeyboardKey.keyE, meta: true): () =>
+            _applyFormatMarker('`'),
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
+            unawaited(_insertLinkDialog()),
+        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () =>
+            unawaited(_insertLinkDialog()),
+        const SingleActivator(LogicalKeyboardKey.keyS, control: true, shift: true):
+            () => _applyFormatMarker('~~'),
+        const SingleActivator(LogicalKeyboardKey.keyH, control: true, shift: true):
+            () => _applyFormatMarker('=='),
+        const SingleActivator(LogicalKeyboardKey.keyZ, control: true): ctrl.undo,
+        const SingleActivator(LogicalKeyboardKey.keyZ, meta: true): ctrl.undo,
+        const SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true):
+            ctrl.redo,
+        const SingleActivator(LogicalKeyboardKey.keyZ, meta: true, shift: true):
+            ctrl.redo,
+      },
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth >= 880;
+          final medium = constraints.maxWidth >= 640 && !wide;
+          final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+
+          final sidebarWidget = OutlineSidebar(
+            controller: ctrl,
+            zh: zh,
+            onSelectPage: (id) async {
+              final ok = await ctrl.selectPage(id);
+              if (ok && !wide && !medium && mounted) {
+                setState(() => _mobileSidebarOpen = false);
+              }
+            },
+            onCreatePage: ({parentId}) {
+              unawaited(ctrl.createPage(parentId: parentId));
+              if (!wide && !medium) {
+                setState(() => _mobileSidebarOpen = false);
+              }
+            },
+            onCloseMobile: (!wide && !medium)
+                ? () => setState(() => _mobileSidebarOpen = false)
+                : null,
+          );
+
+          final inspectorWidget = OutlineInspector(
+            controller: ctrl,
+            zh: zh,
+            onJumpToBlock: (idx) {
+              if (idx >= 0 && idx < ctrl.blocks.length) {
+                ctrl.focusBlock(ctrl.blocks[idx].id, offset: 0);
+              }
+              if (!wide) setState(() => _mobileInspectorOpen = false);
+            },
+            onOpenBacklinkPage: (docId, outlinePageId) async {
+              if (docId == ctrl.documentId && outlinePageId != null) {
+                await ctrl.selectPage(outlinePageId);
+              } else {
+                await widget.workspace.openDocument(docId);
+              }
+            },
+            onExportMarkdown: () => unawaited(_exportMarkdown()),
+            onExportTree: () => unawaited(_exportTree()),
+            onImportTree: () => unawaited(_importTree()),
+            onCloseMobile: !wide
+                ? () => setState(() => _mobileInspectorOpen = false)
+                : null,
+          );
+
+          return Scaffold(
+            backgroundColor: MeowoSurface.pageColor(scheme),
+            body: SafeArea(
+              bottom: true,
+              child: Column(
+                children: [
+                  if (widget.leadingTabsSlot != null) widget.leadingTabsSlot!,
+                  _buildTopBar(context, wide: wide, medium: medium, zh: zh),
+                  if (ctrl.findOpen) _buildFindBar(context, zh),
+                  Expanded(
+                    child: Stack(
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if ((wide || medium) && ctrl.sidebarOpen) ...[
+                              SizedBox(width: 260, child: sidebarWidget),
+                              VerticalDivider(
+                                width: 1,
+                                color: scheme.outlineVariant.withValues(alpha: 0.45),
+                              ),
+                            ],
+                            Expanded(child: _buildEditorBody(context, zh)),
+                            if (wide && _desktopInspectorOpen) ...[
+                              VerticalDivider(
+                                width: 1,
+                                color: scheme.outlineVariant.withValues(alpha: 0.45),
+                              ),
+                              SizedBox(width: 264, child: inspectorWidget),
+                            ],
+                          ],
+                        ),
+                        if (!wide && !medium && _mobileSidebarOpen)
+                          Positioned.fill(
+                            child: Row(
+                              children: [
+                                SizedBox(
+                                  width: (constraints.maxWidth * 0.84)
+                                      .clamp(240.0, 320.0),
+                                  child: sidebarWidget,
+                                ),
+                                Expanded(
+                                  child: GestureDetector(
+                                    onTap: () => setState(
+                                      () => _mobileSidebarOpen = false,
+                                    ),
+                                    child: ColoredBox(
+                                      color: Colors.black.withValues(alpha: 0.35),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        if (!wide && _mobileInspectorOpen)
+                          Positioned.fill(
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: GestureDetector(
+                                    onTap: () => setState(
+                                      () => _mobileInspectorOpen = false,
+                                    ),
+                                    child: ColoredBox(
+                                      color: Colors.black.withValues(alpha: 0.35),
+                                    ),
+                                  ),
+                                ),
+                                SizedBox(
+                                  width: (constraints.maxWidth * 0.84)
+                                      .clamp(240.0, 320.0),
+                                  child: inspectorWidget,
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (!ctrl.readOnly &&
+                      !ctrl.readMode &&
+                      !_mobileSidebarOpen &&
+                      !_mobileInspectorOpen &&
+                      (keyboardOpen || !wide))
+                    OutlineFormatToolbar(
+                      zh: zh,
+                      canUndo: ctrl.canUndo,
+                      canRedo: ctrl.canRedo,
+                      onUndo: ctrl.undo,
+                      onRedo: ctrl.redo,
+                      onInsertSlash: () {
+                        final idx = ctrl.focusedBlockId == null
+                            ? ctrl.blocks.length - 1
+                            : ctrl.blocks.indexWhere(
+                                (b) => b.id == ctrl.focusedBlockId,
+                              );
+                        final safe = idx < 0 ? ctrl.blocks.length - 1 : idx;
+                        ctrl.updateBlockText(
+                          safe,
+                          '${ctrl.blocks[safe].text}/',
+                          applyInputRules: false,
+                        );
+                      },
+                      onFormatMarker: _applyFormatMarker,
+                      onInsertLink: () => unawaited(_insertLinkDialog()),
+                      onIndent: () {
+                        final idx = ctrl.blocks.indexWhere(
+                          (b) => b.id == ctrl.focusedBlockId,
+                        );
+                        if (idx >= 0) ctrl.indentBlock(idx);
+                      },
+                      onOutdent: () {
+                        final idx = ctrl.blocks.indexWhere(
+                          (b) => b.id == ctrl.focusedBlockId,
+                        );
+                        if (idx >= 0) ctrl.outdentBlock(idx);
+                      },
+                      onPickBlockType: () async {
+                        final picked = await showMeowoAdaptiveSheet<OutlineSlashItem>(
+                          context: context,
+                          builder: (ctx, _) => SafeArea(
+                            child: ListView(
+                              shrinkWrap: true,
+                              padding: const EdgeInsets.all(12),
+                              children: [
+                                for (final item in kOutlineSlashItems)
+                                  if (!item.isSpecialAction)
+                                    ListTile(
+                                      dense: true,
+                                      leading: Icon(item.icon, size: 19),
+                                      title: Text(item.label(zh)),
+                                      onTap: () => Navigator.of(ctx).pop(item),
+                                    ),
+                              ],
+                            ),
+                          ),
+                        );
+                        if (picked != null) {
+                          final idx = ctrl.blocks.indexWhere(
+                            (b) => b.id == ctrl.focusedBlockId,
+                          );
+                          if (idx >= 0) {
+                            ctrl.convertBlockKind(idx, picked.kind);
+                            if (picked.calloutVariant != null) {
+                              ctrl.setCalloutVariant(idx, picked.calloutVariant!);
+                            }
+                          }
+                        }
+                      },
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildTopBar(
+    BuildContext context, {
+    required bool wide,
+    required bool medium,
+    required bool zh,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final crumbs = ctrl.breadcrumbs;
+    final saveIcon = switch (ctrl.saveStatus) {
+      SaveStatus.saved => Icon(
+        Icons.cloud_done_outlined,
+        size: 16,
+        color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+      ),
+      SaveStatus.saving => SizedBox(
+        width: 14,
+        height: 14,
+        child: CircularProgressIndicator(
+          strokeWidth: 2,
+          color: scheme.primary,
+        ),
+      ),
+      SaveStatus.failed => IconButton(
+        iconSize: 18,
+        tooltip: ctrl.saveError ?? (zh ? '保存失败，点击重试' : 'Save failed, retry'),
+        icon: Icon(Icons.error_outline_rounded, color: scheme.error),
+        onPressed: () => unawaited(ctrl.flush()),
+      ),
+    };
+
+    return Container(
+      height: 48,
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        border: Border(
+          bottom: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.45)),
+        ),
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            iconSize: 20,
+            tooltip: zh ? '返回资料库' : 'Back to library',
+            icon: const Icon(Icons.arrow_back_rounded),
+            onPressed: () => unawaited(widget.workspace.showLibrary()),
+          ),
+          IconButton(
+            iconSize: 19,
+            tooltip: zh ? '文档树' : 'Pages',
+            icon: const Icon(Icons.menu_open_rounded),
+            onPressed: () {
+              if (wide || medium) {
+                ctrl.setSidebarOpen(!ctrl.sidebarOpen);
+              } else {
+                setState(() => _mobileSidebarOpen = !_mobileSidebarOpen);
+              }
+            },
+          ),
+          Expanded(
+            flex: 3,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (var i = 0; i < crumbs.length; i++) ...[
+                    if (i > 0)
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 16,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(6),
+                      onTap: () => unawaited(ctrl.selectPage(crumbs[i].id)),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 4,
+                        ),
+                        child: Text(
+                          '${crumbs[i].icon.isEmpty ? '' : '${crumbs[i].icon} '}${crumbs[i].title.isEmpty ? (zh ? '无标题' : 'Untitled') : crumbs[i].title}',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: i == crumbs.length - 1
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                            color: i == crumbs.length - 1
+                                ? scheme.onSurface
+                                : scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: saveIcon,
+          ),
+          IconButton(
+            iconSize: 19,
+            tooltip: ctrl.readMode
+                ? (zh ? '切换到编辑' : 'Edit mode')
+                : (zh ? '切换到阅读' : 'Read mode'),
+            icon: Icon(
+              ctrl.readMode ? Icons.edit_outlined : Icons.menu_book_outlined,
+              color: ctrl.readMode ? scheme.primary : null,
+            ),
+            onPressed: () => ctrl.setReadMode(!ctrl.readMode),
+          ),
+          if (wide)
+            IconButton(
+              iconSize: 19,
+              tooltip: ctrl.fullWidth
+                  ? (zh ? '标准页宽' : 'Readable width')
+                  : (zh ? '全宽' : 'Full width'),
+              icon: Icon(
+                ctrl.fullWidth
+                    ? Icons.unfold_less_rounded
+                    : Icons.unfold_more_rounded,
+              ),
+              onPressed: () => ctrl.setFullWidth(!ctrl.fullWidth),
+            ),
+          IconButton(
+            iconSize: 19,
+            tooltip: zh ? '页内查找' : 'Find',
+            icon: const Icon(Icons.search_rounded),
+            onPressed: () => ctrl.setFindOpen(!ctrl.findOpen),
+          ),
+          IconButton(
+            iconSize: 19,
+            tooltip: zh ? '目录与信息' : 'Inspector',
+            icon: const Icon(Icons.view_sidebar_outlined),
+            onPressed: () {
+              if (wide) {
+                setState(() => _desktopInspectorOpen = !_desktopInspectorOpen);
+              } else {
+                setState(() => _mobileInspectorOpen = !_mobileInspectorOpen);
+              }
+            },
+          ),
+          PopupMenuButton<String>(
+            iconSize: 20,
+            onSelected: (v) async {
+              final page = ctrl.activePage;
+              switch (v) {
+                case 'pin':
+                  if (page != null) await ctrl.togglePinPage(page.id);
+                case 'tpl':
+                  final messenger = ScaffoldMessenger.of(context);
+                  await ctrl.saveActivePageAsTemplate();
+                  if (mounted) {
+                    messenger.showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          zh ? '已保存为模板' : 'Saved as template',
+                        ),
+                      ),
+                    );
+                  }
+                case 'exp_md':
+                  await _exportMarkdown();
+                case 'exp_tree':
+                  await _exportTree();
+                case 'imp_tree':
+                  await _importTree();
+                case 'trash':
+                  if (page != null && mounted) {
+                    final ok = await showConfirmDialog(
+                      context,
+                      title: zh ? '移到回收站？' : 'Move to trash?',
+                      content: Text(
+                        zh
+                            ? '该页面及其子页面将移入回收站。'
+                            : 'This page and its sub-pages will be moved to trash.',
+                      ),
+                      confirmLabel: zh ? '移到回收站' : 'Move to trash',
+                      destructive: true,
+                    );
+                    if (ok) await ctrl.trashPage(page.id);
+                  }
+              }
+            },
+            itemBuilder: (_) => [
+              if (!ctrl.readOnly && ctrl.activePage != null) ...[
+                PopupMenuItem(
+                  value: 'pin',
+                  child: Text(
+                    ctrl.activePage!.pinned
+                        ? (zh ? '取消置顶' : 'Unpin page')
+                        : (zh ? '置顶页面' : 'Pin page'),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'tpl',
+                  child: Text(zh ? '另存为模板' : 'Save as template'),
+                ),
+                const PopupMenuDivider(),
+              ],
+              PopupMenuItem(
+                value: 'exp_md',
+                child: Text(zh ? '导出 Markdown' : 'Export Markdown'),
+              ),
+              PopupMenuItem(
+                value: 'exp_tree',
+                child: Text(zh ? '导出 Markdown 目录' : 'Export Markdown Folder'),
+              ),
+              if (!ctrl.readOnly) ...[
+                PopupMenuItem(
+                  value: 'imp_tree',
+                  child: Text(zh ? '导入 Markdown 目录' : 'Import Markdown Folder'),
+                ),
+                const PopupMenuDivider(),
+                PopupMenuItem(
+                  value: 'trash',
+                  child: Text(
+                    zh ? '移到回收站' : 'Move page to trash',
+                    style: TextStyle(color: scheme.error),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFindBar(BuildContext context, bool zh) {
+    final scheme = Theme.of(context).colorScheme;
+    final count = ctrl.findMatches.length;
+    final idxLabel = count == 0 ? '0/0' : '${ctrl.findActiveIndex + 1}/$count';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        border: Border(
+          bottom: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.4)),
+        ),
+      ),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          SizedBox(
+            width: 180,
+            child: TextField(
+              controller: _findCtrl,
+              autofocus: true,
+              style: const TextStyle(fontSize: 13),
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: zh ? '查找...' : 'Find...',
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 7,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              onChanged: ctrl.setFindQuery,
+            ),
+          ),
+          Text(
+            idxLabel,
+            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+          ),
+          IconButton(
+            iconSize: 18,
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            icon: const Icon(Icons.keyboard_arrow_up_rounded),
+            onPressed: ctrl.prevFindMatch,
+          ),
+          IconButton(
+            iconSize: 18,
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            icon: const Icon(Icons.keyboard_arrow_down_rounded),
+            onPressed: ctrl.nextFindMatch,
+          ),
+          if (!ctrl.readOnly && !ctrl.readMode) ...[
+            SizedBox(
+              width: 140,
+              child: TextField(
+                controller: _replaceCtrl,
+                style: const TextStyle(fontSize: 13),
+                decoration: InputDecoration(
+                  isDense: true,
+                  hintText: zh ? '替换为...' : 'Replace...',
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 7,
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+              ),
+            ),
+            TextButton(
+              onPressed: () => ctrl.replaceActiveMatch(_replaceCtrl.text),
+              child: Text(zh ? '替换' : 'Replace'),
+            ),
+            TextButton(
+              onPressed: () => ctrl.replaceAllMatches(_replaceCtrl.text),
+              child: Text(zh ? '全部' : 'All'),
+            ),
+          ],
+          IconButton(
+            iconSize: 18,
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            icon: const Icon(Icons.close_rounded),
+            onPressed: () => ctrl.setFindOpen(false),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEditorBody(BuildContext context, bool zh) {
+    if (ctrl.loading) {
+      return const Center(child: CircularProgressIndicator(strokeWidth: 2.5));
+    }
+    if (ctrl.loadError != null) {
+      return Center(child: Text(ctrl.loadError!));
+    }
+    final page = ctrl.activePage;
+    if (page == null) {
+      return Center(
+        child: FilledButton.icon(
+          icon: const Icon(Icons.add_rounded),
+          label: Text(zh ? '新建第一篇页面' : 'Create first page'),
+          onPressed: ctrl.readOnly ? null : () => unawaited(ctrl.createPage()),
+        ),
+      );
+    }
+
+    final blocks = ctrl.blocks;
+    final orderedNumbers = computeOrderedListNumbers(blocks);
+    final activeFindBlockIdx =
+        ctrl.findOpen && ctrl.findMatches.isNotEmpty
+            ? ctrl.findMatches[ctrl.findActiveIndex].blockIndex
+            : -1;
+    final maxW = ctrl.fullWidth ? double.infinity : 780.0;
+
+    return Stack(
+      children: [
+        GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTap: () {
+            ctrl.dismissOverlays();
+            if (!ctrl.readOnly && !ctrl.readMode && blocks.isNotEmpty) {
+              ctrl.focusBlock(blocks.last.id);
+            }
+          },
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxW),
+              child: ReorderableListView.builder(
+                scrollController: _scrollCtrl,
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
+                buildDefaultDragHandles: false,
+                onReorderItem: (oldIndex, newIndex) => ctrl.moveBlock(
+                  oldIndex,
+                  newIndex > oldIndex ? newIndex + 1 : newIndex,
+                ),
+                header: OutlinePageHeader(
+                  controller: ctrl,
+                  zh: zh,
+                  onPickIcon: () async {
+                    final icon = await showOutlineEmojiPicker(context, zh: zh);
+                    if (icon != null) await ctrl.setPageIcon(page.id, icon);
+                  },
+                  onPickCover: () async {
+                    final cov = await showOutlineCoverPicker(
+                      context,
+                      zh: zh,
+                      onPickImage: () => unawaited(_pickCoverImage()),
+                    );
+                    if (cov != null) await ctrl.setPageCover(page.id, cov);
+                  },
+                  onOpenTemplatePicker: () async {
+                    final tpl = await showOutlineTemplatePicker(context, zh: zh);
+                    if (tpl != null) {
+                      await ctrl.createPageFromTemplate(
+                        tpl,
+                        zh: zh,
+                        parentId: page.parentId,
+                      );
+                    }
+                  },
+                ),
+                footer: OutlineSubPagesStrip(
+                  childrenPages: ctrl.childPagesOf(page.id),
+                  zh: zh,
+                  readOnly: ctrl.readOnly,
+                  onOpenPage: (id) => unawaited(ctrl.selectPage(id)),
+                  onAddSubPage: () =>
+                      unawaited(ctrl.createPage(parentId: page.id)),
+                ),
+                itemCount: blocks.length,
+                itemBuilder: (context, i) {
+                  final b = blocks[i];
+                  return KeyedSubtree(
+                    key: ValueKey('outline-block-${b.id}'),
+                    child: OutlineBlockRow(
+                      index: i,
+                      block: b,
+                      orderedNumber: orderedNumbers[i],
+                      controller: ctrl,
+                      zh: zh,
+                      isFocused: ctrl.focusedBlockId == b.id,
+                      isActiveFind: activeFindBlockIdx == i,
+                      onWikiLinkTap: (t) => unawaited(_handleWikiLinkTap(t)),
+                      onLinkTap: (u) => unawaited(_handleLinkTap(u)),
+                      onOpenPage: (id) => unawaited(ctrl.selectPage(id)),
+                      onOpenAttachment: (u, n, m) =>
+                          unawaited(_openAttachment(u, n, m)),
+                      onCopyFeedback: () => showPlainSnackBar(
+                        context,
+                        zh ? '已复制代码' : 'Code copied',
+                      ),
+                      onActiveControllerChanged: (tc) => _activeTextCtrl = tc,
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+        if (ctrl.slashTrigger != null)
+          Positioned(
+            left: 24,
+            bottom: 16,
+            child: OutlineSlashPalette(
+              query: ctrl.slashTrigger!.query,
+              zh: zh,
+              onSelect: (item) => unawaited(_handleSlashSelect(item)),
+              onDismiss: ctrl.dismissOverlays,
+            ),
+          ),
+        if (ctrl.wikiTrigger != null)
+          Positioned(
+            left: 24,
+            bottom: 16,
+            child: OutlineWikiPopup(
+              query: ctrl.wikiTrigger!.query,
+              pages: ctrl.activePages,
+              zh: zh,
+              onSelect: ctrl.applyWikiSuggestion,
+              onCreate: (title) async {
+                final created = await ctrl.createPage(
+                  parentId: page.id,
+                  title: title,
+                  openAfter: false,
+                );
+                if (created != null) {
+                  ctrl.applyWikiSuggestion(created.title);
+                }
+              },
+            ),
+          ),
+      ],
+    );
+  }
+}

@@ -35,7 +35,7 @@ TEST(StorageVNext, UnifiedSingleDbAndBlobDedupGcAndLru) {
   Core core(dir.path);
 
   const json info = core.call({{"op", "workspace_info"}});
-  EXPECT_EQ(info["schema"], 4);
+  EXPECT_EQ(info["schema"], 5);
   EXPECT_FALSE(info["readOnly"].get<bool>());
   EXPECT_TRUE(fs::exists(dir.path / "workspace.sqlite"));
   // Zero legacy documents/ directory created.
@@ -291,7 +291,7 @@ TEST(StorageVNext, UnifiedZip64PackageAndVaultBackupRestore) {
   const json insp = core.call({{"op", "inspect_workspace_backup"},
                                {"sourcePath", vault_path.string()}});
   EXPECT_TRUE(insp["valid"].get<bool>());
-  EXPECT_EQ(insp["schemaVersion"], 4);
+  EXPECT_EQ(insp["schemaVersion"], 5);
 
   // Add a 3rd doc, then restore -> back to 2 docs + pre-restore backup kept!
   core.call({{"op", "create_document"}, {"title", "Ephemeral"}, {"kind", "paged"}});

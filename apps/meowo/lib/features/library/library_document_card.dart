@@ -345,12 +345,14 @@ class _DocumentCard extends StatelessWidget {
     final kindLabel = switch (document.kind) {
       DocumentKind.book => l10n.kindBook,
       DocumentKind.infinite => l10n.kindInfinite,
+      DocumentKind.outline => l10n.kindOutline,
       DocumentKind.paged => l10n.kindPaged,
     };
     final badgeLabel = _distinctFormatBadge();
     final icon = switch (document.kind) {
       DocumentKind.book => Icons.menu_book_outlined,
       DocumentKind.infinite => Icons.open_with,
+      DocumentKind.outline => Icons.account_tree_outlined,
       DocumentKind.paged => Icons.description_outlined,
     };
     final updated = DateTime.fromMillisecondsSinceEpoch(document.updatedAt);

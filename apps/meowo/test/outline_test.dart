@@ -1,0 +1,390 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:meowo/app/workspace_controller.dart';
+import 'package:meowo/core/models.dart';
+import 'package:meowo/data/repository.dart';
+import 'package:meowo/features/outline/outline_block_model.dart';
+import 'package:meowo/features/outline/outline_controller.dart';
+import 'package:meowo/features/outline/outline_inline_editor.dart';
+import 'package:meowo/features/outline/outline_markdown_codec.dart';
+import 'package:meowo/features/outline/outline_menus.dart';
+import 'package:meowo/features/outline/outline_screen.dart';
+import 'package:meowo/l10n/l10n.dart';
+import 'package:meowo/ui/theme.dart';
+
+import 'test_helpers.dart';
+
+void main() {
+  group('Outline Markdown Codec (19 block kinds)', () {
+    test('round-trips all 19 block types cleanly', () {
+      const sha =
+          '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+      final blocks = [
+        OutlineBlock(kind: OutlineBlockKind.toc),
+        OutlineBlock(kind: OutlineBlockKind.heading1, text: 'Title One'),
+        OutlineBlock(kind: OutlineBlockKind.heading2, text: 'Section Two'),
+        OutlineBlock(kind: OutlineBlockKind.heading3, text: 'Sub Three'),
+        OutlineBlock(kind: OutlineBlockKind.heading4, text: 'Detail Four'),
+        OutlineBlock(
+          kind: OutlineBlockKind.paragraph,
+          text: 'Hello **bold** *italic* ~~strike~~ ==mark== `code` [[Target]]',
+        ),
+        OutlineBlock(kind: OutlineBlockKind.bulletList, text: 'Item A'),
+        OutlineBlock(
+          kind: OutlineBlockKind.bulletList,
+          text: 'Item A.1',
+          indent: 1,
+        ),
+        OutlineBlock(kind: OutlineBlockKind.orderedList, text: 'First'),
+        OutlineBlock(kind: OutlineBlockKind.orderedList, text: 'Second'),
+        OutlineBlock(
+          kind: OutlineBlockKind.todoList,
+          text: 'Open task',
+          checked: false,
+        ),
+        OutlineBlock(
+          kind: OutlineBlockKind.todoList,
+          text: 'Done task',
+          checked: true,
+        ),
+        OutlineBlock(kind: OutlineBlockKind.blockquote, text: 'Quoted wisdom'),
+        OutlineBlock(
+          kind: OutlineBlockKind.callout,
+          calloutVariant: CalloutVariant.warning,
+          text: 'Watch out!',
+        ),
+        OutlineBlock(
+          kind: OutlineBlockKind.toggle,
+          text: 'More details',
+          secondaryText: 'Hidden body line',
+        ),
+        OutlineBlock(
+          kind: OutlineBlockKind.code,
+          language: 'dart',
+          text: 'final x = ```triple```;\nprint(x);',
+        ),
+        OutlineBlock(
+          kind: OutlineBlockKind.table,
+          rows: const [
+            ['Name', 'Score', 'Rank'],
+            ['Alice', '98', '1'],
+            ['Bob', '87', '2'],
+          ],
+          alignments: const [
+            TableColumnAlign.left,
+            TableColumnAlign.center,
+            TableColumnAlign.right,
+          ],
+        ),
+        OutlineBlock(kind: OutlineBlockKind.divider),
+        OutlineBlock(
+          kind: OutlineBlockKind.math,
+          text: r'\frac{a+b}{c}',
+        ),
+        OutlineBlock(
+          kind: OutlineBlockKind.image,
+          text: 'Diagram',
+          url: 'meowo-blob://$sha',
+          imageWidth: ImageWidthPreset.full,
+          imageAlign: 'center',
+        ),
+        OutlineBlock(
+          kind: OutlineBlockKind.attachment,
+          metaName: 'spec.pdf',
+          metaSize: 4096,
+          metaMime: 'application/pdf',
+          url: 'meowo-blob://$sha',
+        ),
+        OutlineBlock(
+          kind: OutlineBlockKind.embed,
+          url: 'child-page-id',
+          metaName: 'Child Page',
+          text: 'Summary line',
+        ),
+      ];
+
+      final serialized = serializeOutlineBlocks(blocks);
+      final parsed = parseOutlineMarkdown(serialized);
+      expect(parsed.length, blocks.length);
+      for (var i = 0; i < blocks.length; i++) {
+        expect(parsed[i].kind, blocks[i].kind, reason: 'Mismatch at block $i');
+      }
+      expect(parsed[1].text, 'Title One');
+      expect(parsed[7].indent, 1);
+      expect(parsed[10].checked, isFalse);
+      expect(parsed[11].checked, isTrue);
+      expect(parsed[13].calloutVariant, CalloutVariant.warning);
+      expect(parsed[14].secondaryText, 'Hidden body line');
+      expect(parsed[15].text, contains('```triple```'));
+      expect(parsed[16].alignments, [
+        TableColumnAlign.left,
+        TableColumnAlign.center,
+        TableColumnAlign.right,
+      ]);
+      expect(parsed[19].imageWidth, ImageWidthPreset.full);
+      expect(parsed[20].metaName, 'spec.pdf');
+      expect(parsed[21].metaName, 'Child Page');
+
+      final headings = extractOutlineHeadings(parsed);
+      expect(headings.map((h) => h.level).toList(), [1, 2, 3, 4]);
+      expect(countOutlineWords(parseOutlineMarkdown('你好世界 hello world')), 6);
+    });
+
+    test('parses HTML <details><summary> toggles', () {
+      const md = '<details>\n<summary>FAQ</summary>\nAnswer text\n</details>';
+      final blocks = parseOutlineMarkdown(md);
+      expect(blocks.length, 1);
+      expect(blocks.first.kind, OutlineBlockKind.toggle);
+      expect(blocks.first.text, 'FAQ');
+      expect(blocks.first.secondaryText, 'Answer text');
+    });
+  });
+
+  group('Outline Inline Editor helpers', () {
+    test('toggleInlineMarker wraps and unwraps including CJK text', () {
+      final base = const TextEditingValue(
+        text: '你好世界',
+        selection: TextSelection(baseOffset: 0, extentOffset: 2),
+      );
+      final bold = toggleInlineMarker(base, '**');
+      expect(bold.text, '**你好**世界');
+      final unwrapped = toggleInlineMarker(bold, '**');
+      expect(unwrapped.text, '你好世界');
+
+      final linked = applyInlineLink(
+        const TextEditingValue(
+          text: 'Meowo',
+          selection: TextSelection(baseOffset: 0, extentOffset: 5),
+        ),
+        'https://example.com',
+      );
+      expect(linked.text, '[Meowo](https://example.com)');
+
+      final wiki = applyWikiLink(
+        const TextEditingValue(
+          text: '',
+          selection: TextSelection.collapsed(offset: 0),
+        ),
+        'Roadmap',
+      );
+      expect(wiki.text, '[[Roadmap]]');
+    });
+
+    test('slash filter supports English and Chinese queries', () {
+      expect(filterSlashItems('callout').length, 4);
+      expect(filterSlashItems('表格').length, 1);
+      expect(filterSlashItems('公式').first.kind, OutlineBlockKind.math);
+    });
+  });
+
+  group('OutlineController & Screen Integration (real C++ core)', () {
+    late TestHarness harness;
+    late MeowoRepository repo;
+    late WorkspaceController workspace;
+
+    setUp(() async {
+      harness = await createHarness();
+      repo = MeowoRepository(core: harness.core, libraryRoot: harness.dir.path);
+      workspace = WorkspaceController(repository: repo);
+      await workspace.initialize();
+    });
+
+    tearDown(() async {
+      workspace.dispose();
+      repo.dispose();
+      harness.dispose();
+    });
+
+    test('supports full tree CRUD, input rules, slash commands, undo/redo, find/replace, and tree export/import', () async {
+      final tempDir = harness.dir;
+      final opened = repo.createDocument(
+        title: 'Product Wiki',
+        kind: DocumentKind.outline,
+      );
+      final ctrl = OutlineController(
+        repository: repo,
+        meta: opened.document,
+        readOnly: false,
+      );
+      await ctrl.initialize();
+      expect(ctrl.activePages.length, 1);
+
+      final root = ctrl.activePage!;
+      final child = await ctrl.createPage(
+        parentId: root.id,
+        title: 'Specs',
+        icon: '📐',
+      );
+      expect(child, isNotNull);
+      expect(ctrl.breadcrumbs.length, 2);
+
+      // Preventing move into descendant
+      final grandChild = await ctrl.createPage(
+        parentId: child!.id,
+        title: 'API',
+      );
+      expect(
+        await ctrl.movePage(child.id, newParentId: grandChild!.id),
+        isFalse,
+      );
+
+      // Real-time Markdown input rules
+      ctrl.updateBlockText(0, '# ');
+      expect(ctrl.blocks.first.kind, OutlineBlockKind.heading1);
+      ctrl.insertBlockAfter(0);
+      ctrl.updateBlockText(1, ':::tip ');
+      expect(ctrl.blocks[1].kind, OutlineBlockKind.callout);
+      expect(ctrl.blocks[1].calloutVariant, CalloutVariant.tip);
+
+      // Slash command trigger & application
+      ctrl.updateBlockText(1, 'Hello /table', cursorOffset: 12);
+      expect(ctrl.slashTrigger?.query, 'table');
+      ctrl.applySlashCommand(OutlineBlockKind.table);
+      expect(ctrl.blocks[1].kind, OutlineBlockKind.table);
+
+      // Undo/redo
+      ctrl.undo();
+      expect(ctrl.blocks[1].kind, OutlineBlockKind.callout);
+      ctrl.redo();
+      expect(ctrl.blocks[1].kind, OutlineBlockKind.table);
+
+      // Find & Replace
+      ctrl.insertBlockAfter(1, text: 'alpha beta alpha');
+      ctrl.setFindOpen(true);
+      ctrl.setFindQuery('alpha');
+      expect(ctrl.findMatches.length, 2);
+      ctrl.replaceAllMatches('gamma');
+      expect(ctrl.blocks[2].text, 'gamma beta gamma');
+
+      // Explicit flush persists to SQLite
+      expect(await ctrl.flush(), isTrue);
+      final reloaded = repo.getOutlinePage(opened.document.id, grandChild.id);
+      expect(reloaded.contentMarkdown, contains('gamma beta gamma'));
+
+      // Markdown folder tree export/import round-trip
+      final expDir = Directory('${tempDir.path}/md_tree');
+      final exp = repo.exportOutlineMarkdownTree(
+        opened.document.id,
+        expDir.path,
+        overwrite: true,
+      );
+      expect(exp.exportedPages, 3);
+
+      final imp = repo.importOutlineMarkdownTree(expDir.path, title: 'Reimported');
+      expect(imp.importedPages, 3);
+
+      // Trash / Restore / Purge
+      await ctrl.trashPage(child.id);
+      expect(ctrl.activePages.length, 1);
+      expect(ctrl.trashedPages.length, 2);
+      await ctrl.restorePage(child.id);
+      expect(ctrl.activePages.length, 3);
+      await ctrl.purgePage(child.id);
+      expect(ctrl.activePages.length, 1);
+
+      ctrl.dispose();
+    });
+
+    Future<void> pumpOutline(
+      WidgetTester tester, {
+      required Size size,
+      required ThemeData theme,
+      double textScale = 1.0,
+    }) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final opened = repo.createDocument(
+        title: 'UI Wiki',
+        kind: DocumentKind.outline,
+      );
+      final ctrl = OutlineController(
+        repository: repo,
+        meta: opened.document,
+        readOnly: false,
+      );
+      await tester.runAsync(() async {
+        await ctrl.initialize();
+        final p = ctrl.activePage!;
+        repo.updateOutlinePage(
+          opened.document.id,
+          p.id,
+          icon: '📚',
+          contentMarkdown: '''# Welcome
+
+:::info
+Local-first **Outline** block editor.
+:::
+
++++ Expand me
+Detailed notes inside toggle.
++++
+
+```dart
+final greeting = 'hello';
+```
+
+| Col A | Col B |
+| :--- | ---: |
+| 1 | 2 |
+
+\$\$
+\\frac{1}{2}
+\$\$
+
+- [ ] First task
+''',
+        );
+        await ctrl.initialize(initialPageId: p.id);
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          locale: const Locale('zh'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: MediaQuery(
+            data: MediaQueryData(
+              size: size,
+              textScaler: TextScaler.linear(textScale),
+            ),
+            child: OutlineScreen(controller: ctrl, workspace: workspace),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      ctrl.dispose();
+    }
+
+    testWidgets('desktop 1280x800 light renders all blocks without overflow', (
+      tester,
+    ) async {
+      await pumpOutline(
+        tester,
+        size: const Size(1280, 800),
+        theme: MeowoTheme.light(),
+      );
+      expect(find.text('Welcome'), findsWidgets);
+      expect(find.text('Expand me'), findsOneWidget);
+      expect(find.text('First task'), findsOneWidget);
+    });
+
+    testWidgets('phone 360x800 @ 200% dark renders without overflow', (
+      tester,
+    ) async {
+      await pumpOutline(
+        tester,
+        size: const Size(360, 800),
+        theme: MeowoTheme.dark(),
+        textScale: 2.0,
+      );
+      expect(find.text('Welcome'), findsWidgets);
+    });
+  });
+}

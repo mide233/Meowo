@@ -178,6 +178,21 @@ class Workspace {
   json list_document_backlinks(const json& request);
   json harvest_embedded_tasks(const json& request);
 
+  // Outline Wiki Notebook ops (outline_ops.cpp).
+  json list_outline_pages(const json& request);
+  json get_outline_page(const json& request);
+  json create_outline_page(const json& request);
+  json update_outline_page(const json& request);
+  json move_outline_page(const json& request);
+  json duplicate_outline_page(const json& request);
+  json trash_outline_page(const json& request);
+  json restore_outline_page(const json& request);
+  json purge_outline_page(const json& request);
+  json archive_outline_page(const json& request);
+  json search_outline_pages(const json& request);
+  json export_outline_markdown_tree(const json& request);
+  json import_outline_markdown_tree(const json& request);
+
   // Workspace maintenance & vault backup ops (workspace.cpp).
   json get_workspace_health();
   json optimize_workspace();

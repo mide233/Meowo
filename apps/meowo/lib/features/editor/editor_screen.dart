@@ -29,6 +29,7 @@ import 'image_edit_dialog.dart';
 import 'ink_geometry.dart';
 import 'margin_dialog.dart';
 import 'markdown_dialog.dart';
+import '../outline/outline_screen.dart';
 import 'page_render.dart';
 import 'pdf_export_job.dart';
 import 'pdf_export_scope.dart';
@@ -81,6 +82,7 @@ class EditorScreenState extends State<EditorScreen>
   void _setState(VoidCallback fn) => setState(fn);
 
   final _canvasKey = GlobalKey<CanvasViewState>();
+  final _outlineKey = GlobalKey<OutlineScreenState>();
   final _canvasFocusNode = FocusNode(debugLabel: 'meowo-canvas-focus');
   final _readerScrollKey = GlobalKey<ReaderScrollViewState>();
   final _readerSpreadKey = GlobalKey<ReaderSpreadViewState>();
@@ -421,6 +423,9 @@ class EditorScreenState extends State<EditorScreen>
   /// hidden reader chrome, or coordinating the async scroll-anchor commit
   /// before leaving) so the shell should not leave the document.
   bool handleBack() {
+    if (controller.kind == DocumentKind.outline) {
+      return _outlineKey.currentState?.handleBack() ?? false;
+    }
     final audio = _audioNotes;
     if (audio != null && audio.isRecording) {
       unawaited(_stopAudioAndLeaveIfNeeded(leaveAfter: false));
@@ -506,6 +511,15 @@ class EditorScreenState extends State<EditorScreen>
 
   @override
   Widget build(BuildContext context) {
+    final outline = controller.outlineController;
+    if (controller.kind == DocumentKind.outline && outline != null) {
+      return OutlineScreen(
+        key: _outlineKey,
+        controller: outline,
+        workspace: widget.workspace,
+        leadingTabsSlot: widget.leadingTabsSlot,
+      );
+    }
     final l10n = context.l10n;
     return ListenableBuilder(
       listenable: controller.chromeNotifier,

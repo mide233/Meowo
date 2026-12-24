@@ -368,6 +368,7 @@ Future<void> showWikiLinkPeekSheet(
             : switch (match.kind) {
                 DocumentKind.book => Icons.menu_book_outlined,
                 DocumentKind.infinite => Icons.all_inclusive_rounded,
+                DocumentKind.outline => Icons.account_tree_outlined,
                 DocumentKind.paged => Icons.description_outlined,
               };
         final showPageBadge = match != null &&

@@ -1,6 +1,6 @@
 # Meowo 架构说明
 
-> 基准：`1.0.0-alpha.27`（分支 `dev-agent`，schema **v4**）。本文仅记录当前代码已实现的架构。
+> 基准：`1.0.0-alpha.27`（分支 `feat/outline-notebook`，schema **v5**，兼容无损迁移 v4）。本文仅记录当前代码已实现的架构。
 
 ## 1. 分层架构
 

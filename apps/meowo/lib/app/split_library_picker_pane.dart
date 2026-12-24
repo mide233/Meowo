@@ -153,6 +153,18 @@ class _SplitLibraryPickerPaneState extends State<_SplitLibraryPickerPane> {
                       icon: const Icon(Icons.open_with, size: 17),
                       label: Text(l10n.newInfinite),
                     ),
+                    OutlinedButton.icon(
+                      key: const ValueKey('split-create-outline-btn'),
+                      onPressed: () => unawaited(
+                        widget.onCreateNote(
+                          l10n.documentTitleDefaultOutline,
+                          DocumentKind.outline,
+                          PageBackground.blank,
+                        ),
+                      ),
+                      icon: const Icon(Icons.account_tree_outlined, size: 17),
+                      label: Text(l10n.newOutline),
+                    ),
                   ],
                 ),
               ),
@@ -197,11 +209,15 @@ class _SplitLibraryPickerPaneState extends State<_SplitLibraryPickerPane> {
                               child: Row(
                                 children: [
                                   Icon(
-                                    doc.kind == DocumentKind.book
-                                        ? Icons.menu_book_outlined
-                                        : (doc.kind == DocumentKind.infinite
-                                              ? Icons.open_with
-                                              : Icons.description_outlined),
+                                    switch (doc.kind) {
+                                      DocumentKind.book =>
+                                        Icons.menu_book_outlined,
+                                      DocumentKind.infinite => Icons.open_with,
+                                      DocumentKind.outline =>
+                                        Icons.account_tree_outlined,
+                                      DocumentKind.paged =>
+                                        Icons.description_outlined,
+                                    },
                                     size: 20,
                                     color: scheme.primary,
                                   ),

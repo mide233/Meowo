@@ -1,0 +1,250 @@
+import 'package:flutter/material.dart';
+
+import '../../ui/surfaces.dart';
+import 'outline_block_model.dart';
+
+class OutlineTableBlockWidget extends StatelessWidget {
+  const OutlineTableBlockWidget({
+    super.key,
+    required this.block,
+    required this.readOnly,
+    required this.bufferVersion,
+    required this.onCellChanged,
+    required this.onAddRow,
+    required this.onRemoveRow,
+    required this.onAddColumn,
+    required this.onRemoveColumn,
+    required this.onCycleAlign,
+  });
+
+  final OutlineBlock block;
+  final bool readOnly;
+  final int bufferVersion;
+  final void Function(int row, int col, String value) onCellChanged;
+  final VoidCallback onAddRow;
+  final ValueChanged<int> onRemoveRow;
+  final VoidCallback onAddColumn;
+  final ValueChanged<int> onRemoveColumn;
+  final ValueChanged<int> onCycleAlign;
+
+  TextAlign _textAlign(TableColumnAlign a) => switch (a) {
+    TableColumnAlign.center => TextAlign.center,
+    TableColumnAlign.right => TextAlign.right,
+    TableColumnAlign.left => TextAlign.left,
+  };
+
+  IconData _alignIcon(TableColumnAlign a) => switch (a) {
+    TableColumnAlign.center => Icons.format_align_center_rounded,
+    TableColumnAlign.right => Icons.format_align_right_rounded,
+    TableColumnAlign.left => Icons.format_align_left_rounded,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final rows = block.rows.isEmpty
+        ? const [
+            ['Column 1', 'Column 2'],
+            ['', ''],
+          ]
+        : block.rows;
+    final colCount = rows.first.length;
+    final borderColor = scheme.outlineVariant.withValues(alpha: 0.72);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: borderColor),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Table(
+              defaultColumnWidth: const FixedColumnWidth(160),
+              border: TableBorder(
+                horizontalInside: BorderSide(color: borderColor),
+                verticalInside: BorderSide(color: borderColor),
+              ),
+              children: [
+                for (var r = 0; r < rows.length; r++)
+                  TableRow(
+                    decoration: BoxDecoration(
+                      color: r == 0
+                          ? scheme.surfaceContainerHighest.withValues(alpha: 0.65)
+                          : null,
+                    ),
+                    children: [
+                      for (var c = 0; c < colCount; c++)
+                        _TableCellEditor(
+                          key: ValueKey('${block.id}-$r-$c-$bufferVersion'),
+                          initialValue: c < rows[r].length ? rows[r][c] : '',
+                          isHeader: r == 0,
+                          readOnly: readOnly,
+                          align: _textAlign(
+                            c < block.alignments.length
+                                ? block.alignments[c]
+                                : TableColumnAlign.left,
+                          ),
+                          alignIcon: _alignIcon(
+                            c < block.alignments.length
+                                ? block.alignments[c]
+                                : TableColumnAlign.left,
+                          ),
+                          canRemoveCol: colCount > 1,
+                          canRemoveRow: rows.length > 2 && r > 0 && c == colCount - 1,
+                          onChanged: (v) => onCellChanged(r, c, v),
+                          onCycleAlign: () => onCycleAlign(c),
+                          onRemoveCol: () => onRemoveColumn(c),
+                          onRemoveRow: () => onRemoveRow(r),
+                        ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ),
+        if (!readOnly)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                ActionChip(
+                  visualDensity: VisualDensity.compact,
+                  avatar: const Icon(Icons.add_rounded, size: 14),
+                  label: const Text('Row', style: TextStyle(fontSize: 12)),
+                  onPressed: onAddRow,
+                ),
+                ActionChip(
+                  visualDensity: VisualDensity.compact,
+                  avatar: const Icon(Icons.add_rounded, size: 14),
+                  label: const Text('Column', style: TextStyle(fontSize: 12)),
+                  onPressed: onAddColumn,
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _TableCellEditor extends StatefulWidget {
+  const _TableCellEditor({
+    super.key,
+    required this.initialValue,
+    required this.isHeader,
+    required this.readOnly,
+    required this.align,
+    required this.alignIcon,
+    required this.canRemoveCol,
+    required this.canRemoveRow,
+    required this.onChanged,
+    required this.onCycleAlign,
+    required this.onRemoveCol,
+    required this.onRemoveRow,
+  });
+
+  final String initialValue;
+  final bool isHeader;
+  final bool readOnly;
+  final TextAlign align;
+  final IconData alignIcon;
+  final bool canRemoveCol;
+  final bool canRemoveRow;
+  final ValueChanged<String> onChanged;
+  final VoidCallback onCycleAlign;
+  final VoidCallback onRemoveCol;
+  final VoidCallback onRemoveRow;
+
+  @override
+  State<_TableCellEditor> createState() => _TableCellEditorState();
+}
+
+class _TableCellEditorState extends State<_TableCellEditor> {
+  late final TextEditingController _ctrl =
+      TextEditingController(text: widget.initialValue);
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final style = TextStyle(
+      fontSize: 13.5,
+      fontWeight: widget.isHeader ? FontWeight.w600 : FontWeight.w400,
+      color: scheme.onSurface,
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: widget.readOnly
+                ? Text(
+                    widget.initialValue,
+                    textAlign: widget.align,
+                    style: style,
+                  )
+                : TextField(
+                    controller: _ctrl,
+                    textAlign: widget.align,
+                    style: style,
+                    maxLines: null,
+                    decoration: MeowoSurface.borderlessInputDecoration(
+                      hintText: '',
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                    onChanged: widget.onChanged,
+                  ),
+          ),
+          if (!widget.readOnly && widget.isHeader) ...[
+            InkWell(
+              onTap: widget.onCycleAlign,
+              child: Padding(
+                padding: const EdgeInsets.all(2),
+                child: Icon(
+                  widget.alignIcon,
+                  size: 13,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            if (widget.canRemoveCol)
+              InkWell(
+                onTap: widget.onRemoveCol,
+                child: Padding(
+                  padding: const EdgeInsets.all(2),
+                  child: Icon(
+                    Icons.close_rounded,
+                    size: 13,
+                    color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+                  ),
+                ),
+              ),
+          ],
+          if (!widget.readOnly && widget.canRemoveRow)
+            InkWell(
+              onTap: widget.onRemoveRow,
+              child: Padding(
+                padding: const EdgeInsets.all(2),
+                child: Icon(
+                  Icons.delete_outline_rounded,
+                  size: 13,
+                  color: scheme.error.withValues(alpha: 0.7),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
