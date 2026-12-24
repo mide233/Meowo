@@ -646,6 +646,7 @@ extension _EditorControllerSelection on EditorController {
       cardWidth: cardWidth,
       cardHeight: cardHeight,
       columns: columns,
+      packGaps: !_meta.isInfinite,
     );
     final x = _meta.isInfinite
         ? origin.dx

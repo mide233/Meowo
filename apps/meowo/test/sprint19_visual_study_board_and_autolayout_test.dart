@@ -187,6 +187,31 @@ void main() {
             expect(el.x + el.w, lessThanOrEqualTo(p.width - 15.5));
             expect(el.y + el.h, lessThanOrEqualTo(p.height - 15.5));
           }
+          await harness.workspace.createDocument(
+            title: 'Pinned Excerpts',
+            kind: DocumentKind.paged,
+          );
+          final excerpts = harness.workspace.activeTab!;
+          final first = excerpts.addVisualExcerptCard(
+            assetId: 'asset-pin-a',
+            aspectRatio: 1.5,
+            sourceTitle: 'First',
+            sourcePageIndex: 1,
+          );
+          final second = excerpts.addVisualExcerptCard(
+            assetId: 'asset-pin-b',
+            aspectRatio: 1.5,
+            sourceTitle: 'Second',
+            sourcePageIndex: 2,
+          );
+          expect(first, isNotNull);
+          expect(second, isNotNull);
+          // ignore: avoid_print
+          expect(first!.image.bounds.overlaps(second!.image.bounds), isFalse);
+          expect(first.caption.bounds.overlaps(second.image.bounds), isFalse);
+          expect(first.image.bounds.overlaps(second.caption.bounds), isFalse);
+          expect(first.caption.bounds.overlaps(second.caption.bounds), isFalse);
+          expect(second.image.bounds.bottom, lessThanOrEqualTo(excerpts.page!.height - 15.5));
         });
       },
     );

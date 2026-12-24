@@ -191,6 +191,7 @@ Offset computeNextStudyBoardCardOrigin(
   double originY = 48.0,
   double gap = 28.0,
   int columns = 3,
+  bool packGaps = false,
 }) {
   final existing = <Rect>[];
   for (final layer in page.layers) {
@@ -205,14 +206,37 @@ Offset computeNextStudyBoardCardOrigin(
 
   final colStep = cardWidth + gap;
   final colBottoms = List<double>.filled(columns, originY);
-  for (final rect in existing) {
+  if (packGaps) {
     for (var c = 0; c < columns; c++) {
       final colLeft = originX + c * colStep;
       final colRight = colLeft + cardWidth;
-      final overlapsX = rect.right > colLeft - gap * 0.4 &&
-          rect.left < colRight + gap * 0.4;
-      if (overlapsX && rect.bottom + gap > colBottoms[c]) {
-        colBottoms[c] = rect.bottom + gap;
+      final overlapping =
+          existing
+              .where(
+                (rect) =>
+                    rect.right > colLeft - gap * 0.4 &&
+                    rect.left < colRight + gap * 0.4,
+              )
+              .toList()
+            ..sort((a, b) => a.top.compareTo(b.top));
+      var y = originY;
+      for (final rect in overlapping) {
+        if (rect.bottom + gap <= y) continue;
+        if (y + cardHeight + gap * 0.4 <= rect.top) break;
+        y = math.max(y, rect.bottom + gap);
+      }
+      colBottoms[c] = y;
+    }
+  } else {
+    for (final rect in existing) {
+      for (var c = 0; c < columns; c++) {
+        final colLeft = originX + c * colStep;
+        final colRight = colLeft + cardWidth;
+        final overlapsX = rect.right > colLeft - gap * 0.4 &&
+            rect.left < colRight + gap * 0.4;
+        if (overlapsX && rect.bottom + gap > colBottoms[c]) {
+          colBottoms[c] = rect.bottom + gap;
+        }
       }
     }
   }

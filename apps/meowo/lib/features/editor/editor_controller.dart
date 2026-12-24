@@ -1898,11 +1898,13 @@ class EditorController extends ChangeNotifier {
     final captionHeight = (captionMetrics.height + 8.0).clamp(28.0, 96.0).toDouble();
     final unitWidth = math.max(imgWidth, captionWidth);
     final totalHeight = imgHeight + captionGap + captionHeight;
+    final columns = _meta.isInfinite ? 3 : ((page.width - 48.0 - 24.0) / (unitWidth + 28.0)).floor().clamp(1, 3);
     final origin = computeNextStudyBoardCardOrigin(
       page,
       cardWidth: unitWidth,
       cardHeight: totalHeight,
-      columns: _meta.isInfinite ? 3 : 2,
+      columns: columns,
+      packGaps: !_meta.isInfinite,
     );
     final x = _meta.isInfinite
         ? origin.dx
