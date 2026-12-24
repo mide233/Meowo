@@ -2053,7 +2053,7 @@ class EditorController extends ChangeNotifier {
   /// content while keeping its position, width, Markdown and style fields.
   bool fitTextElementToContent(String id) => _fitTextElementToContentImpl(id);
 
-  void addImageElement({
+  bool addImageElement({
     required String assetId,
     required double aspectRatio,
     required ui.Offset center,
@@ -2071,7 +2071,7 @@ class EditorController extends ChangeNotifier {
     bool? flipV,
   }) => _updateImageElementImpl(id, cropLeft: cropLeft, cropTop: cropTop, cropRight: cropRight, cropBottom: cropBottom, rotation: rotation, flipH: flipH, flipV: flipV);
 
-  void addAttachmentElement({
+  bool addAttachmentElement({
     required AssetInfo asset,
     required ui.Offset center,
     required bool infinite,

@@ -122,26 +122,50 @@ extension _EditorScreenActions on EditorScreenState {
       );
       if (picked == null || !mounted) return;
       final file = picked;
+      final activeController = controller;
+      final docId = activeController.documentId;
+      final l10n = context.l10n;
+      Future<void> discardUploaded(AssetInfo asset) async {
+        try {
+          await activeController.repository.deleteAssetAsync(docId, asset.id);
+        } catch (_) {}
+      }
+      bool stillActive() =>
+          mounted &&
+          !activeController.isDisposed &&
+          identical(controller, activeController);
       await _runGuarded(() async {
-        final asset = await controller.addAssetFromFile(
+        final asset = await activeController.addAssetFromFile(
           file.path,
           kind: 'image',
           name: file.name,
           mime: file.mime,
         );
-        if (asset == null || !mounted || controller.isDisposed) return;
-        final image = await controller.assetCache.load(asset.id);
-        if (!mounted || controller.isDisposed) return;
-        if (image == null) {
-          _showErrorSnackText(context.l10n.imageUnavailable);
+        if (asset == null) return;
+        if (!stillActive()) {
+          await discardUploaded(asset);
           return;
         }
-        controller.addImageElement(
+        final image = await activeController.assetCache.load(asset.id);
+        if (!stillActive()) {
+          await discardUploaded(asset);
+          return;
+        }
+        if (image == null) {
+          await discardUploaded(asset);
+          _showErrorSnackText(l10n.imageUnavailable);
+          return;
+        }
+        final added = activeController.addImageElement(
           assetId: asset.id,
           aspectRatio: image.width / image.height,
           center: _insertionCenter,
-          infinite: controller.kind == DocumentKind.infinite,
+          infinite: activeController.kind == DocumentKind.infinite,
         );
+        if (!added) {
+          await discardUploaded(asset);
+          if (mounted) _showErrorSnackText(l10n.errorGeneric);
+        }
       });
     } catch (error) {
       _showErrorSnack(error);
@@ -158,18 +182,37 @@ extension _EditorScreenActions on EditorScreenState {
         picked = await pickFileForImport();
         if (picked == null || !mounted) return;
         final file = picked;
-        final asset = await controller.addAssetFromFile(
+        final activeController = controller;
+        final docId = activeController.documentId;
+        Future<void> discardUploaded(AssetInfo asset) async {
+          try {
+            await activeController.repository.deleteAssetAsync(docId, asset.id);
+          } catch (_) {}
+        }
+        bool stillActive() =>
+            mounted &&
+            !activeController.isDisposed &&
+            identical(controller, activeController);
+        final asset = await activeController.addAssetFromFile(
           file.path,
           kind: 'attachment',
           name: file.name,
           mime: file.mime,
         );
-        if (asset == null || !mounted || controller.isDisposed) return;
-        controller.addAttachmentElement(
+        if (asset == null) return;
+        if (!stillActive()) {
+          await discardUploaded(asset);
+          return;
+        }
+        final added = activeController.addAttachmentElement(
           asset: asset,
           center: _insertionCenter,
-          infinite: controller.kind == DocumentKind.infinite,
+          infinite: activeController.kind == DocumentKind.infinite,
         );
+        if (!added) {
+          await discardUploaded(asset);
+          if (mounted) _showErrorSnackText(context.l10n.errorGeneric);
+        }
       } finally {
         final file = picked;
         if (file != null) await discardPickedFile(file);

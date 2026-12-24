@@ -211,16 +211,16 @@ extension _EditorControllerContent on EditorController {
     return true;
   }
 
-  void _addImageElementImpl({
+  bool _addImageElementImpl({
     required String assetId,
     required double aspectRatio,
     required ui.Offset center,
     required bool infinite,
   }) {
-    if (!_requireWritable()) return;
+    if (!_requireWritable()) return false;
     final page = _page;
     final layer = _editableLayer();
-    if (page == null || layer == null) return;
+    if (page == null || layer == null) return false;
     final safeAspect = aspectRatio > 0 ? aspectRatio : 1.0;
     final width = infinite ? 320.0 : (page.width * 0.55).clamp(140.0, 380.0).toDouble();
     final height = width / safeAspect;
@@ -234,7 +234,7 @@ extension _EditorControllerContent on EditorController {
       h: height,
       assetId: assetId,
     );
-    _addElement(layer, element, label: 'image');
+    return _addElement(layer, element, label: 'image');
   }
 
   void _updateImageElementImpl(
@@ -275,15 +275,15 @@ extension _EditorControllerContent on EditorController {
     _applyPageChange(_replaceElements(page, {id: updated}), label: 'image');
   }
 
-  void _addAttachmentElementImpl({
+  bool _addAttachmentElementImpl({
     required AssetInfo asset,
     required ui.Offset center,
     required bool infinite,
   }) {
-    if (!_requireWritable()) return;
+    if (!_requireWritable()) return false;
     final page = _page;
     final layer = _editableLayer();
-    if (page == null || layer == null) return;
+    if (page == null || layer == null) return false;
     const width = 260.0;
     const height = 54.0;
     final x = infinite ? center.dx - width / 2 : 64.0;
@@ -299,17 +299,17 @@ extension _EditorControllerContent on EditorController {
       mime: asset.mime,
       size: asset.size,
     );
-    _addElement(layer, element, label: 'attachment');
+    return _addElement(layer, element, label: 'attachment');
   }
 
-  void _addElement(
+  bool _addElement(
     PageLayer layer,
     CanvasElement element, {
     required String label,
     bool selectAfterAdd = true,
   }) {
     final page = _page;
-    if (page == null) return;
+    if (page == null) return false;
     final newLayer = layer.copyWith(elements: [...layer.elements, element]);
     final after = page.copyWith(
       layers: [for (final l in page.layers) l.id == layer.id ? newLayer : l],
@@ -317,6 +317,7 @@ extension _EditorControllerContent on EditorController {
     _selectedIds.clear();
     if (selectAfterAdd) _selectedIds.add(element.id);
     _applyPageChange(after, label: label);
+    return true;
   }
 
   Future<AssetInfo?> _addAssetFromFileImpl(
