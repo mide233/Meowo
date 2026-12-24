@@ -450,3 +450,43 @@ TEST(TodoMemoTest, ClearMyDayAndListAcceptsCanonicalAndLegacyKeys) {
   EXPECT_TRUE(u2["item"]["myDayDate"].is_null());
   EXPECT_TRUE(u2["item"]["listId"].is_null());
 }
+
+TEST(TodoMemoTest, ReplacingMemoAttachmentReclaimsOldBlob) {
+  TempDir dir;
+  Core core(dir.path);
+  const fs::path first = dir.path / "first.txt";
+  const fs::path second = dir.path / "second.txt";
+  write_binary_file(first, "first attachment");
+  write_binary_file(second, "second attachment");
+  const std::string first_sha = core.call({{"op", "add_asset_file"},
+                                           {"sourcePath", first.string()},
+                                           {"name", "first.txt"},
+                                           {"mime", "text/plain"}})["id"];
+  const std::string second_sha = core.call({{"op", "add_asset_file"},
+                                            {"sourcePath", second.string()},
+                                            {"name", "second.txt"},
+                                            {"mime", "text/plain"}})["id"];
+  const std::string memo_id = core.call(
+      {{"op", "create_memo"},
+       {"basicMarkdown", "Attachment swap"},
+       {"basicAssets",
+        json::array({{{"assetId", first_sha},
+                      {"name", "first.txt"},
+                      {"mime", "text/plain"},
+                      {"size", 16},
+                      {"isImage", false}}})}})["memo"]["id"];
+  const fs::path first_path = dir.path / "blobs" / first_sha.substr(0, 2) / first_sha;
+  ASSERT_TRUE(fs::exists(first_path));
+  core.call({{"op", "update_memo"},
+             {"id", memo_id},
+             {"basicAssets",
+              json::array({{{"assetId", second_sha},
+                            {"name", "second.txt"},
+                            {"mime", "text/plain"},
+                            {"size", 17},
+                            {"isImage", false}}})}});
+  EXPECT_FALSE(fs::exists(first_path));
+  const json loaded = core.call({{"op", "get_memo"}, {"id", memo_id}});
+  ASSERT_EQ(loaded["memo"]["basicAssets"].size(), 1u);
+  EXPECT_EQ(loaded["memo"]["basicAssets"][0]["assetId"], second_sha);
+}

@@ -1826,11 +1826,22 @@ json Workspace::update_memo(const json& request) {
   upd.bind_text_static(9, id);
   upd.step_done();
 
+  std::vector<std::string> replaced_blobs;
+  const auto collect_slot_blobs = [&](const char* slot) {
+    Statement s(*db_,
+                "SELECT DISTINCT blob_sha256 FROM memo_attachments "
+                "WHERE memo_id = ? AND slot = ?;");
+    s.bind_text_static(1, id);
+    s.bind_text_static(2, slot);
+    while (s.step_row()) replaced_blobs.push_back(s.column_text(0));
+  };
   if (request.contains("basicAssets") && !request["basicAssets"].is_null()) {
+    collect_slot_blobs("basic");
     write_memo_attachments_tx(
         *db_, id, "basic", parse_memo_assets(request["basicAssets"], "basicAssets"));
   }
   if (request.contains("detailAssets") && !request["detailAssets"].is_null()) {
+    collect_slot_blobs("detail");
     write_memo_attachments_tx(
         *db_, id, "detail",
         parse_memo_assets(request["detailAssets"], "detailAssets"));
@@ -1842,7 +1853,12 @@ json Workspace::update_memo(const json& request) {
   sync_wikilinks_for_source(*db_, "memo", id, std::nullopt, combined);
   sync_embedded_tasks_for_source(*db_, "memo", id, std::nullopt, std::nullopt,
                                  combined, ts);
+  std::vector<std::filesystem::path> deferred_unlinks;
+  if (!replaced_blobs.empty()) {
+    blobs_.reclaim_candidates(*db_, replaced_blobs, &deferred_unlinks);
+  }
   tx.commit();
+  BlobStore::remove_deferred_unlinks(deferred_unlinks);
 
   return get_memo(json{{"id", id}});
 }
