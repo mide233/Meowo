@@ -103,6 +103,13 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
     super.dispose();
   }
 
+  void _requestCloseFromDismiss() {
+    if (_deleted || !mounted) return;
+    if (_flushTitleAndNote(fromDispose: false)) {
+      widget.onClose();
+    }
+  }
+
   bool _flushTitleAndNote({required bool fromDispose}) {
     final item = _item;
     if (item == null || widget.controller.readOnly || _deleted) return true;
@@ -180,7 +187,7 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
     final scheme = Theme.of(context).colorScheme;
     final readOnly = widget.controller.readOnly;
 
-    return ListenableBuilder(
+    final content = ListenableBuilder(
       listenable: widget.controller,
       builder: (context, _) {
         final item = _item;
@@ -835,5 +842,16 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
         );
       },
     );
+    if (!widget.docked && !readOnly) {
+      return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, result) {
+          if (didPop) return;
+          _requestCloseFromDismiss();
+        },
+        child: content,
+      );
+    }
+    return content;
   }
 }

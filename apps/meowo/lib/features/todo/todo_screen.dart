@@ -505,6 +505,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
       initialChildSize: 0.74,
       minChildSize: 0.45,
       maxChildSize: 0.94,
+      enableDrag: false,
       builder: (sheetContext, scrollController) => _TodoDetailPanel(
         key: ValueKey('todo-detail-sheet-${item.id}'),
         controller: todo,

@@ -334,6 +334,7 @@ Future<T?> showMeowoAdaptiveSheet<T>({
   double minChildSize = 0.42,
   double maxChildSize = 0.94,
   double maxDialogHeight = 640,
+  bool enableDrag = true,
 }) {
   final width = MediaQuery.sizeOf(context).width;
   if (width >= 680) {
@@ -374,6 +375,7 @@ Future<T?> showMeowoAdaptiveSheet<T>({
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: true,
+    enableDrag: enableDrag,
     useSafeArea: true,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
