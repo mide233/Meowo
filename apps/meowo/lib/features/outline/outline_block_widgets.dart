@@ -52,7 +52,7 @@ class OutlineBlockRow extends StatefulWidget {
 
 class _OutlineBlockRowState extends State<OutlineBlockRow> {
   late final OutlineTextEditingController _textCtrl;
-  late final TextEditingController _toggleBodyCtrl;
+  late final OutlineTextEditingController _toggleBodyCtrl;
   late final FocusNode _focusNode;
   int _lastVer = -1;
   bool _editingMath = false;
@@ -70,14 +70,15 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
   void initState() {
     super.initState();
     _textCtrl = OutlineTextEditingController(text: widget.block.text);
-    _toggleBodyCtrl = TextEditingController(text: widget.block.secondaryText);
+    _toggleBodyCtrl = OutlineTextEditingController(text: widget.block.secondaryText);
     _focusNode = FocusNode(onKeyEvent: _handleKeyEvent);
     _focusNode.addListener(_onFocusChanged);
     _lastVer = widget.controller.bufferVersion;
-    _textCtrl.setFindHighlight(
-      widget.controller.findOpen ? widget.controller.findQuery : '',
-      isActiveBlock: widget.isActiveFind,
-    );
+    final findQuery =
+        widget.controller.findOpen ? widget.controller.findQuery : '';
+    _textCtrl.setFindHighlight(findQuery, isActiveBlock: widget.isActiveFind);
+    _toggleBodyCtrl.setFindHighlight(findQuery,
+        isActiveBlock: widget.isActiveFind);
     final pendingOff = widget.isFocused
         ? widget.controller.consumePendingFocusOffset()
         : -1;
@@ -141,10 +142,11 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
         offset: pendingOff.clamp(0, _textCtrl.text.length),
       );
     }
-    _textCtrl.setFindHighlight(
-      widget.controller.findOpen ? widget.controller.findQuery : '',
-      isActiveBlock: widget.isActiveFind,
-    );
+    final findQuery =
+        widget.controller.findOpen ? widget.controller.findQuery : '';
+    _textCtrl.setFindHighlight(findQuery, isActiveBlock: widget.isActiveFind);
+    _toggleBodyCtrl.setFindHighlight(findQuery,
+        isActiveBlock: widget.isActiveFind);
     _scheduleFocusIfNeeded(pendingOffset: pendingOff);
   }
 
@@ -781,6 +783,10 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
                   ? OutlineInlineDisplay(
                       text: b.secondaryText,
                       style: style,
+                      highlightQuery: widget.controller.findOpen
+                          ? widget.controller.findQuery
+                          : '',
+                      isActiveFindBlock: widget.isActiveFind,
                       onWikiLinkTap: widget.onWikiLinkTap,
                       onLinkTap: widget.onLinkTap,
                     )
@@ -1103,10 +1109,16 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    b.metaName.isEmpty ? l10n.outlineAttachmentDefault : b.metaName,
+                  OutlineInlineDisplay(
+                    text: b.metaName.isEmpty
+                        ? l10n.outlineAttachmentDefault
+                        : b.metaName,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
+                    highlightQuery: widget.controller.findOpen
+                        ? widget.controller.findQuery
+                        : '',
+                    isActiveFindBlock: widget.isActiveFind,
                     style: MeowoType.bodyStyle(
                       scheme.onSurface,
                       weight: FontWeight.w500,
@@ -1216,10 +1228,14 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
             Icon(Icons.article_outlined, color: scheme.primary),
             const SizedBox(width: 10),
             Expanded(
-              child: Text(
-                label,
+              child: OutlineInlineDisplay(
+                text: label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
+                highlightQuery: widget.controller.findOpen
+                    ? widget.controller.findQuery
+                    : '',
+                isActiveFindBlock: widget.isActiveFind,
                 style: const TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w600,

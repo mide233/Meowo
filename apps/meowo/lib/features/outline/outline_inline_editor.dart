@@ -318,6 +318,8 @@ class OutlineInlineDisplay extends StatefulWidget {
     this.isActiveFindBlock = false,
     this.onWikiLinkTap,
     this.onLinkTap,
+    this.maxLines,
+    this.overflow,
   });
 
   final String text;
@@ -327,6 +329,8 @@ class OutlineInlineDisplay extends StatefulWidget {
   final bool isActiveFindBlock;
   final ValueChanged<String>? onWikiLinkTap;
   final ValueChanged<String>? onLinkTap;
+  final int? maxLines;
+  final TextOverflow? overflow;
 
   @override
   State<OutlineInlineDisplay> createState() => _OutlineInlineDisplayState();
@@ -501,7 +505,11 @@ class _OutlineInlineDisplayState extends State<OutlineInlineDisplay> {
     }
     _cachedKey = key;
     _cachedSpans = spans;
-    return Text.rich(TextSpan(style: base, children: spans));
+    return Text.rich(
+      TextSpan(style: base, children: spans),
+      maxLines: widget.maxLines,
+      overflow: widget.overflow,
+    );
   }
 }
 
