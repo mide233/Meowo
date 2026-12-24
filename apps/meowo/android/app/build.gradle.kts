@@ -44,6 +44,12 @@ android {
     }
 
     packaging {
+        resources {
+            excludes += setOf(
+                "DebugProbesKt.bin",
+                "META-INF/androidx/**/LICENSE.txt",
+            )
+        }
         jniLibs {
             // The app is arm64-only. Transitive JNI packages ship libdartjni.so
             // for several ABIs; keep only the arm64 slice so PackageManager
