@@ -98,7 +98,9 @@ Database Database::open_readonly(const std::filesystem::path& path) {
         sidecar_definitely_absent(std::filesystem::path(path.string() + "-wal"));
     const bool no_shm =
         sidecar_definitely_absent(std::filesystem::path(path.string() + "-shm"));
-    if (no_wal && no_shm) {
+    const bool no_journal = sidecar_definitely_absent(
+        std::filesystem::path(path.string() + "-journal"));
+    if (no_wal && no_shm && no_journal) {
       try {
         return Database(std::filesystem::path(immutable_uri(path)),
                         SQLITE_OPEN_READONLY | SQLITE_OPEN_URI);

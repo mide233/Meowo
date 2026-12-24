@@ -6,6 +6,7 @@
 #include "common/sync_clock.h"
 #include "document_store.h"
 #include "markdown_export.h"
+#include "memo_tags.h"
 #include "package_io.h"
 #include "vault_backup.h"
 
@@ -249,21 +250,26 @@ Workspace::ProbeResult Workspace::probe_workspace_db(
 }
 
 void Workspace::open_readonly_workspace_db() {
-  const bool has_sidecars =
+  const bool has_wal =
       path_entry_exists(fs::path(workspace_path_.string() + "-wal")) ||
       path_entry_exists(fs::path(workspace_path_.string() + "-shm"));
+  const bool has_journal =
+      path_entry_exists(fs::path(workspace_path_.string() + "-journal"));
   std::unique_ptr<Database> candidate;
   try {
     candidate = std::make_unique<Database>(
         Database::open_readonly(workspace_path_));
-  } catch (const CoreError&) {
-    if (!has_sidecars) {
-      candidate = std::make_unique<Database>(
-          Database::open_readonly_immutable(workspace_path_));
-    } else {
+  } catch (const CoreError& e) {
+    const auto& msg = e.message();
+    const bool busy_or_locked =
+        msg.find("locked") != std::string::npos ||
+        msg.find("busy") != std::string::npos;
+    if (busy_or_locked || has_wal || has_journal) {
       throw CoreError("workspace_unavailable",
-                      "Unable to open read-only workspace with active WAL");
+                      "Unable to open read-only workspace with active journal");
     }
+    candidate = std::make_unique<Database>(
+        Database::open_readonly_immutable(workspace_path_));
   }
   const int64_t app_id = pragma_int(*candidate, "application_id");
   const int64_t ver = pragma_int(*candidate, "user_version");
@@ -1170,13 +1176,14 @@ json Workspace::rename_document(const json& request) {
         const std::string next_json = data.dump();
         Statement upd(
             *db_,
-            "UPDATE elements SET data_json = ?, updated_at = ?, hlc = ?, "
-            "local_seq = ? WHERE id = ?;");
+            "UPDATE elements SET data_json = ?, plain_text = ?, updated_at = ?, "
+            "hlc = ?, local_seq = ? WHERE id = ?;");
         upd.bind_text_static(1, next_json);
-        upd.bind_int64(2, now);
-        upd.bind_text_static(3, stamp.hlc);
-        upd.bind_int64(4, stamp.local_seq);
-        upd.bind_text_static(5, eid);
+        upd.bind_text_static(2, rewritten);
+        upd.bind_int64(3, now);
+        upd.bind_text_static(4, stamp.hlc);
+        upd.bind_int64(5, stamp.local_seq);
+        upd.bind_text_static(6, eid);
         upd.step_done();
         upsert_fts_row(*db_, "element_text", eid, edoc, pidx, rewritten);
         sync_wikilinks_for_source(*db_, "element_text", eid, edoc, rewritten);
@@ -1314,6 +1321,9 @@ json Workspace::rename_document(const json& request) {
       }
       upsert_fts_row(*db_, "memo", mid, std::nullopt, std::nullopt, combined);
       sync_wikilinks_for_source(*db_, "memo", mid, std::nullopt, combined);
+      sync_embedded_tasks_for_source(*db_, "memo", mid, std::nullopt,
+                                     std::nullopt, combined, now);
+      sync_memo_tags_for_memo(*db_, mid, next_basic, next_detail);
     }
 
     // 4. Refactor source_ref_json.documentTitle in todo_items.

@@ -743,6 +743,54 @@ TEST(StorageVNext, SyncEngineRejectsCrossDocumentPagesAndRegistersRemoteBlobs) {
   const json still_owned =
       dev_b.call({{"op", "get_page"}, {"documentId", doc_a_id}, {"pageId", page_a_id}});
   EXPECT_EQ(still_owned["id"], page_a_id);
+
+  // Forged new layers/elements must match their parent document ownership.
+  const std::string page_b_id = doc_b["pages"][0]["id"];
+  json forged_children = delta;
+  json fake_layer = forged_children["layers"][0];
+  fake_layer["id"] = "forged-layer";
+  fake_layer["pageId"] = page_a_id;
+  fake_layer["documentId"] = doc_b_id;
+  fake_layer["hlc"] = "zzzzzzzzzzzzzzzzzzzzzzzzzz";
+  forged_children["layers"].push_back(fake_layer);
+  json fake_element = forged_children["elements"][0];
+  fake_element["id"] = "forged-element";
+  fake_element["layerId"] = layer_a_id;
+  fake_element["pageId"] = page_b_id;
+  fake_element["documentId"] = doc_b_id;
+  fake_element["hlc"] = "zzzzzzzzzzzzzzzzzzzzzzzzzz";
+  forged_children["elements"].push_back(fake_element);
+  const json child_result =
+      dev_b.call({{"op", "sync_apply_delta"}, {"delta", forged_children}});
+  EXPECT_GE(child_result["skippedStale"].get<int>(), 2);
+  const json page_b =
+      dev_b.call({{"op", "get_page"}, {"documentId", doc_b_id}, {"pageId", page_b_id}});
+  EXPECT_TRUE(page_b["layers"][0]["elements"].empty());
+  const json page_a_after =
+      dev_b.call({{"op", "get_page"}, {"documentId", doc_a_id}, {"pageId", page_a_id}});
+  EXPECT_EQ(page_a_after["layers"][0]["elements"].size(), 1u);
+  EXPECT_EQ(page_a_after["layers"][0]["elements"][0]["id"], "remote-image");
+}
+
+TEST(StorageVNext, SyncApplyPersistsReceivedClockAcrossRestart) {
+  TempDir dir_a;
+  TempDir dir_b;
+  std::string in_memory_hlc;
+  std::string before_hlc;
+  {
+    Core dev_a(dir_a.path);
+    Core dev_b(dir_b.path);
+    before_hlc = dev_b.call({{"op", "sync_status"}})["hlc"];
+    dev_a.call({{"op", "create_document"}, {"title", "Clock"}, {"kind", "paged"}});
+    const json delta =
+        dev_a.call({{"op", "sync_pack_delta"}, {"sinceLocalSeq", 0}});
+    ASSERT_FALSE(delta["hlc"].get<std::string>().empty());
+    dev_b.call({{"op", "sync_apply_delta"}, {"delta", delta}});
+    in_memory_hlc = dev_b.call({{"op", "sync_status"}})["hlc"];
+    EXPECT_NE(in_memory_hlc, before_hlc);
+  }
+  Core reopened(dir_b.path);
+  EXPECT_EQ(reopened.call({{"op", "sync_status"}})["hlc"], in_memory_hlc);
 }
 
 TEST(StorageVNext, SyncEnginePacksMemoAttachmentsAndTags) {
@@ -1223,6 +1271,57 @@ TEST(StorageVNext, PackageImportRollbackRemovesPublishedBlobs) {
       "invalid_document_format");
   const fs::path import_blob = import_dir.path / "blobs" / sha.substr(0, 2) / sha;
   EXPECT_FALSE(fs::exists(import_blob));
+}
+
+TEST(StorageVNext, PackageImportRepairsCorruptExistingBlob) {
+  TempDir source_dir;
+  TempDir import_dir;
+  Core source_core(source_dir.path);
+  Core import_core(import_dir.path);
+  const json created = source_core.call(
+      {{"op", "create_document"}, {"title", "Repair Blob"}, {"kind", "paged"}});
+  const std::string doc_id = created["document"]["id"];
+  const std::string page_id = created["pages"][0]["id"];
+  const json page = source_core.call(
+      {{"op", "get_page"}, {"documentId", doc_id}, {"pageId", page_id}});
+  const std::string layer_id = page["layers"][0]["id"];
+  const std::string img_bytes = png_top_red_bottom_blue();
+  const fs::path img = source_dir.path / "repair.png";
+  write_binary_file(img, img_bytes);
+  const std::string sha = source_core.call({{"op", "add_asset_file"},
+                                            {"documentId", doc_id},
+                                            {"sourcePath", img.string()},
+                                            {"name", "repair.png"},
+                                            {"mime", "image/png"}})
+                              ["id"];
+  const json element{
+      {"id", "repair-image"},
+      {"layerId", layer_id},
+      {"index", 0},
+      {"data",
+       {{"id", "repair-image"},
+        {"type", "image"},
+        {"x", 12.0},
+        {"y", 18.0},
+        {"w", 120.0},
+        {"h", 90.0},
+        {"assetId", sha}}}};
+  source_core.call({{"op", "save_document"},
+                    {"documentId", doc_id},
+                    {"upsertElements", json::array({element})}});
+  const fs::path package = source_dir.path / "repair.meowo";
+  source_core.call({{"op", "export_document"},
+                    {"documentId", doc_id},
+                    {"targetPath", package.string()}});
+
+  const fs::path target =
+      import_dir.path / "blobs" / sha.substr(0, 2) / sha;
+  fs::create_directories(target.parent_path());
+  write_binary_file(target, std::string(img_bytes.size(), 'x'));
+  const json imported = import_core.call(
+      {{"op", "import_document"}, {"sourcePath", package.string()}});
+  EXPECT_FALSE(imported.value("id", std::string()).empty());
+  EXPECT_EQ(read_all_bytes(target), img_bytes);
 }
 
 

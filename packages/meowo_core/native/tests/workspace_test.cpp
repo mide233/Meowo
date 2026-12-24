@@ -188,6 +188,75 @@ TEST(Workspace, CreatesOpensRenamesFavoritesAndTrashesDocument) {
   EXPECT_FALSE(fs::exists(temp.path / "documents"));
 }
 
+TEST(Workspace, RenameRefreshesPlainTextTaskAndTagCaches) {
+  TempDir temp;
+  Core core(temp.path);
+  const json created = core.call(
+      {{"op", "create_document"}, {"title", "Old Target"}, {"kind", "paged"}});
+  const std::string id = created["document"]["id"];
+  const std::string page_id = created["pages"][0]["id"];
+  const json page = core.call(
+      {{"op", "get_page"}, {"documentId", id}, {"pageId", page_id}});
+  const std::string layer_id = page["layers"][0]["id"];
+  const json element{
+      {"id", "rename-text"},
+      {"layerId", layer_id},
+      {"index", 0},
+      {"data",
+       {{"id", "rename-text"},
+        {"type", "text"},
+        {"x", 40.0},
+        {"y", 40.0},
+        {"w", 200.0},
+        {"h", 80.0},
+        {"markdown", "See [[Old Target]]"}}}};
+  core.call({{"op", "save_document"},
+             {"documentId", id},
+             {"upsertElements", json::array({element})}});
+  const json memo = core.call(
+      {{"op", "create_memo"},
+       {"basicMarkdown", "- [ ] Review [[Old Target]] #keep"},
+       {"sourceRef", json{{"documentId", id}, {"documentTitle", "Old Target"}}}});
+  const std::string memo_id = memo["memo"]["id"];
+  core.call({{"op", "rename_document"}, {"id", id}, {"title", "New Target"}});
+
+  const json tasks = core.call({{"op", "harvest_embedded_tasks"}});
+  ASSERT_EQ(tasks["items"].size(), 1u);
+  EXPECT_EQ(tasks["items"][0]["title"], "Review [[New Target]] #keep");
+  const json tags = core.call({{"op", "list_memo_tags"}});
+  bool has_keep = false;
+  for (const auto& tag : tags["tags"]) {
+    if (tag.value("tag", std::string()) == "keep") has_keep = true;
+  }
+  EXPECT_TRUE(has_keep);
+
+  sqlite3* raw = nullptr;
+  ASSERT_EQ(sqlite3_open_v2((temp.path / "workspace.sqlite").string().c_str(),
+                            &raw, SQLITE_OPEN_READONLY, nullptr),
+            SQLITE_OK);
+  sqlite3_stmt* stmt = nullptr;
+  ASSERT_EQ(sqlite3_prepare_v2(
+                raw,
+                "SELECT plain_text FROM elements WHERE id = 'rename-text';",
+                -1, &stmt, nullptr),
+            SQLITE_OK);
+  ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+  EXPECT_EQ(std::string(reinterpret_cast<const char*>(
+                  sqlite3_column_text(stmt, 0))),
+            "See [[New Target]]");
+  sqlite3_finalize(stmt);
+  ASSERT_EQ(sqlite3_prepare_v2(
+                raw,
+                "SELECT COUNT(*) FROM memo_tags WHERE memo_id = ?;", -1, &stmt,
+                nullptr),
+            SQLITE_OK);
+  sqlite3_bind_text(stmt, 1, memo_id.c_str(), -1, SQLITE_TRANSIENT);
+  ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+  EXPECT_EQ(sqlite3_column_int(stmt, 0), 1);
+  sqlite3_finalize(stmt);
+  sqlite3_close(raw);
+}
+
 TEST(Workspace, TitleTruncationKeepsValidUtf8AndCatalogUsable) {
   TempDir temp;
   Core core(temp.path);

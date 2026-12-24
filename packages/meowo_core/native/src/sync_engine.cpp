@@ -782,6 +782,13 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
 
   if (delta.contains("hlc") && delta["hlc"].is_string()) {
     sync.hlc.receive(delta["hlc"].get_ref<const std::string&>(), now_ms());
+    const std::string last_hlc = sync.hlc.last_hlc();
+    Statement persist(
+        db,
+        "INSERT INTO local_meta(key, value) VALUES('hlc_last', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value;");
+    persist.bind_text_static(1, last_hlc);
+    persist.step_done();
   }
 
   // Note: applied remote rows get `local_seq = 0` so they are NOT re-pushed
@@ -1159,6 +1166,8 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
 
   // 4. Layers
   if (delta.contains("layers") && delta["layers"].is_array()) {
+    Statement page_owner(
+        db, "SELECT document_id FROM pages WHERE id = ? LIMIT 1;");
     Statement sel(
         db, "SELECT hlc, page_id, document_id FROM layers WHERE id = ? LIMIT 1;");
     Statement ups(
@@ -1177,6 +1186,13 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
       const std::string rhlc = l.at("hlc").get<std::string>();
       const std::string page_id = l.at("pageId").get<std::string>();
       const std::string doc_id = l.at("documentId").get<std::string>();
+      page_owner.reset();
+      page_owner.bind_text_static(1, page_id);
+      if (!page_owner.step_row() ||
+          page_owner.column_text(0) != doc_id) {
+        ++stats.skipped_stale;
+        continue;
+      }
       sel.reset();
       sel.bind_text_static(1, id);
       if (sel.step_row() &&
@@ -1210,6 +1226,8 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
   //    order materialized deterministically from Fractional `sort_key`!)
   std::unordered_set<std::string> layers_to_renumber;
   if (delta.contains("elements") && delta["elements"].is_array()) {
+    Statement layer_owner(
+        db, "SELECT document_id, page_id FROM layers WHERE id = ? LIMIT 1;");
     Statement sel(
         db, "SELECT hlc, document_id FROM elements WHERE id = ? LIMIT 1;");
     Statement ups(
@@ -1228,9 +1246,18 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
     for (const auto& e : delta["elements"]) {
       const std::string id = e.at("id").get<std::string>();
       const std::string lid = e.at("layerId").get<std::string>();
+      const std::string page_id = e.at("pageId").get<std::string>();
       const std::string doc_id = e.at("documentId").get<std::string>();
       const std::string elem_kind = e.value("kind", "stroke");
       const std::string rhlc = e.at("hlc").get<std::string>();
+      layer_owner.reset();
+      layer_owner.bind_text_static(1, lid);
+      if (!layer_owner.step_row() ||
+          layer_owner.column_text(0) != doc_id ||
+          layer_owner.column_text(1) != page_id) {
+        ++stats.skipped_stale;
+        continue;
+      }
       sel.reset();
       sel.bind_text_static(1, id);
       if (sel.step_row() &&
@@ -1252,7 +1279,7 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
       ups.reset();
       ups.bind_text_static(1, id);
       ups.bind_text_static(2, lid);
-      ups.bind_text(3, e.at("pageId").get<std::string>());
+      ups.bind_text_static(3, page_id);
       ups.bind_text(4, e.at("documentId").get<std::string>());
       ups.bind_text(5, e.value("sortKey", "a00000"));
       ups.bind_int(6, e.value("elementIndex", 0));

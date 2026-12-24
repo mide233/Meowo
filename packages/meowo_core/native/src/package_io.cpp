@@ -34,6 +34,18 @@ inline void write_le32(std::ostream& out, uint32_t v) {
   out.write(reinterpret_cast<const char*>(bytes), 4);
 }
 
+bool local_blob_matches_sha256(const fs::path& path, std::string_view sha,
+                               uint64_t expected_size) {
+  std::error_code ec;
+  const auto size = fs::file_size(path, ec);
+  if (ec || size != expected_size) return false;
+  std::string actual;
+  int64_t hashed_size = 0;
+  std::string err;
+  if (!Sha256::hash_file(path, actual, hashed_size, err)) return false;
+  return hashed_size == static_cast<int64_t>(expected_size) && actual == sha;
+}
+
 inline uint32_t read_le32(const uint8_t* p) {
   return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
          (static_cast<uint32_t>(p[2]) << 16) |
@@ -697,7 +709,11 @@ json import_document_package(
     }
     const int64_t limit = BlobStore::max_bytes_for_kind(bkind);
 
-    if (blobs.has_local_file(sha)) {
+    const fs::path existing_path = blobs.path_for(sha);
+    const bool local_matches =
+        blobs.has_local_file(sha) &&
+        local_blob_matches_sha256(existing_path, sha, be->uncompressed_size);
+    if (local_matches) {
       // Verify entry integrity even when deduped locally.
       const std::string actual = reader.verify_entry_sha256(
           *be, static_cast<uint64_t>(limit), cancel_check);
@@ -733,8 +749,7 @@ json import_document_package(
                                 sb_item.kind, false);
     } else {
       const fs::path target = blobs.path_for(sb_item.sha256);
-      const bool existed = fs::exists(target);
-      if (!existed) published_blobs.track(target);
+      published_blobs.track(target);
       blobs.adopt_temp_file(db, sb_item.temp_path, sb_item.sha256, sb_item.size,
                             sb_item.mime, sb_item.kind, false);
     }
