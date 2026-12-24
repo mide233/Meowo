@@ -809,31 +809,34 @@ json Workspace::list_documents(const json& request) {
     if (const auto fts_q = build_fts5_trigram_query(query)) {
       Statement fts(
           *db_,
-          "SELECT document_id, entity_kind, content FROM search_fts "
-          "WHERE document_id IS NOT NULL AND search_fts MATCH ? LIMIT 2000;");
+          "SELECT document_id, "
+          "  MAX(CASE WHEN entity_kind != 'doc_meta' THEN content END) "
+          "FROM search_fts "
+          "WHERE document_id IS NOT NULL AND search_fts MATCH ? "
+          "GROUP BY document_id;");
       fts.bind_text_static(1, *fts_q);
       while (fts.step_row()) {
         const std::string did = fts.column_text(0);
-        const std::string ekind = fts.column_text(1);
         matched_doc_ids.insert(did);
-        if (ekind != "doc_meta" && !matched_body_content.count(did)) {
-          matched_body_content.emplace(did, fts.column_text(2));
+        if (!fts.is_null(1)) {
+          matched_body_content.emplace(did, fts.column_text(1));
         }
       }
     } else {
       const std::string pat = escape_like(query);
       Statement sub(
           *db_,
-          "SELECT document_id, entity_kind, content FROM search_fts "
+          "SELECT document_id, "
+          "  MAX(CASE WHEN entity_kind != 'doc_meta' THEN content END) "
+          "FROM search_fts "
           "WHERE document_id IS NOT NULL AND content LIKE ? ESCAPE '\\' "
-          "LIMIT 2000;");
+          "GROUP BY document_id;");
       sub.bind_text_static(1, pat);
       while (sub.step_row()) {
         const std::string did = sub.column_text(0);
-        const std::string ekind = sub.column_text(1);
         matched_doc_ids.insert(did);
-        if (ekind != "doc_meta" && !matched_body_content.count(did)) {
-          matched_body_content.emplace(did, sub.column_text(2));
+        if (!sub.is_null(1)) {
+          matched_body_content.emplace(did, sub.column_text(1));
         }
       }
     }
