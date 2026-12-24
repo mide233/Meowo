@@ -1053,7 +1053,8 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
     Statement doc_chk(db, "SELECT 1 FROM documents WHERE id = ? LIMIT 1;");
     Statement sel(
         db,
-        "SELECT hlc, local_seq, title, content_markdown, document_id "
+        "SELECT hlc, local_seq, title, content_markdown, document_id, icon, "
+        "cover_json, pinned, is_template, archived_at, trashed_at, created_at "
         "FROM outline_pages WHERE id = ? LIMIT 1;");
     Statement ups(
         db,
@@ -1097,11 +1098,30 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
               : std::nullopt;
       std::string rsk = op.value("sortKey", frac_index::initial());
       if (rsk.empty() || rsk == "0") rsk = frac_index::initial();
+      const std::string ricon = op.value("icon", "");
+      const bool rpinned = op.value("pinned", 0) != 0;
+      const bool ris_tpl = op.value("isTemplate", 0) != 0;
+      const std::optional<int64_t> rarchived =
+          (op.contains("archivedAt") && op["archivedAt"].is_number_integer())
+              ? std::optional<int64_t>(op["archivedAt"].get<int64_t>())
+              : std::nullopt;
+      const std::optional<int64_t> rtrashed =
+          (op.contains("trashedAt") && op["trashedAt"].is_number_integer())
+              ? std::optional<int64_t>(op["trashedAt"].get<int64_t>())
+              : std::nullopt;
+      const int64_t rcreated = op.value("createdAt", int64_t{0});
 
       sel.reset();
       sel.bind_text_static(1, id);
       std::string loser_title;
       std::string loser_md;
+      std::string loser_icon;
+      std::optional<std::string> loser_cover;
+      bool loser_pinned = false;
+      bool loser_is_tpl = false;
+      std::optional<int64_t> loser_archived;
+      std::optional<int64_t> loser_trashed;
+      int64_t loser_created = 0;
       bool has_conflict = false;
       bool remote_wins = true;
       const bool exists = sel.step_row();
@@ -1114,16 +1134,48 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         const int64_t lseq = sel.column_int64(1);
         const std::string ltitle = sel.column_text(2);
         const std::string lmd = sel.column_text(3);
+        const std::string licon = sel.column_text(5);
+        const std::optional<std::string> lcov =
+            sel.is_null(6) ? std::nullopt
+                           : std::optional<std::string>(sel.column_text(6));
+        const bool lpinned = sel.column_int(7) != 0;
+        const bool lis_tpl = sel.column_int(8) != 0;
+        const std::optional<int64_t> larchived =
+            sel.is_null(9) ? std::nullopt
+                           : std::optional<int64_t>(sel.column_int64(9));
+        const std::optional<int64_t> ltrashed =
+            sel.is_null(10) ? std::nullopt
+                            : std::optional<int64_t>(sel.column_int64(10));
+        const int64_t lcreated = sel.column_int64(11);
         const bool local_dirty = (lseq > last_synced_local_seq);
-        if (local_dirty && lmd != rmd) {
+        const bool meta_diff = ltitle != rtitle || lmd != rmd ||
+                               licon != ricon || lcov != rcov ||
+                               lpinned != rpinned || lis_tpl != ris_tpl ||
+                               larchived != rarchived ||
+                               ltrashed != rtrashed;
+        if (local_dirty && meta_diff) {
           has_conflict = true;
           if (rhlc > lhlc) {
             loser_title = ltitle;
             loser_md = lmd;
+            loser_icon = licon;
+            loser_cover = lcov;
+            loser_pinned = lpinned;
+            loser_is_tpl = lis_tpl;
+            loser_archived = larchived;
+            loser_trashed = ltrashed;
+            loser_created = lcreated;
             remote_wins = true;
           } else {
             loser_title = rtitle;
             loser_md = rmd;
+            loser_icon = ricon;
+            loser_cover = rcov;
+            loser_pinned = rpinned;
+            loser_is_tpl = ris_tpl;
+            loser_archived = rarchived;
+            loser_trashed = rtrashed;
+            loser_created = rcreated;
             remote_wins = false;
           }
         } else if (lhlc >= rhlc) {
@@ -1188,23 +1240,34 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
             "INSERT INTO outline_pages(id, document_id, parent_id, sort_key, "
             "title, icon, cover_json, content_markdown, pinned, is_template, "
             "archived_at, trashed_at, created_at, updated_at, hlc, local_seq, "
-            "deleted_at, word_count, excerpt) VALUES(?, ?, NULL, ?, ?, '', NULL, ?, 0, 0, NULL, NULL, "
-            "?, ?, ?, ?, NULL, ?, ?);");
+            "deleted_at, word_count, excerpt) VALUES(?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?);");
         cins.bind_text_static(1, cid);
         cins.bind_text_static(2, doc_id);
         cins.bind_text(3, frac_index::after(rsk));
         cins.bind_text_static(4, ctitle);
-        cins.bind_text_static(5, loser_md);
-        cins.bind_int64(6, now);
-        cins.bind_int64(7, now);
-        cins.bind_text_static(8, cstamp.hlc);
-        cins.bind_int64(9, cstamp.local_seq);
+        cins.bind_text_static(5, loser_icon);
+        cins.bind_text_optional(6, loser_cover);
+        cins.bind_text_static(7, loser_md);
+        cins.bind_int(8, loser_pinned ? 1 : 0);
+        cins.bind_int(9, loser_is_tpl ? 1 : 0);
+        if (loser_archived)
+          cins.bind_int64(10, *loser_archived);
+        else
+          cins.bind_null(10);
+        if (loser_trashed)
+          cins.bind_int64(11, *loser_trashed);
+        else
+          cins.bind_null(11);
+        cins.bind_int64(12, loser_created);
+        cins.bind_int64(13, now);
+        cins.bind_text_static(14, cstamp.hlc);
+        cins.bind_int64(15, cstamp.local_seq);
         const std::string cexcerpt = make_outline_excerpt(loser_md);
-        cins.bind_int(10, count_outline_words(loser_md));
-        cins.bind_text_static(11, cexcerpt);
+        cins.bind_int(16, count_outline_words(loser_md));
+        cins.bind_text_static(17, cexcerpt);
         cins.step_done();
-        ensure_remote_blobs_in_outline(db, loser_md, std::nullopt);
-        sync_outline_page_blobs(db, cid, doc_id, loser_md, std::nullopt);
+        ensure_remote_blobs_in_outline(db, loser_md, loser_cover);
+        sync_outline_page_blobs(db, cid, doc_id, loser_md, loser_cover);
         touched_outline_docs.insert(doc_id);
         ++stats.conflict_copies;
       }
