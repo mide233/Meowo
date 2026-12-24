@@ -417,14 +417,10 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
                                 color: el.color,
                               ),
                               cursorColor: scheme.primary,
-                              decoration: const InputDecoration(
-                                isDense: true,
-                                filled: false,
-                                border: InputBorder.none,
-                                enabledBorder: InputBorder.none,
-                                focusedBorder: InputBorder.none,
-                                contentPadding: EdgeInsets.zero,
-                              ),
+                              decoration:
+                                  MeowoSurface.borderlessInputDecoration(
+                                    contentPadding: EdgeInsets.zero,
+                                  ),
                             ),
                           ),
                         ),

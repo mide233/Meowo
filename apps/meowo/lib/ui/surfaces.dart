@@ -83,6 +83,29 @@ abstract final class MeowoSurface {
     );
   }
 
+  /// Borderless, dense [InputDecoration] for inline editing surfaces.
+  /// Leaves [contentPadding] null by default so callers inherit the theme's
+  /// `inputDecorationTheme.contentPadding` unless they opt into [EdgeInsets.zero].
+  static InputDecoration borderlessInputDecoration({
+    String? hintText,
+    TextStyle? hintStyle,
+    int? hintMaxLines,
+    EdgeInsetsGeometry? contentPadding,
+  }) {
+    return InputDecoration(
+      hintText: hintText,
+      hintStyle: hintStyle,
+      hintMaxLines: hintMaxLines,
+      border: InputBorder.none,
+      enabledBorder: InputBorder.none,
+      focusedBorder: InputBorder.none,
+      disabledBorder: InputBorder.none,
+      filled: false,
+      isDense: true,
+      contentPadding: contentPadding,
+    );
+  }
+
   static List<BoxShadow> elevatedShadows(
     BuildContext context, {
     bool floating = false,

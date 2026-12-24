@@ -207,13 +207,7 @@ class _NoteSearchBarState extends State<NoteSearchBar> {
                     onChanged: widget.onQueryChanged,
                     onSubmitted: _handleSubmitted,
                     style: Theme.of(context).textTheme.bodyMedium,
-                    decoration: InputDecoration(
-                      isDense: true,
-                      filled: false,
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      disabledBorder: InputBorder.none,
+                    decoration: MeowoSurface.borderlessInputDecoration(
                       hintText: l10n.noteSearchHint,
                       contentPadding: const EdgeInsets.symmetric(vertical: 8),
                     ),
