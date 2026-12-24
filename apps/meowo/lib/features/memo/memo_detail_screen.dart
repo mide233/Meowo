@@ -149,7 +149,9 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
 
   void _onBackgroundFlush() {
     if (_dirty && !_readOnly) {
-      _saveSync();
+      if (!_saveSync()) {
+        throw StateError('Unable to save memo edits.');
+      }
     }
   }
 
@@ -303,9 +305,7 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
         setState(() => _saving = false);
         if (_dirty && _editVersion != saveVersion && !_saveFailed) {
           _debounce?.cancel();
-          _debounce = Timer(const Duration(milliseconds: 120), () {
-            unawaited(_saveAsync());
-          });
+          unawaited(_saveAsync());
         }
       }
     }

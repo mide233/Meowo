@@ -21,6 +21,8 @@ Future<void> main() async {
 
 Future<void> _launchMeowo() async {
   String? libraryPath;
+  MeowoCore? openedCore;
+  WorkspaceController? createdWorkspace;
   try {
     final override = Platform.environment['MEOWO_LIBRARY'];
     if (override != null && override.trim().isNotEmpty) {
@@ -32,8 +34,10 @@ Future<void> _launchMeowo() async {
     final library = Directory(libraryPath);
     await library.create(recursive: true);
     final core = await MeowoCore.open(library.path);
+    openedCore = core;
     final repository = MeowoRepository(core: core, libraryRoot: library.path);
     final workspace = WorkspaceController(repository: repository);
+    createdWorkspace = workspace;
     // Load lightweight workspace info & theme/locale synchronously, then paint
     // Frame 1 immediately while catalog/folders/settings hydrate in a single
     // batched background worker call (zero multi-isolate pre-frame waterfall).
@@ -41,6 +45,12 @@ Future<void> _launchMeowo() async {
     runApp(MeowoApp(workspace: workspace));
     unawaited(workspace.bootstrapAsync());
   } catch (error, stack) {
+    try {
+      createdWorkspace?.dispose();
+    } catch (_) {}
+    try {
+      openedCore?.close();
+    } catch (_) {}
     runApp(
       StartupErrorApp(
         error: error,

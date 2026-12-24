@@ -2199,13 +2199,8 @@ class EditorController extends ChangeNotifier {
     final outline = outlineController;
     if (outline != null) {
       outlineController = null;
-      _disposed = true;
       outline.removeListener(_onOutlineChanged);
       outline.dispose();
-      assetCache.removeListener(_onAssetCacheChanged);
-      assetCache.dispose();
-      super.dispose();
-      return;
     }
     _commitLiveGestures();
     if (!readOnly && hasUnsavedChanges) {

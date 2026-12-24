@@ -779,8 +779,15 @@ class AudioNoteController extends ChangeNotifier {
       if (_activeSession?.id == session.id) {
         await stopPlayback();
       }
-      // Delete underlying asset first (ignore asset_not_found), then update
-      // persisted metadata honestly so BLOBs are never orphaned silently.
+      // Persist metadata first so a failed save never deletes the backing
+      // asset while leaving a dangling session entry behind.
+      final next = List<AudioNoteSession>.unmodifiable([
+        for (final s in _sessions)
+          if (s.id != session.id) s,
+      ]);
+      _saveSessionsOrThrow(next);
+      _sessions = next;
+      _extractedPaths.remove(session.assetId);
       try {
         await repository.deleteAssetAsync(documentId, session.assetId);
       } catch (e) {
@@ -790,13 +797,6 @@ class AudioNoteController extends ChangeNotifier {
           return false;
         }
       }
-      _extractedPaths.remove(session.assetId);
-      final next = List<AudioNoteSession>.unmodifiable([
-        for (final s in _sessions)
-          if (s.id != session.id) s,
-      ]);
-      _saveSessionsOrThrow(next);
-      _sessions = next;
       return true;
     } catch (_) {
       _errorCode = 'delete_failed';

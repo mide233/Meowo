@@ -12,10 +12,11 @@ extension _WorkspaceControllerIo on WorkspaceController {
     }
     // 1. Flush background hooks (e.g. MemoDetailScreen debounced edits) and
     //    ALL open tabs before disposing any of them or touching disk.
-    for (final hook in List<VoidCallback>.of(_backgroundFlushHooks)) {
-      try {
-        hook();
-      } catch (_) {}
+    if (!_flushBackgroundHooks()) {
+      throw MeowoException(
+        'save_failed',
+        'Unable to save pending changes before restoring backup.',
+      );
     }
     final tabsSnapshot = List<EditorController>.of(_tabs);
     for (final tab in tabsSnapshot) {
