@@ -110,10 +110,13 @@ class EditorScreenState extends State<EditorScreen>
     });
   }
 
-  void captureOutgoingTabSnapshot({
+  int _outgoingSnapshotGeneration = 0;
+
+  Future<void> captureOutgoingTabSnapshot({
     TabViewportTransitionKind kind = TabViewportTransitionKind.switchNext,
-  }) {
+  }) async {
     if (!mounted || MeowoMotion.reduce(context)) return;
+    final generation = ++_outgoingSnapshotGeneration;
     _tabTransitionKind = kind;
     final renderObject = _tabSnapshotKey.currentContext?.findRenderObject();
     if (renderObject is! RenderRepaintBoundary ||
@@ -124,7 +127,11 @@ class EditorScreenState extends State<EditorScreen>
     try {
       final dpr = MediaQuery.devicePixelRatioOf(context);
       final ratio = dpr >= 2.5 ? 0.75 : 1.0;
-      final image = renderObject.toImageSync(pixelRatio: ratio);
+      final image = await renderObject.toImage(pixelRatio: ratio);
+      if (!mounted || generation != _outgoingSnapshotGeneration) {
+        image.dispose();
+        return;
+      }
       final previous = _outgoingSnapshot;
       _outgoingSnapshot = image;
       if (previous != null) {
@@ -137,6 +144,7 @@ class EditorScreenState extends State<EditorScreen>
   }
 
   void clearOutgoingTabSnapshot() {
+    _outgoingSnapshotGeneration++;
     final previous = _outgoingSnapshot;
     if (previous == null) return;
     _outgoingSnapshot = null;

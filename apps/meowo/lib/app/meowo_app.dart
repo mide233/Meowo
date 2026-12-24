@@ -614,7 +614,9 @@ class _MeowoShellState extends State<MeowoShell>
                 final kind = newIdx < oldIdx
                     ? TabViewportTransitionKind.switchPrev
                     : TabViewportTransitionKind.switchNext;
-                _editorKey.currentState?.captureOutgoingTabSnapshot(kind: kind);
+                await _editorKey.currentState?.captureOutgoingTabSnapshot(
+                  kind: kind,
+                );
               }
               try {
                 await workspace.activateTab(tab);
@@ -632,7 +634,7 @@ class _MeowoShellState extends State<MeowoShell>
               final closingLastActive =
                   isClosingActive && workspace.tabs.length == 1;
               if (closingActiveWithRemaining) {
-                _editorKey.currentState?.captureOutgoingTabSnapshot(
+                await _editorKey.currentState?.captureOutgoingTabSnapshot(
                   kind: TabViewportTransitionKind.closeActive,
                 );
               } else if (closingLastActive) {
