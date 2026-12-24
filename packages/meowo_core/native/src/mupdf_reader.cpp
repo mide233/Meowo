@@ -1396,8 +1396,11 @@ MuPdfBookSearchResult search_book_text_doc(
   return result;
 }
 
-std::string extract_book_page_text_doc(fz_context* ctx, fz_document* doc,
-                                       int pageIndex, size_t maxBytes) {
+std::string extract_book_page_text_doc(
+    fz_context* ctx, fz_document* doc, int pageIndex, size_t maxBytes,
+    bool* ok, bool* truncated) {
+  if (ok) *ok = false;
+  if (truncated) *truncated = false;
   if (!ctx || !doc || pageIndex < 0 || maxBytes == 0) return {};
   fz_page* page = nullptr;
   fz_stext_page* stext = nullptr;
@@ -1420,6 +1423,7 @@ std::string extract_book_page_text_doc(fz_context* ctx, fz_document* doc,
     loaded = false;
   }
   if (!loaded || !stext) return {};
+  if (ok) *ok = true;
 
   std::string out;
   out.reserve(std::min<size_t>(maxBytes, 8192));
@@ -1429,7 +1433,10 @@ std::string extract_book_page_text_doc(fz_context* ctx, fz_document* doc,
       for (fz_stext_char* ch = line->first_char; ch; ch = ch->next) {
         const std::string enc = encode_stext_char(ch->c);
         if (enc.empty()) continue;
-        if (out.size() + enc.size() + 2 > maxBytes) return out;
+        if (out.size() + enc.size() + 2 > maxBytes) {
+      if (truncated) *truncated = true;
+      return out;
+    }
         out.append(enc);
       }
       if (out.size() + 1 <= maxBytes) out.push_back('\n');

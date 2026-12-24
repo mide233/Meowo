@@ -796,14 +796,13 @@ MuPdfBookSearchResult BookSessionCache::search_pages(
                               cancel_path);
 }
 
-std::vector<std::pair<int, std::string>>
-BookSessionCache::extract_page_texts_range(
+std::vector<BookPageTextRangeEntry> BookSessionCache::extract_page_texts_range(
     const std::filesystem::path& blob_path, const std::string& document_id,
     const std::string& sha256, const std::string& format,
     const std::string& password, int start_page, int count,
     size_t max_bytes_per_page) {
   std::lock_guard<std::mutex> lock(impl_->mutex);
-  std::vector<std::pair<int, std::string>> out;
+  std::vector<BookPageTextRangeEntry> out;
   std::string ec, em;
   BookSession* s = impl_->get_or_open_locked(blob_path, document_id, sha256,
                                              format, password, ec, em);
@@ -811,8 +810,11 @@ BookSessionCache::extract_page_texts_range(
 
   const int end = std::min(s->page_count, start_page + count);
   for (int i = std::max(0, start_page); i < end; ++i) {
-    out.emplace_back(
-        i, extract_book_page_text_doc(s->ctx, s->doc, i, max_bytes_per_page));
+    bool page_ok = false;
+    bool page_truncated = false;
+    std::string text = extract_book_page_text_doc(
+        s->ctx, s->doc, i, max_bytes_per_page, &page_ok, &page_truncated);
+    out.push_back({i, std::move(text), page_ok, page_truncated});
   }
   return out;
 }
@@ -1071,8 +1073,7 @@ MuPdfBookSearchResult BookSessionCache::search_pages(
     const std::vector<int>&, int, const std::string&) {
   return MuPdfBookSearchResult{};
 }
-std::vector<std::pair<int, std::string>>
-BookSessionCache::extract_page_texts_range(const std::filesystem::path&,
+std::vector<BookPageTextRangeEntry> BookSessionCache::extract_page_texts_range(const std::filesystem::path&,
                                            const std::string&,
                                            const std::string&,
                                            const std::string&,

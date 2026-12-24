@@ -33,6 +33,13 @@ struct UnlockSessionResult {
 // Thread-safe bounded LRU cache of open MuPDF document sessions (PDF + EPUB)
 // reading directly from immutable content-addressed `blobs/<sha256>` files via
 // `fz_open_file` (zero SQLite locks, bounded 48 MiB fz_store, decoupled mutex).
+struct BookPageTextRangeEntry {
+  int page_index = 0;
+  std::string text;
+  bool ok = false;
+  bool truncated = false;
+};
+
 class BookSessionCache {
  public:
   BookSessionCache();
@@ -107,7 +114,7 @@ class BookSessionCache {
 
   // Extracts plain text for a contiguous batch of pages (used by background
   // incremental 16-page FTS5 indexer).
-  std::vector<std::pair<int, std::string>> extract_page_texts_range(
+  std::vector<BookPageTextRangeEntry> extract_page_texts_range(
       const std::filesystem::path& blob_path,
       const std::string& document_id,
       const std::string& sha256,

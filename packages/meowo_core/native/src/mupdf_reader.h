@@ -109,8 +109,9 @@ MuPdfBookSearchResult search_book_text_doc(
 
 // Extracts bounded UTF-8 plain text for one source page (used by the
 // background incremental 16-page FTS5 indexer).
-std::string extract_book_page_text_doc(fz_context* ctx, fz_document* doc,
-                                       int pageIndex, size_t maxBytes);
+std::string extract_book_page_text_doc(
+    fz_context* ctx, fz_document* doc, int pageIndex, size_t maxBytes,
+    bool* ok = nullptr, bool* truncated = nullptr);
 
 // Path-based convenience wrappers (open directly via fz_open_file with bounded
 // 48 MiB fz_store and optional password).

@@ -575,7 +575,15 @@ json Workspace::index_book_pages_step(const json& request) {
       indexed_pages, batch_size, kMaxPageSearchBytes);
   const int64_t now = now_ms();
   const int expected = std::min(batch_size, total_pages - indexed_pages);
-  if (expected > 0 && static_cast<int>(extracted.size()) < expected) {
+  bool extraction_incomplete = false;
+  for (const auto& entry : extracted) {
+    if (!entry.ok || entry.truncated) {
+      extraction_incomplete = true;
+      break;
+    }
+  }
+  if (expected > 0 &&
+      (static_cast<int>(extracted.size()) < expected || extraction_incomplete)) {
     // Do not advance a failed/incomplete extraction to done; otherwise
     // search_book_text would trust an empty FTS5 index and skip scanning.
     Statement fail(
@@ -604,15 +612,16 @@ json Workspace::index_book_pages_step(const json& request) {
       "VALUES(?, ?, ?) "
       "ON CONFLICT(document_id, page_index) DO UPDATE SET "
       "text_content = excluded.text_content;");
-  for (const auto& [pidx, text] : extracted) {
-    if (text.empty()) continue;
+  for (const auto& entry : extracted) {
+    if (entry.text.empty()) continue;
+    const int pidx = entry.page_index;
     ins.reset();
     ins.bind_text_static(1, doc_id);
     ins.bind_int(2, pidx);
-    ins.bind_text_static(3, text);
+    ins.bind_text_static(3, entry.text);
     ins.step_done();
     upsert_fts_row(*db_, "book_page", doc_id + ":" + std::to_string(pidx),
-                   doc_id, pidx, text);
+                   doc_id, pidx, entry.text);
   }
   Statement upd(
       *db_,
@@ -920,6 +929,40 @@ json Workspace::get_book_page_reader_data(const json& request) {
 // search_book_text — FTS5 pre-filtered hot-session search + stored_text mode
 // ---------------------------------------------------------------------------
 
+namespace {
+bool has_ascii_whitespace(std::string_view s) {
+  for (const char ch : s) {
+    const unsigned char c = static_cast<unsigned char>(ch);
+    if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' ||
+        c == '\v') {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::string collapse_ascii_whitespace(std::string_view s) {
+  std::string out;
+  out.reserve(s.size());
+  bool pending = false;
+  for (const char ch : s) {
+    const unsigned char c = static_cast<unsigned char>(ch);
+    const bool ws = c == ' ' || c == '\t' || c == '\n' || c == '\r' ||
+                    c == '\f' || c == '\v';
+    if (ws) {
+      if (!out.empty()) pending = true;
+      continue;
+    }
+    if (pending) {
+      out.push_back(' ');
+      pending = false;
+    }
+    out.push_back(static_cast<char>(c));
+  }
+  return out;
+}
+}  // namespace
+
 json Workspace::search_book_text(const json& request) {
   const std::string doc_id = require_string_field(request, "documentId");
   if (!safe_id(doc_id)) throw CoreError("bad_request", "Invalid documentId");
@@ -942,6 +985,16 @@ json Workspace::search_book_text(const json& request) {
                 {"cancelled", false}};
   }
 
+  const bool query_has_whitespace = has_ascii_whitespace(query);
+  const std::string normalized_query =
+      query_has_whitespace ? collapse_ascii_whitespace(query) : query;
+  if (normalized_query.empty()) {
+    return json{{"query", query},
+                {"mode", mode},
+                {"matches", json::array()},
+                {"truncated", false},
+                {"cancelled", false}};
+  }
   BookSourceMeta meta;
   bool index_done = false;
   std::vector<int> fts_candidates;
@@ -955,7 +1008,7 @@ json Workspace::search_book_text(const json& request) {
       if (js.step_row() && js.column_text_view(0) == "done") {
         index_done = true;
       }
-      if (index_done || mode == "stored_text") {
+      if (!query_has_whitespace && (index_done || mode == "stored_text")) {
         if (const auto fts_q = build_fts5_trigram_query(query)) {
           Statement fts(
               *db_,
@@ -1007,14 +1060,17 @@ json Workspace::search_book_text(const json& request) {
                     {"cancelled", true}};
       }
       const int pidx = stmt.column_int(0);
-      const std::string text = stmt.column_text(1);
+      const std::string raw_text = stmt.column_text(1);
+      const std::string text = query_has_whitespace
+                                   ? collapse_ascii_whitespace(raw_text)
+                                   : raw_text;
       // ASCII CI substring find.
       size_t pos = 0;
-      while (pos + query.size() <= text.size()) {
+      while (pos + normalized_query.size() <= text.size()) {
         bool ok = true;
-        for (size_t j = 0; j < query.size(); ++j) {
+        for (size_t j = 0; j < normalized_query.size(); ++j) {
           if (fold_ascii_ch(static_cast<unsigned char>(text[pos + j])) !=
-              fold_ascii_ch(static_cast<unsigned char>(query[j]))) {
+              fold_ascii_ch(static_cast<unsigned char>(normalized_query[j]))) {
             ok = false;
             break;
           }
@@ -1027,8 +1083,8 @@ json Workspace::search_book_text(const json& request) {
           size_t b = (pos > 40) ? (pos - 40) : 0;
           while (b < pos && (static_cast<unsigned char>(text[b]) & 0xC0u) == 0x80u)
             ++b;
-          size_t e = std::min(text.size(), pos + query.size() + 60);
-          while (e > pos + query.size() && e < text.size() &&
+          size_t e = std::min(text.size(), pos + normalized_query.size() + 60);
+          while (e > pos + normalized_query.size() && e < text.size() &&
                  (static_cast<unsigned char>(text[e]) & 0xC0u) == 0x80u) {
             --e;
           }
@@ -1038,7 +1094,7 @@ json Workspace::search_book_text(const json& request) {
               {"snippet", text.substr(b, e - b)},
               {"quads", json::array()},
           });
-          pos += query.size();
+          pos += normalized_query.size();
         } else {
           ++pos;
         }
@@ -1053,7 +1109,7 @@ json Workspace::search_book_text(const json& request) {
 
   // Vector mode: if background index is complete and FTS5 returned 0 hits,
   // we can return 0 matches instantaneously without scanning 1,000 PDF pages!
-  if (index_done && fts_candidates.empty()) {
+  if (index_done && !query_has_whitespace && fts_candidates.empty()) {
     return json{{"query", query},
                 {"mode", "vector"},
                 {"matches", json::array()},
@@ -1062,9 +1118,11 @@ json Workspace::search_book_text(const json& request) {
   }
 
   const MuPdfBookSearchResult res = book_sessions_->search_pages(
-      meta.blob_path, doc_id, meta.sha256, meta.format, meta.password, query,
-      index_done ? fts_candidates : std::vector<int>{}, meta.page_count,
-      cancel_path);
+      meta.blob_path, doc_id, meta.sha256, meta.format, meta.password,
+      normalized_query,
+      (index_done && !query_has_whitespace) ? fts_candidates
+                                            : std::vector<int>{},
+      meta.page_count, cancel_path);
   if (res.status == MuPdfReaderOpenStatus::kEncrypted) {
     throw CoreError("book_password_required",
                     "Unlock encrypted PDF before searching");
