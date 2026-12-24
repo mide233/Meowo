@@ -84,7 +84,7 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
     if (item == null || widget.controller.readOnly || _deleted) return;
     final nextTitle = _title.text.trim();
     final nextNote = _note.text;
-    final titleChanged = nextTitle.isNotEmpty && nextTitle != item.title;
+    final titleChanged = nextTitle != item.title;
     final noteChanged = nextNote != item.note;
     if (!titleChanged && !noteChanged) return;
     try {
