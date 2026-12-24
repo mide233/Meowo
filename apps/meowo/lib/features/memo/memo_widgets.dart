@@ -517,6 +517,10 @@ class MemoImageThumbTile extends StatelessWidget {
       controller.ensureImageThumb(documentId, asset);
     }
     final radius = BorderRadius.circular(MeowoRadius.sm);
+    final assetName = asset.name.trim();
+    final openLabel = assetName.isNotEmpty
+        ? '${context.l10n.open} $assetName'
+        : context.l10n.open;
     return Padding(
       padding: onRemove != null
           ? const EdgeInsets.only(top: 8, right: 8)
@@ -526,9 +530,9 @@ class MemoImageThumbTile extends StatelessWidget {
         children: [
           Semantics(
             button: true,
-            label: context.l10n.insertImage,
+            label: openLabel,
             child: Tooltip(
-              message: context.l10n.insertImage,
+              message: openLabel,
               child: GestureDetector(
                 onTap: () => unawaited(_openFullScreen(context)),
                 child: ClipRRect(

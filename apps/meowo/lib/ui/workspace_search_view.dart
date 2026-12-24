@@ -99,7 +99,11 @@ class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
         _error = null;
         _docs = docs.take(20).toList(growable: false);
         _todos = todos.items.take(20).toList(growable: false);
-        _memos = memos.memos.reversed.take(20).toList(growable: false);
+        _memos = memos.memos
+            .take(20)
+            .toList(growable: false)
+            .reversed
+            .toList(growable: false);
       });
     } catch (error) {
       if (!mounted || gen != _gen) return;

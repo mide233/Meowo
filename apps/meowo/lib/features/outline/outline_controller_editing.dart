@@ -672,7 +672,7 @@ extension OutlineControllerEditing on OutlineController {
     if (index == 0) return;
     final prev = _blocks[index - 1];
     if (!prev.isTextual) {
-      deleteBlock(index);
+      if (cur.text.isEmpty) deleteBlock(index);
       return;
     }
     _pushUndo(null);

@@ -805,9 +805,11 @@ extension _EditorScreenChrome on EditorScreenState {
                                   '${(zoom * 100).round()}%';
                               return AnimatedSwitcher(
                                 duration: reduced
-                                    ? MeowoMotion.exitFast
+                                    ? Duration.zero
                                     : MeowoMotion.enterFast,
-                                reverseDuration: MeowoMotion.exitFast,
+                                reverseDuration: reduced
+                                    ? Duration.zero
+                                    : MeowoMotion.exitFast,
                                 switchInCurve: MeowoMotion.standard,
                                 switchOutCurve: MeowoMotion.exit,
                                 transitionBuilder: (child, animation) {

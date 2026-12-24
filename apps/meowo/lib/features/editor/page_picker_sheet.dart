@@ -201,7 +201,10 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
 
   Future<void> _runBulkDuplicate() async {
     if (_bulkBusy || _selectedPageIds.isEmpty) return;
-    setState(() => _bulkBusy = true);
+    setState(() {
+      _bulkBusy = true;
+      _errorText = null;
+    });
     try {
       await controller.bulkDuplicatePages(Set<String>.of(_selectedPageIds));
       if (!mounted) return;
@@ -209,6 +212,10 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
         _selectedPageIds.clear();
         _multiSelect = false;
       });
+    } catch (error) {
+      if (mounted) {
+        setState(() => _errorText = describeError(context.l10n, error));
+      }
     } finally {
       if (mounted) setState(() => _bulkBusy = false);
     }
@@ -216,7 +223,20 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
 
   Future<void> _runBulkDelete() async {
     if (_bulkBusy || _selectedPageIds.isEmpty) return;
-    setState(() => _bulkBusy = true);
+    final l10n = context.l10n;
+    final confirmed = await showConfirmDialog(
+      context,
+      title: l10n.pageBulkDelete,
+      content: Text(l10n.deletePageBody),
+      confirmLabel: l10n.delete,
+      destructive: true,
+      confirmKey: const ValueKey('page-bulk-delete-confirm'),
+    );
+    if (!confirmed || !mounted) return;
+    setState(() {
+      _bulkBusy = true;
+      _errorText = null;
+    });
     try {
       await controller.bulkDeletePages(Set<String>.of(_selectedPageIds));
       if (!mounted) return;
@@ -224,6 +244,10 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
         _selectedPageIds.clear();
         _multiSelect = false;
       });
+    } catch (error) {
+      if (mounted) {
+        setState(() => _errorText = describeError(context.l10n, error));
+      }
     } finally {
       if (mounted) setState(() => _bulkBusy = false);
     }

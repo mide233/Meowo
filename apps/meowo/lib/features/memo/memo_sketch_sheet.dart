@@ -11,6 +11,7 @@ import '../../core/ids.dart';
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
 import '../../platform/export_target.dart';
+import '../../ui/error_feedback.dart';
 import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
@@ -271,6 +272,8 @@ class _MemoSketchSheetState extends State<_MemoSketchSheet> {
           size: rawBytes.length,
         ),
       );
+    } catch (error) {
+      if (mounted) showPlainErrorSnackBar(context, error);
     } finally {
       if (!delivered && dir != null) {
         try {

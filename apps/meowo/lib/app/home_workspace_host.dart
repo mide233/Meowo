@@ -313,6 +313,11 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
   };
 
   void _syncSharedSearchFromSection(HomeSection section) {
+    _searchDebounce?.cancel();
+    if (_globalSearchScope || _globalQuery.isNotEmpty) {
+      _globalSearchScope = false;
+      _globalQuery = '';
+    }
     final target = _queryForSection(section);
     _hasSearchText = target.trim().isNotEmpty;
     if (_sharedSearch.text != target) {

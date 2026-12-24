@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
 import '../../ui/anchored_menu.dart';
 import '../../ui/confirm_dialog.dart';
+import '../../ui/error_feedback.dart';
 import '../../ui/controls.dart';
 import '../../ui/home_chrome.dart';
 import '../../ui/motion.dart';
@@ -715,10 +718,11 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
     Widget interactiveRow = rowContent();
     if (!ctrl.readOnly) {
       interactiveRow = DragTarget<String>(
-        onWillAcceptWithDetails: (details) => details.data != p.id,
+        onWillAcceptWithDetails: (details) =>
+            details.data != p.id && !_branchContains(p.id, details.data),
         onAcceptWithDetails: (details) {
           _expandedIds.add(p.id);
-          ctrl.movePage(details.data, newParentId: p.id);
+          unawaited(_movePageFromDrop(details.data, p.id));
         },
         builder: (context, candidates, _) {
           return LongPressDraggable<String>(
@@ -755,43 +759,78 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
     ];
   }
 
+  bool _branchContains(String pageId, String ancestorId) {
+    final byId = {for (final page in widget.controller.allPages) page.id: page};
+    String? current = pageId;
+    var guard = 0;
+    while (current != null && guard++ < 1024) {
+      if (current == ancestorId) return true;
+      current = byId[current]?.parentId;
+    }
+    return false;
+  }
+
+  Future<void> _movePageFromDrop(String pageId, String parentId) async {
+    try {
+      final moved = await widget.controller.movePage(
+        pageId,
+        newParentId: parentId,
+      );
+      if (!moved && mounted) {
+        showPlainSnackBar(context, context.l10n.errorGeneric);
+      }
+    } catch (error) {
+      if (mounted) showPlainErrorSnackBar(context, error);
+    }
+  }
+
   Future<void> _handlePageAction(
     OutlinePageSummary p,
     String action,
     AppLocalizations l10n,
   ) async {
     final ctrl = widget.controller;
-    switch (action) {
-      case 'child':
-        _expandedIds.add(p.id);
-        widget.onCreatePage(parentId: p.id);
-      case 'pin':
-        await ctrl.togglePinPage(p.id);
-      case 'icon':
-        final icon = await showOutlineEmojiPicker(context);
-        if (icon != null) await ctrl.setPageIcon(p.id, icon);
-      case 'move':
-        final picked = await showOutlineMoveParentPicker(
-          context,
-          pages: ctrl.activePages,
-          movingPageId: p.id,
-        );
-        if (picked != null) {
-          await ctrl.movePage(p.id, newParentId: picked.parentId);
-        }
-      case 'dup':
-        await ctrl.duplicatePage(p.id);
-      case 'archive':
-        await ctrl.archivePage(p.id, archived: true);
-      case 'trash':
-        final ok = await showConfirmDialog(
-          context,
-          title: l10n.outlineMoveToTrashTitle,
-          content: Text(l10n.outlineMoveToTrashBody),
-          confirmLabel: l10n.moveToTrash,
-          destructive: true,
-        );
-        if (ok) await ctrl.trashPage(p.id);
+    try {
+      switch (action) {
+        case 'child':
+          _expandedIds.add(p.id);
+          widget.onCreatePage(parentId: p.id);
+        case 'pin':
+          await ctrl.togglePinPage(p.id);
+        case 'icon':
+          final icon = await showOutlineEmojiPicker(context);
+          if (icon != null) await ctrl.setPageIcon(p.id, icon);
+        case 'move':
+          final picked = await showOutlineMoveParentPicker(
+            context,
+            pages: ctrl.activePages,
+            movingPageId: p.id,
+          );
+          if (picked != null) {
+            final moved = await ctrl.movePage(
+              p.id,
+              newParentId: picked.parentId,
+            );
+            if (!moved && mounted) {
+              showPlainSnackBar(context, l10n.errorGeneric);
+            }
+          }
+        case 'dup':
+          await ctrl.duplicatePage(p.id);
+        case 'archive':
+          await ctrl.archivePage(p.id, archived: true);
+        case 'trash':
+          final ok = await showConfirmDialog(
+            context,
+            title: l10n.outlineMoveToTrashTitle,
+            content: Text(l10n.outlineMoveToTrashBody),
+            confirmLabel: l10n.moveToTrash,
+            destructive: true,
+          );
+          if (ok) await ctrl.trashPage(p.id);
+      }
+    } catch (error) {
+      if (mounted) showPlainErrorSnackBar(context, error);
     }
   }
 }
