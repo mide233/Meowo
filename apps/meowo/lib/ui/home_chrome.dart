@@ -3,7 +3,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../app/workspace_controller.dart';
@@ -11,6 +10,7 @@ import '../features/library/workspace_health_dialog.dart';
 import '../l10n/l10n.dart';
 import 'controls.dart';
 import 'motion.dart';
+import 'spring_thumb.dart';
 import 'surfaces.dart';
 import 'tokens.dart';
 
@@ -411,8 +411,42 @@ class MeowoNavItem {
   final String label;
 }
 
-class _NavRepaint extends ChangeNotifier {
-  void notify() => notifyListeners();
+/// Non-interactive bottom fade gradient placed under floating nav/action bars.
+/// Callers own the [Positioned] wrapper inside their [Stack].
+class MeowoBottomScrim extends StatelessWidget {
+  const MeowoBottomScrim({
+    super.key,
+    required this.color,
+    required this.height,
+    this.midAlpha = 0.58,
+  });
+
+  final Color color;
+  final double height;
+  final double midAlpha;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: height,
+      child: IgnorePointer(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                color.withValues(alpha: 0.0),
+                color.withValues(alpha: midAlpha),
+                color.withValues(alpha: 0.90),
+              ],
+              stops: const [0.0, 0.55, 1.0],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 double paneHorizontalPadding(BuildContext context, {required bool wide}) {
@@ -570,171 +604,61 @@ class MeowoFloatingNavBar extends StatefulWidget {
 }
 
 class _MeowoFloatingNavBarState extends State<MeowoFloatingNavBar>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, SpringThumbMixin {
   static const double _inset = 4.0;
-  static const double _slideK = 320.0;
-  static const double _slideC = 30.0;
-  static const double _followK = 560.0;
-  static const double _followC = 44.0;
-  static const double _stretchK = 180.0;
-  static const double _stretchC = 11.5;
-  static const double _stretchGain = 8.5e-5;
-  static const double _reach = 10.0;
+  static const SpringThumbConfig _springConfig = SpringThumbConfig(
+    inset: _inset,
+    slideK: 320.0,
+    slideC: 30.0,
+    followK: 560.0,
+    followC: 44.0,
+    stretchK: 180.0,
+    stretchC: 11.5,
+    stretchGain: 8.5e-5,
+    reach: 10.0,
+  );
 
-  final _repaint = _NavRepaint();
-  late final Ticker _ticker = createTicker(_tick);
-  Duration _lastElapsed = Duration.zero;
+  @override
+  SpringThumbConfig get springConfig => _springConfig;
 
-  double _x = 0;
-  double _vx = 0;
-  double _stretch = 1.0;
-  double _vstretch = 0;
-  double _width = 0;
-  double _slotW = 1;
-  bool _rtl = false;
-  bool _reduced = false;
-  bool _dragging = false;
-  double _grabOffset = 0;
-  double _fingerX = 0;
-  late int _targetIndex;
-  int _lastHoverIndex = -1;
+  @override
+  int get springItemCount => widget.items.length;
 
   @override
   void initState() {
     super.initState();
-    _targetIndex = widget.selectedIndex;
-    _lastHoverIndex = _targetIndex;
+    initSpringThumb(widget.selectedIndex);
   }
-
-  double _centerOf(int index) {
-    final center = _inset + (index + 0.5) * _slotW;
-    return _rtl ? _width - center : center;
-  }
-
-  double get _leftmost => _centerOf(_rtl ? widget.items.length - 1 : 0);
-  double get _rightmost => _centerOf(_rtl ? 0 : widget.items.length - 1);
-
-  int _indexAt(double x) {
-    final fromStart = _rtl ? _width - x : x;
-    return ((fromStart - _inset) / _slotW).floor().clamp(
-      0,
-      widget.items.length - 1,
-    );
-  }
-
-  double get _goalX =>
-      _dragging ? _fingerX : _centerOf(_targetIndex.clamp(0, widget.items.length - 1));
 
   @override
   void didUpdateWidget(covariant MeowoFloatingNavBar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_dragging) return;
-    if (widget.selectedIndex != _targetIndex) {
-      _targetIndex = widget.selectedIndex;
-      _wake();
-    }
+    if (isSpringDragging) return;
+    setSpringTarget(widget.selectedIndex);
   }
 
   @override
   void dispose() {
-    _ticker.dispose();
-    _repaint.dispose();
+    disposeSpringThumb();
     super.dispose();
-  }
-
-  void _wake() {
-    if (_reduced) {
-      _snapToGoal();
-      _repaint.notify();
-    } else if (!_ticker.isActive) {
-      _lastElapsed = Duration.zero;
-      _ticker.start();
-    }
-  }
-
-  void _snapToGoal() {
-    _x = _goalX;
-    _vx = 0;
-    _stretch = 1.0;
-    _vstretch = 0;
-  }
-
-  void _tick(Duration elapsed) {
-    final dt = ((elapsed - _lastElapsed).inMicroseconds / 1e6).clamp(0.0, 0.05);
-    _lastElapsed = elapsed;
-    if (dt > 0) {
-      final steps = (dt / 0.004).ceil();
-      final h = dt / steps;
-      final k = _dragging ? _followK : _slideK;
-      final c = _dragging ? _followC : _slideC;
-      for (var i = 0; i < steps; i++) {
-        _vx += (k * (_goalX - _x) - c * _vx) * h;
-        _x += _vx * h;
-        final targetStretch = 1.0 + _stretchGain * _vx.abs();
-        _vstretch +=
-            (_stretchK * (targetStretch - _stretch) - _stretchC * _vstretch) *
-            h;
-        _stretch += _vstretch * h;
-      }
-    }
-    if ((_goalX - _x).abs() < 0.05 &&
-        _vx.abs() < 0.1 &&
-        (_stretch - 1.0).abs() < 0.003 &&
-        _vstretch.abs() < 0.05) {
-      _snapToGoal();
-      _ticker.stop();
-    }
-    _repaint.notify();
   }
 
   double _effectiveBarHeight = MeowoFloatingNavBar._barHeight;
 
   Rect get _thumbRect {
-    final stretch = _stretch.clamp(0.90, 1.16);
+    final stretch = springStretch.clamp(0.90, 1.16);
     final h = _effectiveBarHeight - _inset * 2;
-    final w = math.max(24.0, _slotW * stretch);
+    final w = math.max(24.0, springSlotWidth * stretch);
     final effH = h / math.sqrt(stretch);
     return Rect.fromCenter(
-      center: Offset(_x, _effectiveBarHeight / 2),
+      center: Offset(springX, _effectiveBarHeight / 2),
       width: w,
       height: effH,
     );
   }
 
-  void _onDragStart(DragStartDetails details) {
-    if (widget.items.length < 2) return;
-    _dragging = true;
-    _grabOffset = details.localPosition.dx - _x;
-    _fingerX = _x;
-    _lastHoverIndex = _indexAt(_x);
-    _wake();
-  }
-
-  void _onDragUpdate(DragUpdateDetails details) {
-    if (!_dragging) return;
-    final raw = details.localPosition.dx - _grabOffset;
-    if (raw < _leftmost) {
-      final over = _leftmost - raw;
-      _fingerX = _leftmost - _reach * (1 - 1 / (over * 0.05 + 1));
-    } else if (raw > _rightmost) {
-      final over = raw - _rightmost;
-      _fingerX = _rightmost + _reach * (1 - 1 / (over * 0.05 + 1));
-    } else {
-      _fingerX = raw;
-    }
-    final hovered = _indexAt(_fingerX);
-    if (hovered != _lastHoverIndex) {
-      _lastHoverIndex = hovered;
-      unawaited(HapticFeedback.selectionClick());
-    }
-    _wake();
-  }
-
-  void _finishDrag(int index) {
-    _dragging = false;
-    final clamped = index.clamp(0, widget.items.length - 1);
-    _targetIndex = clamped;
-    _wake();
+  void _finishDrag([int? index]) {
+    final clamped = finishSpringDrag(index);
     if (clamped != widget.selectedIndex) {
       widget.onSelected(clamped);
     }
@@ -744,7 +668,7 @@ class _MeowoFloatingNavBarState extends State<MeowoFloatingNavBar>
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final isLight = scheme.brightness == Brightness.light;
-    _reduced = MeowoMotion.reduce(context);
+    springReduced = MeowoMotion.reduce(context);
     final rtl = Directionality.of(context) == TextDirection.rtl;
     final count = widget.items.length;
     if (count == 0) return const SizedBox.shrink();
@@ -774,20 +698,13 @@ class _MeowoFloatingNavBarState extends State<MeowoFloatingNavBar>
                 builder: (context, constraints) {
                   final width = constraints.maxWidth;
                   final slotW = math.max(1.0, (width - _inset * 2) / count);
-                  if (width != _width || slotW != _slotW || rtl != _rtl) {
-                    _width = width;
-                    _slotW = slotW;
-                    _rtl = rtl;
-                    if (!_ticker.isActive && !_dragging) {
-                      _x = _goalX;
-                    }
-                  }
+                  syncSpringGeometry(width: width, slotWidth: slotW, rtl: rtl);
                   return GestureDetector(
                     behavior: HitTestBehavior.translucent,
                     dragStartBehavior: DragStartBehavior.down,
-                    onHorizontalDragStart: _onDragStart,
-                    onHorizontalDragUpdate: _onDragUpdate,
-                    onHorizontalDragEnd: (_) => _finishDrag(_indexAt(_fingerX)),
+                    onHorizontalDragStart: onSpringDragStart,
+                    onHorizontalDragUpdate: onSpringDragUpdate,
+                    onHorizontalDragEnd: (_) => _finishDrag(),
                     onHorizontalDragCancel: () =>
                         _finishDrag(widget.selectedIndex),
                     child: DecoratedBox(
@@ -807,7 +724,7 @@ class _MeowoFloatingNavBarState extends State<MeowoFloatingNavBar>
                         clipBehavior: Clip.none,
                         children: [
                           ListenableBuilder(
-                            listenable: _repaint,
+                            listenable: springRepaint,
                             builder: (context, child) => Positioned.fromRect(
                               rect: _thumbRect,
                               child: child!,
