@@ -495,4 +495,54 @@ void main() {
       expect(find.byType(DraggableScrollableSheet), findsNothing);
     },
   );
+
+  testWidgets(
+    'Rotating between portrait and wide keeps search fields in sync',
+    (tester) async {
+      setPortraitPhone(tester);
+      final harness = (await tester.runAsync(createHarness))!;
+      addTearDown(() => tester.runAsync(harness.dispose));
+      await tester.runAsync(() => seedDocuments(harness, 2));
+
+      await tester.pumpWidget(MeowoApp(workspace: harness.workspace));
+      await tester.pumpAndSettle();
+
+      final sharedField = find.descendant(
+        of: find.byKey(const ValueKey('home-shared-search-bar')),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(sharedField, 'Note');
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      expect(harness.workspace.query, 'Note');
+
+      tester.view.physicalSize = const Size(1280, 900);
+      await tester.pumpAndSettle();
+      final localField = find.descendant(
+        of: find.byType(LibraryScreen),
+        matching: find.byType(TextField),
+      );
+      expect(localField, findsWidgets);
+      expect(
+        tester.widget<TextField>(localField.first).controller!.text,
+        'Note',
+      );
+
+      await tester.enterText(localField.first, 'Note 1');
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      expect(harness.workspace.query, 'Note 1');
+
+      tester.view.physicalSize = const Size(412, 915);
+      await tester.pumpAndSettle();
+      final sharedAgain = find.descendant(
+        of: find.byKey(const ValueKey('home-shared-search-bar')),
+        matching: find.byType(TextField),
+      );
+      expect(
+        tester.widget<TextField>(sharedAgain).controller!.text,
+        'Note 1',
+      );
+    },
+  );
 }
