@@ -15,6 +15,8 @@ import 'tokens.dart';
 
 /// Unified All-Workspace Search results view querying Documents, To Do items,
 /// and Memos concurrently off the UI thread and grouping hits with 1-tap jump.
+final RegExp _globalSearchWhitespaceRe = RegExp(r'\s+');
+
 class WorkspaceGlobalSearchView extends StatefulWidget {
   const WorkspaceGlobalSearchView({
     super.key,
@@ -243,7 +245,7 @@ class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
                 title: item.title,
                 strikeTitle: item.completed,
                 subtitle: item.note.trim().isNotEmpty
-                    ? item.note.trim().replaceAll(RegExp(r'\s+'), ' ')
+                    ? item.note.trim().replaceAll(_globalSearchWhitespaceRe, ' ')
                     : (item.dueDate ?? ''),
                 onTap: () {
                   unawaited(HapticFeedback.selectionClick());
@@ -274,11 +276,11 @@ class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
                 key: ValueKey('global-hit-memo-${memo.id}'),
                 icon: Icons.chat_bubble_outline_rounded,
                 title: memo.basicMarkdown.trim().isNotEmpty
-                    ? memo.basicMarkdown.trim().replaceAll(RegExp(r'\s+'), ' ')
+                    ? memo.basicMarkdown.trim().replaceAll(_globalSearchWhitespaceRe, ' ')
                     : (memo.detailMarkdown.trim().isNotEmpty
                           ? memo.detailMarkdown
                                 .trim()
-                                .replaceAll(RegExp(r'\s+'), ' ')
+                                .replaceAll(_globalSearchWhitespaceRe, ' ')
                           : l10n.navMemo),
                 subtitle: memo.tags.isNotEmpty
                     ? memo.tags.map((t) => '#$t').join(' ')

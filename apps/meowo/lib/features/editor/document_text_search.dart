@@ -28,8 +28,10 @@ class DocumentTextHit {
   final bool inFoldedBranch;
 }
 
+final RegExp _documentSearchWhitespaceRe = RegExp(r'\s+');
+
 String _makeSnippet(String raw, int matchStart, int matchLen) {
-  final clean = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+  final clean = raw.replaceAll(_documentSearchWhitespaceRe, ' ').trim();
   if (clean.isEmpty) return '';
   final safeStart = matchStart.clamp(0, clean.length);
   final start = math.max(0, safeStart - 24);
@@ -56,7 +58,7 @@ List<DocumentTextHit> searchPageTextHits(
     if (!layer.visible) continue;
     for (final el in layer.elements) {
       if (el is! TextElement || el.markdown.trim().isEmpty) continue;
-      final normalized = el.markdown.replaceAll(RegExp(r'\s+'), ' ');
+      final normalized = el.markdown.replaceAll(_documentSearchWhitespaceRe, ' ');
       final idx = normalized.toLowerCase().indexOf(needle);
       if (idx < 0) continue;
       final b = el.visualBounds;

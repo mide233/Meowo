@@ -35,6 +35,8 @@ class _BookSearchSheetState extends State<BookSearchSheet> {
   Object? _handledScrollResult;
   int _handledScrollActive = -2;
   int _handledScrollGeneration = -1;
+  String _snippetQueryCache = '';
+  RegExp? _snippetPatternCache;
 
   EditorController get controller => widget.controller;
 
@@ -535,7 +537,13 @@ class _BookSearchSheetState extends State<BookSearchSheet> {
     }
     // Use RegExp directly on |snippet| so Unicode case-folding length changes
     // (e.g. Turkish İ -> i\u0307) never produce out-of-bounds substring indices.
-    final pattern = RegExp(RegExp.escape(trimmedQuery), caseSensitive: false);
+    final pattern = _snippetQueryCache == trimmedQuery
+        ? _snippetPatternCache!
+        : (_snippetPatternCache = RegExp(
+            RegExp.escape(trimmedQuery),
+            caseSensitive: false,
+          ));
+    _snippetQueryCache = trimmedQuery;
     final matches = pattern.allMatches(snippet).toList();
     if (matches.isEmpty) {
       return Text(snippet, style: baseStyle);
