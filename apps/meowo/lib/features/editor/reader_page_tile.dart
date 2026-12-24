@@ -29,6 +29,7 @@ class ReaderPageTile extends StatefulWidget {
     this.onDoubleTapZoom,
     this.onLongPressSelectText,
     this.onLongPressMoveText,
+    this.onLongPressEndText,
     this.onTextHandleDragStart,
     this.onTextHandleDragUpdate,
     this.onTextHandleDragEnd,
@@ -84,13 +85,14 @@ class ReaderPageTile extends StatefulWidget {
     String pageId,
     Offset pagePoint,
   )? onLongPressMoveText;
+  final VoidCallback? onLongPressEndText;
   final void Function(
     int pageIndex,
     String pageId,
     bool isStart,
     Offset pagePoint,
   )? onTextHandleDragStart;
-  final void Function(bool isStart, Offset pagePoint)? onTextHandleDragUpdate;
+  final void Function(Offset pagePoint)? onTextHandleDragUpdate;
   final VoidCallback? onTextHandleDragEnd;
   final bool pinchActive;
 
@@ -100,6 +102,7 @@ class ReaderPageTile extends StatefulWidget {
 
 class ReaderPageTileState extends State<ReaderPageTile> {
   final Object _token = Object();
+  final GlobalKey _pageBoxKey = GlobalKey();
   PageModel? _model;
   bool _loading = false;
   bool _error = false;
@@ -112,6 +115,7 @@ class ReaderPageTileState extends State<ReaderPageTile> {
   final InkSmoother _smoother = InkSmoother();
   int? _inkPointer;
   int? _activeHandlePointer;
+  Offset _activeHandleGrabOffset = Offset.zero;
   bool _inkDrawing = false;
   bool _inkErasing = false;
   bool _inkHighlighter = false;
@@ -304,6 +308,10 @@ class ReaderPageTileState extends State<ReaderPageTile> {
 
   void _handleTap(Offset localPosition, Offset globalPosition, PageModel page) {
     widget.onFocusRequested?.call();
+    if (controller.tool == EditorTool.hand && controller.hasTextSelection) {
+      controller.clearTextSelection();
+      return;
+    }
     final scale = widget.pageWidth <= 0
         ? 1.0
         : widget.pageWidth / page.expandedWidth;
@@ -682,25 +690,42 @@ class ReaderPageTileState extends State<ReaderPageTile> {
     }());
   }
 
+  Offset _pagePointFromGlobal(
+    Offset globalPosition,
+    Offset fallbackLocalInHandle,
+    double fallbackLeft,
+    double fallbackTop,
+    PageModel model,
+    double scale,
+  ) {
+    final renderObject = _pageBoxKey.currentContext?.findRenderObject();
+    if (renderObject is RenderBox && renderObject.hasSize) {
+      final localInPage = renderObject.globalToLocal(globalPosition);
+      return Offset(
+        localInPage.dx / scale - model.margins.left,
+        localInPage.dy / scale - model.margins.top,
+      );
+    }
+    return Offset(
+      (fallbackLeft + fallbackLocalInHandle.dx) / scale - model.margins.left,
+      (fallbackTop + fallbackLocalInHandle.dy) / scale - model.margins.top,
+    );
+  }
+
   Widget _buildHandleHitTarget({
     required Key key,
     required bool isStart,
-    required Offset handlePagePoint,
+    required Rect hitRect,
+    required TextQuad anchorQuad,
     required PageModel model,
     required double scale,
   }) {
-    const size = 44.0;
-    final left = (handlePagePoint.dx + model.margins.left) * scale - size / 2;
-    final top = (handlePagePoint.dy + model.margins.top) * scale - size / 2;
-    Offset toPage(Offset localInHandle) => Offset(
-      (left + localInHandle.dx) / scale - model.margins.left,
-      (top + localInHandle.dy) / scale - model.margins.top,
-    );
+    final anchor = isStart ? anchorQuad.ll : anchorQuad.lr;
     return Positioned(
-      left: left,
-      top: top,
-      width: size,
-      height: size,
+      left: hitRect.left,
+      top: hitRect.top,
+      width: hitRect.width,
+      height: hitRect.height,
       child: RawGestureDetector(
         key: key,
         behavior: HitTestBehavior.opaque,
@@ -716,11 +741,27 @@ class ReaderPageTileState extends State<ReaderPageTile> {
           onPointerDown: (e) {
             if (!scale.isFinite || scale <= 0) return;
             _activeHandlePointer = e.pointer;
+            final pagePt = _pagePointFromGlobal(
+              e.position,
+              e.localPosition,
+              hitRect.left,
+              hitRect.top,
+              model,
+              scale,
+            );
+            if (pagePt.dy > anchor.dy + 2 / scale) {
+              final dy = (anchorQuad.center.dy - pagePt.dy)
+                  .clamp(-28 / scale, 28 / scale)
+                  .toDouble();
+              _activeHandleGrabOffset = Offset(0, dy);
+            } else {
+              _activeHandleGrabOffset = Offset.zero;
+            }
             widget.onTextHandleDragStart?.call(
               widget.index,
               model.id,
               isStart,
-              toPage(e.localPosition),
+              pagePt + _activeHandleGrabOffset,
             );
           },
           onPointerMove: (e) {
@@ -729,19 +770,28 @@ class ReaderPageTileState extends State<ReaderPageTile> {
                 scale <= 0) {
               return;
             }
+            final pagePt = _pagePointFromGlobal(
+              e.position,
+              e.localPosition,
+              hitRect.left,
+              hitRect.top,
+              model,
+              scale,
+            );
             widget.onTextHandleDragUpdate?.call(
-              isStart,
-              toPage(e.localPosition),
+              pagePt + _activeHandleGrabOffset,
             );
           },
           onPointerUp: (e) {
             if (_activeHandlePointer != e.pointer) return;
             _activeHandlePointer = null;
+            _activeHandleGrabOffset = Offset.zero;
             widget.onTextHandleDragEnd?.call();
           },
           onPointerCancel: (e) {
             if (_activeHandlePointer != e.pointer) return;
             _activeHandlePointer = null;
+            _activeHandleGrabOffset = Offset.zero;
             widget.onTextHandleDragEnd?.call();
           },
         ),
@@ -865,6 +915,7 @@ class ReaderPageTileState extends State<ReaderPageTile> {
       // overlay/ink paints (eliminates the redundant outer FBO on Adreno 630).
       pageChild = Stack(
         fit: StackFit.expand,
+        clipBehavior: Clip.none,
         children: [
           RepaintBoundary(
             child: CustomPaint(
@@ -905,23 +956,68 @@ class ReaderPageTileState extends State<ReaderPageTile> {
               controller.meta.isBook &&
               controller.readerMode &&
               controller.tool == EditorTool.hand &&
-              selectionStart != null &&
-              selectionEnd != null) ...[
-            _buildHandleHitTarget(
-              key: const ValueKey('reader-selection-handle-start'),
-              isStart: true,
-              handlePagePoint: selectionStart,
-              model: model,
+              selectionQuads.isNotEmpty) ...() {
+            final centers = readerSelectionHandleCenters(
+              startAnchor: selectionQuads.first.ll,
+              endAnchor: selectionQuads.last.lr,
               scale: scale,
-            ),
-            _buildHandleHitTarget(
-              key: const ValueKey('reader-selection-handle-end'),
-              isStart: false,
-              handlePagePoint: selectionEnd,
-              model: model,
-              scale: scale,
-            ),
-          ],
+            );
+            final startScreen = Offset(
+              (centers.startCenter.dx + model.margins.left) * scale,
+              (centers.startCenter.dy + model.margins.top) * scale,
+            );
+            final endScreen = Offset(
+              (centers.endCenter.dx + model.margins.left) * scale,
+              (centers.endCenter.dy + model.margins.top) * scale,
+            );
+            const half = 24.0;
+            var startRect = Rect.fromLTRB(
+              startScreen.dx - half,
+              startScreen.dy - half,
+              startScreen.dx + half,
+              startScreen.dy + half,
+            );
+            var endRect = Rect.fromLTRB(
+              endScreen.dx - half,
+              endScreen.dy - half,
+              endScreen.dx + half,
+              endScreen.dy + half,
+            );
+            if ((startScreen.dy - endScreen.dy).abs() < 40 &&
+                startRect.right > endRect.left) {
+              final midX = (startScreen.dx + endScreen.dx) * 0.5;
+              startRect = Rect.fromLTRB(
+                startScreen.dx - 32.0,
+                startRect.top,
+                midX,
+                startRect.bottom,
+              );
+              endRect = Rect.fromLTRB(
+                midX,
+                endRect.top,
+                endScreen.dx + 32.0,
+                endRect.bottom,
+              );
+            }
+            return [
+              _buildHandleHitTarget(
+                key: const ValueKey('reader-selection-handle-start'),
+                isStart: true,
+                hitRect: startRect,
+                anchorQuad: selectionQuads.first,
+                model: model,
+                scale: scale,
+              ),
+              _buildHandleHitTarget(
+                key: const ValueKey('reader-selection-handle-end'),
+                isStart: false,
+                hitRect: endRect,
+                anchorQuad: selectionQuads.last,
+                model: model,
+                scale: scale,
+              ),
+            ];
+          }(),
         ],
       );
       if (controller.tool == EditorTool.textSelect) {
@@ -976,17 +1072,30 @@ class ReaderPageTileState extends State<ReaderPageTile> {
                   pagePoint,
                 );
               },
+        onLongPressEnd: model == null ||
+                controller.tool != EditorTool.hand ||
+                !controller.meta.isBook ||
+                !controller.readerMode
+            ? null
+            : (_) => widget.onLongPressEndText?.call(),
+        onLongPressCancel: model == null ||
+                controller.tool != EditorTool.hand ||
+                !controller.meta.isBook ||
+                !controller.readerMode
+            ? null
+            : () => widget.onLongPressEndText?.call(),
         child: SizedBox(
           height: widget.itemHeight,
           width: double.infinity,
           child: Stack(
+            clipBehavior: Clip.none,
             children: [
               Positioned(
                 left: pageRect.left,
                 top: 0,
                 width: pageRect.width,
                 height: pageRect.height,
-                child: pageChild,
+                child: KeyedSubtree(key: _pageBoxKey, child: pageChild),
               ),
             ],
           ),

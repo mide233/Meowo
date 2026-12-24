@@ -109,8 +109,7 @@ void main() {
     expect((controller.page!.elementById(textId) as TextElement).markdown, 'Updated');
   });
 
-  testWidgets('BodyText default color matches AppColors.ink and localizedColorName avoids penColor fallback', (tester) async {
-    expect(const BodyText(markdown: 'hello').color, AppColors.ink);
+  testWidgets('localizedColorName avoids penColor fallback', (tester) async {
     late AppLocalizations l10n;
     await tester.pumpWidget(
       MaterialApp(

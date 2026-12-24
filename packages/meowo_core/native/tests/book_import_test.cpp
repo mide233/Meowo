@@ -158,7 +158,7 @@ TEST(BookImport, ProbesImportsRendersRgbaAndIndexesPdf) {
   const json page = core.call({{"op", "get_page"},
                                {"documentId", id},
                                {"pageId", opened["pages"][0]["id"]}});
-  EXPECT_EQ(page["body"], nullptr);
+  EXPECT_FALSE(page.contains("body"));
   ASSERT_EQ(page["layers"].size(), 1u);
   EXPECT_TRUE(page["layers"][0]["elements"].empty());
 
@@ -315,11 +315,11 @@ TEST(BookImport, ImportsMarkdownIntoEditableBodyPage) {
   const json opened = core.call({{"op", "open_document"}, {"id", id}});
   EXPECT_EQ(opened["document"]["kind"], "paged");
   ASSERT_EQ(opened["pages"].size(), 1u);
-  EXPECT_FALSE(opened["pages"][0]["hasBody"]);
+  EXPECT_FALSE(opened["pages"][0].contains("hasBody"));
   const json page = core.call({{"op", "get_page"},
                                {"documentId", id},
                                {"pageId", opened["pages"][0]["id"]}});
-  EXPECT_TRUE(page["body"].is_null());
+  EXPECT_FALSE(page.contains("body"));
   ASSERT_EQ(page["layers"].size(), 1u);
   ASSERT_EQ(page["layers"][0]["elements"].size(), 1u);
   EXPECT_EQ(page["layers"][0]["elements"][0]["type"], "text");
@@ -470,8 +470,7 @@ TEST(BookImport, KeepsSourcePagesImmutableWhileAllowingNotePages) {
                                     {"width", 300.0},
                                     {"height", 400.0},
                                     {"background", "blank"},
-                                    {"isNotePage", false},
-                                    {"body", nullptr}}})}}),
+                                    {"isNotePage", false}}})}}),
       "book_source_immutable");
 
   // Insert a note page between source pages.
@@ -482,8 +481,7 @@ TEST(BookImport, KeepsSourcePagesImmutableWhileAllowingNotePages) {
                        {"background", "blank"},
                        {"isNotePage", true},
                        {"sourceIndex", nullptr},
-                       {"sourceAssetId", nullptr},
-                       {"body", nullptr}};
+                       {"sourceAssetId", nullptr}};
   const json note_layer{{"id", "note-layer"},
                         {"pageId", "note-page"},
                         {"index", 0},
@@ -629,7 +627,7 @@ TEST(BookImport, RejectsSourcePageBodyChangesButAllowsSourceAnnotations) {
                                {"pageId", page_id}});
   const std::string layer = page["layers"][0]["id"];
   json body_page = opened["pages"][0];
-  body_page["body"] = json{{"type", "text"}, {"markdown", "not allowed"}};
+  body_page["background"] = "ruled";
   EXPECT_CORE_ERROR(core.call({{"op", "save_document"},
                                {"documentId", id},
                                {"upsertPages", json::array({body_page})}}),

@@ -113,7 +113,6 @@ void main() {
       isNotePage: false,
       sourceIndex: null,
       sourceAssetId: null,
-      body: null,
       layers: [
         PageLayer(
           id: 'l',
@@ -141,7 +140,7 @@ void main() {
     );
     expect(estimateDiffWeight(page, edited), greaterThan(0));
     expect(
-      estimateDiffWeight(page, page.copyWith(body: BodyText(markdown: 'x' * 5000))),
+      estimateDiffWeight(page, page.copyWith(title: 'Updated Title')),
       greaterThan(0),
     );
   });
@@ -237,7 +236,6 @@ void main() {
         isNotePage: false,
         sourceIndex: null,
         sourceAssetId: null,
-        body: null,
         layers: [
           PageLayer(
             id: 'layer-$i',

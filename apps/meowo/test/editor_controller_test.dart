@@ -231,7 +231,6 @@ void main() {
     expect(await controller.flush(), isTrue);
 
     final saved = ctx.harness.repository.getPage(ctx.docId, pageId: ctx.pageId);
-    expect(saved.body, isNull);
     expect(saved.layers.first.elements, hasLength(3));
     expect(ctx.harness.repository.search('edited').single.id, ctx.docId);
   });

@@ -1446,8 +1446,7 @@ TEST(BookReader, ReportsAnnotationCountsAndIndexedTextContent) {
                        {"background", "blank"},
                        {"isNotePage", true},
                        {"sourceIndex", nullptr},
-                       {"sourceAssetId", nullptr},
-                       {"body", {{"markdown", "Note body markdown"}}}};
+                       {"sourceAssetId", nullptr}};
   json layers = json::array();
   layers.push_back(json{{"id", layer1},
                         {"pageId", page0_id},
@@ -1490,7 +1489,7 @@ TEST(BookReader, ReportsAnnotationCountsAndIndexedTextContent) {
   EXPECT_EQ(updated["pages"][2]["annotationCount"], 0);
   const json note = core.call(
       {{"op", "get_page"}, {"documentId", id}, {"pageId", note_id}});
-  EXPECT_EQ(note["body"]["markdown"], "Note body markdown");
+  EXPECT_TRUE(note["isNotePage"].get<bool>());
 
   core.call(
       {{"op", "save_document"},
@@ -1794,7 +1793,6 @@ TEST(BookReader, EnforcesTextContentLimitOnSaveAndReadGuard) {
                  {"isNotePage", true},
                  {"sourceIndex", nullptr},
                  {"sourceAssetId", nullptr},
-                 {"body", nullptr},
                  {"textContent", max_text}};
   json layers = json::array();
   layers.push_back(json{{"id", note_layer},

@@ -149,6 +149,7 @@ extension _ReaderScrollGestures on ReaderScrollViewState {
       if (!_pinAnchorForTextSelection(index, pageId)) return;
     }
     if (activeController.selectWordAt(pagePoint)) {
+      activeController.beginSelectionHandleDrag(isStart: false);
       unawaited(HapticFeedback.mediumImpact());
     }
   }
@@ -166,7 +167,12 @@ extension _ReaderScrollGestures on ReaderScrollViewState {
         activeController.page?.id != pageId) {
       return;
     }
-    activeController.setSelectionHandle(start: false, pagePoint: pagePoint);
+    activeController.updateSelectionHandleDrag(pagePoint);
+  }
+
+  void _onLongPressEndText() {
+    if (_disposed || controller.isDisposed) return;
+    controller.endSelectionHandleDrag();
   }
 
   void _onTextHandleDragStart(
@@ -190,17 +196,21 @@ extension _ReaderScrollGestures on ReaderScrollViewState {
     if (!_textHandleDragging) {
       _setState(() => _textHandleDragging = true);
     }
-    activeController.setSelectionHandle(start: isStart, pagePoint: pagePoint);
+    activeController.beginSelectionHandleDrag(isStart: isStart);
+    activeController.updateSelectionHandleDrag(pagePoint);
   }
 
-  void _onTextHandleDragUpdate(bool isStart, Offset pagePoint) {
+  void _onTextHandleDragUpdate(Offset pagePoint) {
     if (_disposed || controller.isDisposed || !controller.hasTextSelection) {
       return;
     }
-    controller.setSelectionHandle(start: isStart, pagePoint: pagePoint);
+    controller.updateSelectionHandleDrag(pagePoint);
   }
 
   void _onTextHandleDragEnd() {
+    if (!_disposed && !controller.isDisposed) {
+      controller.endSelectionHandleDrag();
+    }
     if (!mounted || _disposed || !_textHandleDragging) return;
     _setState(() => _textHandleDragging = false);
   }

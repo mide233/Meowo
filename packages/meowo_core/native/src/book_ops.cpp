@@ -413,9 +413,9 @@ json Workspace::import_book(const json& request) {
   Statement ins_page(
       *db_,
       "INSERT INTO pages(id, document_id, sort_key, page_index, width, height, "
-      "background, is_note_page, source_index, margin_json, body_markdown, "
-      "body_style_json, updated_at, hlc, local_seq, deleted_at) "
-      "VALUES(?, ?, ?, ?, ?, ?, 'blank', 0, ?, '{}', '', '', ?, ?, ?, NULL);");
+      "background, is_note_page, source_index, margin_json, updated_at, hlc, "
+      "local_seq, deleted_at) "
+      "VALUES(?, ?, ?, ?, ?, ?, 'blank', 0, ?, '{}', ?, ?, ?, NULL);");
   Statement ins_layer(
       *db_,
       "INSERT INTO layers(id, page_id, document_id, sort_key, layer_index, "

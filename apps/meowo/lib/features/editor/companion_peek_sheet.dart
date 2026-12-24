@@ -97,9 +97,6 @@ class _MobileCompanionPeekSheetState extends State<_MobileCompanionPeekSheet> {
 
   void _extractCardsFromPage(PageModel page) {
     final cards = <String>[];
-    if (page.body != null && page.body!.markdown.trim().isNotEmpty) {
-      cards.add(page.body!.markdown.trim());
-    }
     outer:
     for (final layer in page.layers) {
       if (!layer.visible) continue;

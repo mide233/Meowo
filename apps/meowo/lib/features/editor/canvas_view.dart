@@ -21,14 +21,11 @@ import 'inline_text_editor.dart';
 import 'ink_geometry.dart';
 import 'ink_gestures.dart';
 import 'ink_smoother.dart';
-import 'mindmap_presentation.dart';
-import 'mindmap_presentation_overlay.dart';
 import 'page_painter.dart';
 import 'reader_overlays.dart';
 import 'reader_scroll_view.dart';
 import 'snap_guides.dart';
 import 'spatial_minimap.dart';
-import 'study_board_logic.dart';
 import 'text_style_dialog.dart';
 
 part 'canvas_view_painters.dart';
@@ -95,7 +92,6 @@ class CanvasView extends StatefulWidget {
     this.onSaveFailure,
     this.minimapBottomInset = 12.0,
     this.onMinimapVisibilityChanged,
-    this.presentation,
     this.onAudioSeekElementTap,
   });
 
@@ -108,7 +104,6 @@ class CanvasView extends StatefulWidget {
   final VoidCallback? onSaveFailure;
   final double minimapBottomInset;
   final ValueChanged<bool>? onMinimapVisibilityChanged;
-  final MindmapPresentationController? presentation;
   final bool Function(String elementId)? onAudioSeekElementTap;
 
   @override
@@ -233,6 +228,7 @@ class CanvasViewState extends State<CanvasView>
   bool _textSelectCreatedSelection = false;
   int _textHandleIndex = -1;
   Offset? _textSelectStart;
+  Offset _textHandleGrabOffset = Offset.zero;
 
   bool _panning = false;
   Offset? _panLast;
@@ -298,8 +294,6 @@ class CanvasViewState extends State<CanvasView>
   Rect? _cachedInfiniteCullWorld;
   Rect? _cachedPagedCullWorld;
   String? _cachedPagedCullPageId;
-  int _hiddenMindmapVersion = 0;
-  Set<String> _lastHiddenMindmapIds = const {};
   int _revealedTapeVersion = 0;
   Set<String> _lastRevealedTapeIds = const {};
   int _audioDimmedVersion = 0;
@@ -592,13 +586,6 @@ class CanvasViewState extends State<CanvasView>
       }
       return;
     }
-    if (oldWidget.presentation == null && widget.presentation != null) {
-      _cancelActiveGesture();
-      _hoverCursor = null;
-      _tintPickerExpanded = false;
-      _strokeStylePickerExpanded = false;
-      _notifyLiveInk();
-    }
     _scheduleRegionFocusIfNeeded();
     final page = controller.page;
     if (page == null) return;
@@ -691,10 +678,7 @@ class CanvasViewState extends State<CanvasView>
   bool fitInfiniteContent() {
     final page = controller.page;
     if (!_isInfinite || _viewportSize.isEmpty || page == null) return false;
-    if (!hasInfiniteContent(
-      page,
-      hiddenIds: controller.hiddenMindmapElementIds,
-    )) {
+    if (!hasInfiniteContent(page)) {
       resetInfiniteOrigin();
       return false;
     }
@@ -714,13 +698,9 @@ class CanvasViewState extends State<CanvasView>
   bool _backingDisposeScheduled = false;
 
   CanvasInteractionPolicy get _interactionPolicy {
-    if (widget.presentation != null) return CanvasInteractionPolicy.presentation;
     if (controller.readerMode) return CanvasInteractionPolicy.reader;
     return CanvasInteractionPolicy.annotate;
   }
-
-  bool get _isPresenting =>
-      _interactionPolicy == CanvasInteractionPolicy.presentation;
 
   bool get minimapVisible => _minimapVisible;
 
@@ -730,10 +710,8 @@ class CanvasViewState extends State<CanvasView>
     widget.onMinimapVisibilityChanged?.call(_minimapVisible);
   }
 
-  /// Smoothly frames [worldRect] inside the Infinite Canvas viewport (used by
-  /// Sprint 29 Mindmap Presentation Mode), respecting top/bottom HUD & system
-  /// safe areas and clamping zoom so small cards stay legible while mega-trees
-  /// still fit cleanly.
+  /// Smoothly frames [worldRect] inside the Infinite Canvas viewport,
+  /// respecting top/bottom HUD & system safe areas and clamping zoom.
   void focusWorldRect(Rect worldRect, {double padding = 76.0}) {
     if (!mounted || !_isInfinite || _viewportSize.isEmpty || !worldRect.isFinite) {
       return;

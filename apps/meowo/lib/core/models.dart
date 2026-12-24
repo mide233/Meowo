@@ -668,7 +668,6 @@ class PageSummary {
     required this.isNotePage,
     required this.sourceIndex,
     required this.sourceAssetId,
-    required this.hasBody,
     this.annotationCount = 0,
     this.margins = PageMargins.zero,
     this.title = '',
@@ -682,7 +681,6 @@ class PageSummary {
   final bool isNotePage;
   final int? sourceIndex;
   final String? sourceAssetId;
-  final bool hasBody;
   final int annotationCount;
   final PageMargins margins;
   final String title;
@@ -701,7 +699,6 @@ class PageSummary {
     isNotePage: readBool(json['isNotePage']),
     sourceIndex: readNullableInt(json['sourceIndex']),
     sourceAssetId: readNullableString(json['sourceAssetId']),
-    hasBody: readBool(json['hasBody']),
     annotationCount: _readAnnotationCount(json['annotationCount']),
     margins: PageMargins.fromJson(json['margins']),
     title: readString(json['title']),
@@ -710,7 +707,6 @@ class PageSummary {
   PageSummary copyWith({
     int? index,
     PageBackground? background,
-    bool? hasBody,
     int? annotationCount,
     PageMargins? margins,
     String? title,
@@ -723,88 +719,9 @@ class PageSummary {
     isNotePage: isNotePage,
     sourceIndex: sourceIndex,
     sourceAssetId: sourceAssetId,
-    hasBody: hasBody ?? this.hasBody,
     annotationCount: annotationCount ?? this.annotationCount,
     margins: margins ?? this.margins,
     title: title ?? this.title,
-  );
-}
-
-class BodyText {
-  const BodyText({
-    required this.markdown,
-    this.fontSize = 16,
-    this.lineHeight = 1.5,
-    this.color = const Color(0xFF2B2A27),
-    this.align = TextAlignment.left,
-    this.opacity = 1,
-    this.x = 48,
-    this.y = 48,
-    this.w = 499.276,
-    this.h = 745.89,
-  });
-
-  final String markdown;
-  final double fontSize;
-  final double lineHeight;
-  final Color color;
-  final TextAlignment align;
-  final double opacity;
-  final double x;
-  final double y;
-  final double w;
-  final double h;
-
-  factory BodyText.fromJson(Map<String, dynamic> json) => BodyText(
-    markdown: readString(json['markdown']),
-    fontSize: readDouble(json['fontSize'], 16),
-    lineHeight: readDouble(json['lineHeight'], 1.5),
-    color: colorFromHex(readString(json['color'], '#222222')),
-    align: TextAlignment.parse(readNullableString(json['align'])),
-    opacity: readDouble(json['opacity'], 1),
-    x: readDouble(json['x'], 48),
-    y: readDouble(json['y'], 48),
-    w: readDouble(json['w'], 499.276),
-    h: readDouble(json['h'], 745.89),
-  );
-
-  Map<String, dynamic> toJson() => {
-    'type': 'text',
-    'layoutMode': 'body',
-    'markdown': markdown,
-    'fontSize': fontSize,
-    'lineHeight': lineHeight,
-    'color': colorToHex(color),
-    'align': align.name,
-    'opacity': opacity,
-    'x': x,
-    'y': y,
-    'w': w,
-    'h': h,
-  };
-
-  BodyText copyWith({
-    String? markdown,
-    double? fontSize,
-    double? lineHeight,
-    Color? color,
-    TextAlignment? align,
-    double? opacity,
-    double? x,
-    double? y,
-    double? w,
-    double? h,
-  }) => BodyText(
-    markdown: markdown ?? this.markdown,
-    fontSize: fontSize ?? this.fontSize,
-    lineHeight: lineHeight ?? this.lineHeight,
-    color: color ?? this.color,
-    align: align ?? this.align,
-    opacity: opacity ?? this.opacity,
-    x: x ?? this.x,
-    y: y ?? this.y,
-    w: w ?? this.w,
-    h: h ?? this.h,
   );
 }
 

@@ -2103,6 +2103,124 @@ void main() {
     expect(controller.selectedText, 'lo\nWorld');
   });
 
+  testWidgets('hand-mode paged reader handle drags survive rebuilds and handle crossing', (tester) async {
+    _setSurface(tester, const Size(1000, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final controller = await _openTestBook(tester, harness, writer: _writeTwoLinePdf);
+    final lines = controller.currentTextLines;
+    final hello = lines.firstWhere((line) => line.text.contains('Hello'));
+    final world = lines.firstWhere((line) => line.text.contains('World'));
+    controller.setTool(EditorTool.hand);
+    await tester.pump();
+    final state = tester.state<CanvasViewState>(find.byType(CanvasView));
+
+    expect(controller.selectWordAt(hello.chars[2].quad.center), isTrue);
+    await tester.pump();
+    expect(controller.selectedText, 'Hello');
+
+    // Drag the end handle forward in MULTIPLE steps while staying in Hand mode
+    // (must NOT abort on frame 1 when setSelectionHandle triggers rebuild!).
+    final endHandle = _pageToGlobal(tester, state, controller.selectionEnd!);
+    final midTarget = _pageToGlobal(tester, state, world.chars[0].quad.center);
+    final endTarget = _pageToGlobal(tester, state, world.chars[3].quad.center);
+    final endDrag = await tester.startGesture(endHandle);
+    await endDrag.moveTo(midTarget);
+    await tester.pump();
+    await endDrag.moveTo(endTarget);
+    await tester.pump();
+    await endDrag.up();
+    await tester.pumpAndSettle();
+    expect(controller.selectedText, 'Hello\nWorl');
+
+    // Drag start handle backward, then FORWARD PAST the end handle without collapsing!
+    expect(controller.selectWordAt(hello.chars[2].quad.center), isTrue);
+    await tester.pump();
+    final startHandle = _pageToGlobal(tester, state, controller.selectionStart!);
+    final crossTarget = _pageToGlobal(tester, state, world.chars[2].quad.center);
+    final crossDrag = await tester.startGesture(startHandle);
+    await crossDrag.moveTo(_pageToGlobal(tester, state, hello.chars[3].quad.center));
+    await tester.pump();
+    await crossDrag.moveTo(crossTarget);
+    await tester.pump();
+    await crossDrag.up();
+    await tester.pumpAndSettle();
+    expect(controller.selectedText, 'o\nWor');
+  });
+
+  testWidgets('hand-mode scroll reader handle drags adjust range accurately including crossing', (tester) async {
+    _setSurface(tester, const Size(900, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final controller = await _openTestBook(tester, harness, writer: _writeTwoLinePdf);
+    controller.setReaderLayout(ReaderLayout.scroll);
+    controller.setTool(EditorTool.hand);
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: Scaffold(
+          body: ListenableBuilder(
+            listenable: controller,
+            builder: (context, _) => ReaderScrollView(controller: controller),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _pumpUntil(
+      tester,
+      () => controller.readerTextLinesForDocumentPage(0).isNotEmpty,
+    );
+    final lines = controller.readerTextLinesForDocumentPage(0);
+    final hello = lines.firstWhere((line) => line.text.contains('Hello'));
+    final world = lines.firstWhere((line) => line.text.contains('World'));
+    expect(controller.selectWordAt(hello.chars[2].quad.center), isTrue);
+    await tester.pumpAndSettle();
+    expect(controller.selectedText, 'Hello');
+
+    final endFinder = find.byKey(const ValueKey('reader-selection-handle-end'));
+    final startFinder = find.byKey(const ValueKey('reader-selection-handle-start'));
+    expect(endFinder, findsOneWidget);
+    expect(startFinder, findsOneWidget);
+
+    final pageBox = tester.renderObject<RenderBox>(
+      find.byKey(
+        ValueKey('reader-page-overlay-${controller.documentId}-${controller.pages[0].id}'),
+      ),
+    );
+    final scale = pageBox.size.width / controller.page!.expandedWidth;
+    final margins = controller.page!.margins;
+    Offset pagePtToGlobal(Offset pagePt) => pageBox.localToGlobal(
+      Offset((pagePt.dx + margins.left) * scale, (pagePt.dy + margins.top) * scale),
+    );
+
+    final endCenter = tester.getCenter(endFinder);
+    final endDrag = await tester.startGesture(endCenter);
+    await endDrag.moveTo(pagePtToGlobal(world.chars[1].quad.center));
+    await tester.pump();
+    await endDrag.moveTo(pagePtToGlobal(world.chars[3].quad.center));
+    await tester.pump();
+    await endDrag.up();
+    await tester.pumpAndSettle();
+    expect(controller.selectedText.startsWith('Hello'), isTrue);
+    expect(controller.selectedText.contains('\n'), isTrue);
+
+    // Cross start handle past the end handle: fixed end anchor must stay pinned.
+    expect(controller.selectWordAt(hello.chars[2].quad.center), isTrue);
+    await tester.pumpAndSettle();
+    final startCenter = tester.getCenter(startFinder);
+    final crossDrag = await tester.startGesture(startCenter);
+    await crossDrag.moveTo(pagePtToGlobal(world.chars[1].quad.center));
+    await tester.pump();
+    await crossDrag.moveTo(pagePtToGlobal(world.chars[2].quad.center));
+    await tester.pump();
+    await crossDrag.up();
+    await tester.pumpAndSettle();
+    expect(controller.selectedText, 'o\nWor');
+  });
+
   testWidgets('hidden reader chrome is excluded from keyboard focus traversal', (tester) async {
     _setSurface(tester, const Size(900, 900));
     final harness = (await tester.runAsync(createHarness))!;

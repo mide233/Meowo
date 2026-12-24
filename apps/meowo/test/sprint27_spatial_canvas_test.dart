@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meowo/core/models.dart';
-import 'package:meowo/features/editor/book_mindmap_synthesizer.dart';
 import 'package:meowo/features/editor/canvas_view.dart';
 import 'package:meowo/features/editor/document_text_search.dart';
 import 'package:meowo/features/editor/spatial_minimap.dart';
@@ -83,62 +82,15 @@ void main() {
       ctrl.undo();
       expect((ctrl.page!.elementById(card.id)! as TextElement).cardTint, CardTint.none);
     });
-
-    test('BookMindmapSynthesizer auto-tints root, chapters, and highlight-colored excerpts', () {
-      final emptyPage = PageModel(
-        id: 'b1',
-        index: 0,
-        width: 1200,
-        height: 900,
-        background: PageBackground.dotted,
-        isNotePage: true,
-        sourceIndex: null,
-        sourceAssetId: '',
-        body: null,
-        layers: [
-          PageLayer(
-            id: 'l1',
-            index: 0,
-            name: 'Notes',
-            visible: true,
-            locked: false,
-            opacity: 1,
-            elements: const [],
-          ),
-        ],
-      );
-      final plan = synthesizeBookMindmapPlan(
-        boardPage: emptyPage,
-        bookTitle: 'Optics',
-        outline: [
-          BookOutlineNode(
-            title: 'Chapter 1',
-            pageIndex: 0,
-            children: [BookOutlineNode(title: '1.1 Refraction', pageIndex: 1)],
-          ),
-        ],
-        sourceToDocIndex: const {0: 0, 1: 1},
-        excerpts: const [
-          MindmapExcerptInput(
-            pageIndex: 1,
-            pageLabel: '2',
-            text: 'Snell law governs refraction.',
-            accentColor: Color(0xFF4CAF50), // Green -> sage!
-          ),
-        ],
-      );
-      expect(plan.newCards.first.cardTint, CardTint.amber); // Root
-      expect(plan.newCards.any((c) => c.cardTint == CardTint.sage), isTrue);
-    });
   });
 
   group('Sprint 27 Universal In-Document Search & Spatial Minimap', () {
-    test('searchDocumentText finds multi-page notes & folded Mindmap cards, and expandAncestorsOf reveals hidden hit', () async {
+    test('searchDocumentText finds TextElement cards across pages', () async {
       final harness = await createHarness();
       addTearDown(() async => harness.dispose());
 
       final doc = harness.repository.createDocument(
-        title: 'Searchable Mindmap',
+        title: 'Searchable Board',
         kind: DocumentKind.infinite,
         background: PageBackground.dotted,
       );
@@ -146,27 +98,20 @@ void main() {
       await harness.workspace.openDocument(doc.document.id);
       final ctrl = harness.workspace.activeTab!;
 
-      final root = ctrl.addQuickCanvasCard(
+      ctrl.addQuickCanvasCard(
         const Offset(100, 100),
         initialMarkdown: '# Quantum Mechanics',
         startInlineEdit: false,
-      )!;
-      final child = ctrl.addMindmapChildCard(
-        parentId: root.id,
+      );
+      final child = ctrl.addQuickCanvasCard(
+        const Offset(420, 100),
         initialMarkdown: 'Eigenvalues of Hermitian operators are real.',
         startInlineEdit: false,
       )!;
-      ctrl.toggleMindmapFold(root.id);
-      expect(ctrl.hiddenMindmapElementIds.contains(child.id), isTrue);
 
       final hits = ctrl.searchDocumentText('hermitian');
       expect(hits.length, 1);
       expect(hits.single.elementId, child.id);
-      expect(hits.single.inFoldedBranch, isTrue);
-
-      // Jumping expands the folded ancestor automatically!
-      expect(ctrl.expandAncestorsOf(child.id), isTrue);
-      expect(ctrl.hiddenMindmapElementIds, isEmpty);
     });
 
     testWidgets('NoteSearchBar & SpatialMinimap fit cleanly at 360x800@200% and trigger callbacks', (tester) async {
@@ -197,7 +142,6 @@ void main() {
         isNotePage: true,
         sourceIndex: null,
         sourceAssetId: '',
-        body: null,
         layers: [
           PageLayer(
             id: 'l1',

@@ -47,7 +47,6 @@ void main() {
       isNotePage: false,
       sourceIndex: null,
       sourceAssetId: null,
-      body: null,
       layers: [
         PageLayer(
           id: 'l1',
@@ -78,7 +77,6 @@ void main() {
       isNotePage: false,
       sourceIndex: 0,
       sourceAssetId: null,
-      hasBody: false,
       margins: PageMargins(right: 200, bottom: 100),
     );
     final m1 = ReaderScrollMetrics(

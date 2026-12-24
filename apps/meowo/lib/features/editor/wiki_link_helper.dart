@@ -275,10 +275,6 @@ Future<void> openOrCreateWikiLink(
 
 String _extractWikiLinkPagePreview(PageModel page) {
   final chunks = <String>[];
-  final bodyMd = page.body?.markdown.trim() ?? '';
-  if (bodyMd.isNotEmpty) {
-    chunks.add(plainTextForSemantics(bodyMd));
-  }
   for (final layer in page.layers) {
     if (!layer.visible) continue;
     for (final el in layer.elements) {

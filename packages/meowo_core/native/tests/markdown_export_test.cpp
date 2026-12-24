@@ -103,19 +103,6 @@ void set_readonly_permissions(const fs::path& root, bool read_only) {
   if (read_only) fs::permissions(root, dir_perms, ec);
 }
 
-json page_with_body(const std::string& id, int index,
-                    const std::string& markdown) {
-  return json{{"id", id},
-              {"index", index},
-              {"width", 595.276},
-              {"height", 841.89},
-              {"background", "blank"},
-              {"isNotePage", false},
-              {"sourceIndex", nullptr},
-              {"sourceAssetId", nullptr},
-              {"body", json{{"type", "text"}, {"markdown", markdown}}}};
-}
-
 json blank_page(const std::string& id, int index) {
   return json{{"id", id},
               {"index", index},
@@ -124,8 +111,7 @@ json blank_page(const std::string& id, int index) {
               {"background", "blank"},
               {"isNotePage", false},
               {"sourceIndex", nullptr},
-              {"sourceAssetId", nullptr},
-              {"body", nullptr}};
+              {"sourceAssetId", nullptr}};
 }
 
 json layer_write(const std::string& id, const std::string& page_id, int index,
@@ -198,9 +184,9 @@ TEST(MarkdownExport, ExportsPagedDocumentDeterministicMarkdown) {
       {{"op", "save_document"},
        {"documentId", id},
        {"upsertPages",
-        json::array({page_with_body(page0, 0, body_markdown),
+        json::array({blank_page(page0, 0),
                      blank_page("page-two", 1),
-                     page_with_body("page-three", 2, "Only page three body")})},
+                     blank_page("page-three", 2)})},
        {"upsertLayers",
         json::array({layer_write("locked-layer", page0, 1, true, true),
                      layer_write("hidden-layer0", page0, 2, false, false),
@@ -222,6 +208,11 @@ TEST(MarkdownExport, ExportsPagedDocumentDeterministicMarkdown) {
              element_item("tx-0-same", layer0, 6,
                           text_data("tx-0-same", 20.0, 50.0,
                                     "Same coordinate A")),
+             element_item("body-text-p0", layer0, 7,
+                          text_data("body-text-p0", 0.0, 0.0, body_markdown)),
+             element_item("body-text-p3", "page-three-layer", 0,
+                          text_data("body-text-p3", 0.0, 0.0,
+                                    "Only page three body")),
              element_item("tx-top", "locked-layer", 0,
                           text_data("tx-top", 300.0, 10.0, "Top text")),
              element_item("tx-locked", "locked-layer", 1,
@@ -266,11 +257,13 @@ TEST(MarkdownExport, ExportsPagedDocumentDeterministicMarkdown) {
       "\n"
       "Locked text box\n"
       "\n"
-      "Annotations: 2 stroke(s), 5 text box(es), 1 image(s), 1 attachment(s)\n"
+      "Annotations: 2 stroke(s), 6 text box(es), 1 image(s), 1 attachment(s)\n"
       "\n"
       "## Page 3\n"
       "\n"
-      "Only page three body\n";
+      "Only page three body\n"
+      "\n"
+      "Annotations: 0 stroke(s), 1 text box(es), 0 image(s), 0 attachment(s)\n";
   const std::string output = read_file_bytes(target);
   EXPECT_EQ(output, expected);
   EXPECT_EQ(result["path"], target.string());
@@ -512,9 +505,15 @@ TEST(MarkdownExport, ReadOnlyHandleAndWorkerFallbackExportWithoutWrites) {
                                      {"kind", "paged"}});
     id = created["document"]["id"];
     page_id = created["pages"][0]["id"];
+    const json pg = owner.call({{"op", "get_page"},
+                                  {"documentId", id},
+                                  {"pageId", page_id}});
+    const std::string lid = pg["layers"][0]["id"];
     owner.call({{"op", "save_document"}, {"documentId", id},
-                {"upsertPages", json::array({page_with_body(
-                                    page_id, 0, "Body from read-only")})}});
+                {"upsertElements",
+                 json::array({element_item(
+                     "ro-txt", lid, 0,
+                     text_data("ro-txt", 10.0, 10.0, "Body from read-only"))})}});
 
     const std::set<std::string> files_before = snapshot_tree(library.path);
     const std::string workspace_before =
@@ -526,7 +525,8 @@ TEST(MarkdownExport, ReadOnlyHandleAndWorkerFallbackExportWithoutWrites) {
         second.call({{"op", "export_markdown"}, {"documentId", id},
                      {"targetPath", target.string()}});
     const std::string expected =
-        "# ReadOnly Export\n\n## Page 1\n\nBody from read-only\n";
+        "# ReadOnly Export\n\n## Page 1\n\nBody from read-only\n\n"
+        "Annotations: 0 stroke(s), 1 text box(es), 0 image(s), 0 attachment(s)\n";
     EXPECT_EQ(exported["path"], target.string());
     EXPECT_EQ(exported["size"].get<int64_t>(),
               static_cast<int64_t>(expected.size()));
@@ -556,7 +556,8 @@ TEST(MarkdownExport, ReadOnlyHandleAndWorkerFallbackExportWithoutWrites) {
         worker.call({{"op", "export_markdown"}, {"documentId", id},
                      {"targetPath", worker_target.string()}});
     const std::string expected =
-        "# ReadOnly Export\n\n## Page 1\n\nBody from read-only\n";
+        "# ReadOnly Export\n\n## Page 1\n\nBody from read-only\n\n"
+        "Annotations: 0 stroke(s), 1 text box(es), 0 image(s), 0 attachment(s)\n";
     EXPECT_EQ(exported["size"].get<int64_t>(),
               static_cast<int64_t>(expected.size()));
     EXPECT_EQ(read_file_bytes(worker_target), expected);
@@ -590,18 +591,30 @@ TEST(MarkdownExport, StreamsMultiPageDocumentWithAccurateSize) {
   }
   json pages = json::array();
   json layers = json::array();
-  pages.push_back(
-      page_with_body(page0, 0, "PageMarker-0\n" + chunk + "EndMarker-0"));
+  json elements = json::array();
+  const json pg0 = core.call({{"op", "get_page"},
+                              {"documentId", id},
+                              {"pageId", page0}});
+  const std::string l0 = pg0["layers"][0]["id"];
+  pages.push_back(blank_page(page0, 0));
+  elements.push_back(element_item(
+      "stream-txt-0", l0, 0,
+      text_data("stream-txt-0", 10.0, 10.0,
+                "PageMarker-0\n" + chunk + "EndMarker-0")));
   for (int i = 1; i < kPages; ++i) {
     const std::string pid = "stream-page-" + std::to_string(i);
     const std::string lid = "stream-layer-" + std::to_string(i);
-    pages.push_back(page_with_body(
-        pid, i, "PageMarker-" + std::to_string(i) + "\n" + chunk + "EndMarker-" +
-                    std::to_string(i)));
+    pages.push_back(blank_page(pid, i));
     layers.push_back(layer_write(lid, pid, 0));
+    elements.push_back(element_item(
+        "stream-txt-" + std::to_string(i), lid, 0,
+        text_data("stream-txt-" + std::to_string(i), 10.0, 10.0,
+                  "PageMarker-" + std::to_string(i) + "\n" + chunk +
+                      "EndMarker-" + std::to_string(i))));
   }
   core.call({{"op", "save_document"}, {"documentId", id},
-             {"upsertPages", pages}, {"upsertLayers", layers}});
+             {"upsertPages", pages}, {"upsertLayers", layers},
+             {"upsertElements", elements}});
 
   const fs::path target = temp.path / "stream.md";
   const json result = core.call(
@@ -707,16 +720,13 @@ TEST(MarkdownExport, RejectsMalformedTextElementJsonAndHandlesPlainBodyMarkdown)
   EXPECT_EQ(read_file_bytes(target), "KEEP-ME");
   EXPECT_FALSE(has_temp_residue(temp.path));
 
-  // Restore valid element and verify plain pages.body_markdown exports cleanly.
+  // Restore valid element and verify text element exports cleanly.
   exec_workspace_sql(
       temp.path,
       "UPDATE elements SET data_json='{\"id\":\"strict-box\",\"type\":\"text\","
       "\"x\":10.0,\"y\":20.0,\"markdown\":\"Box\"}' WHERE id='strict-box';");
-  exec_workspace_sql(
-      temp.path,
-      "UPDATE pages SET body_markdown='Recovered body' WHERE id='" + page0 + "';");
   const std::string recovered =
-      "# BodyStrict\n\n## Page 1\n\nRecovered body\n\nBox\n\n"
+      "# BodyStrict\n\n## Page 1\n\nBox\n\n"
       "Annotations: 0 stroke(s), 1 text box(es), 0 image(s), 0 attachment(s)\n";
   const json ok = core.call({{"op", "export_markdown"},
                              {"documentId", id},
@@ -726,12 +736,9 @@ TEST(MarkdownExport, RejectsMalformedTextElementJsonAndHandlesPlainBodyMarkdown)
   EXPECT_EQ(ok["size"].get<int64_t>(),
             static_cast<int64_t>(recovered.size()));
 
-  // Empty body_markdown with no elements produces minimal title-only output.
+  // Empty page with no elements produces minimal title-only output.
   core.call({{"op", "save_document"}, {"documentId", id},
              {"deleteElements", json::array({"strict-box"})}});
-  exec_workspace_sql(
-      temp.path,
-      "UPDATE pages SET body_markdown='' WHERE id='" + page0 + "';");
   const fs::path empty_target = temp.path / "empty-body.md";
   const json empty = core.call({{"op", "export_markdown"},
                                 {"documentId", id},
@@ -1010,7 +1017,6 @@ TEST(MarkdownExport, BookNotePagesAndWhitespaceSourceTextStayDeterministic) {
       {"isNotePage", true},
       {"sourceIndex", nullptr},
       {"sourceAssetId", nullptr},
-      {"body", json{{"type", "text"}, {"markdown", "Note body"}}},
       {"textContent", "NOTE STORED TEXT IGNORED"}};
   core.call({{"op", "save_document"},
              {"documentId", id},
@@ -1052,8 +1058,6 @@ TEST(MarkdownExport, BookNotePagesAndWhitespaceSourceTextStayDeterministic) {
       "Annotations: 1 stroke(s), 0 text box(es), 0 image(s), 0 attachment(s)\n"
       "\n"
       "## Page 2 (Note)\n"
-      "\n"
-      "Note body\n"
       "\n"
       "Note text box\n"
       "\n"

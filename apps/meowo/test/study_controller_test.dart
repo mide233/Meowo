@@ -123,7 +123,6 @@ _createEditorWithLayers({
     isNotePage: existing.isNotePage,
     sourceIndex: null,
     sourceAssetId: null,
-    body: null,
     layers: [
       for (var i = 0; i < layers.length; i++)
         PageLayer(

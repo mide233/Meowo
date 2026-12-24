@@ -384,7 +384,6 @@ void main() {
         isNotePage: true,
         sourceIndex: null,
         sourceAssetId: null,
-        hasBody: false,
         annotationCount: 3,
       );
       final snapshot = PdfExportPageSnapshot.fromPage(summary);

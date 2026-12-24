@@ -16,7 +16,6 @@ import '../../platform/export_target.dart';
 import 'canvas_view.dart';
 import 'audio_notes.dart';
 import 'audio_notes_bar.dart';
-import 'book_mindmap_synthesizer.dart';
 import 'book_region_snapshot.dart';
 import 'companion_peek_sheet.dart';
 import 'document_nav_sheet.dart';
@@ -30,8 +29,6 @@ import 'image_edit_dialog.dart';
 import 'ink_geometry.dart';
 import 'margin_dialog.dart';
 import 'markdown_dialog.dart';
-import 'mindmap_presentation.dart';
-import 'mindmap_presentation_overlay.dart';
 import 'page_render.dart';
 import 'pdf_export_job.dart';
 import 'pdf_export_scope.dart';
@@ -210,8 +207,6 @@ class EditorScreenState extends State<EditorScreen>
   int _noteSearchGen = 0;
   Timer? _noteSearchDebounce;
   bool _minimapVisible = false;
-  MindmapPresentationController? _mindmapPresentation;
-  String? _presentationPageId;
   AudioNoteController? _audioNotes;
   bool _audioBarOpen = false;
   EditorController get controller => widget.controller;
@@ -346,9 +341,6 @@ class EditorScreenState extends State<EditorScreen>
       _noteSearchDebounce?.cancel();
       _noteSearchController.clear();
       _minimapVisible = false;
-      _mindmapPresentation?.dispose();
-      _mindmapPresentation = null;
-      _presentationPageId = null;
       _epubReflowActive = false;
       _focusMode = false;
       _hasToggledReaderMode = false;
@@ -396,8 +388,6 @@ class EditorScreenState extends State<EditorScreen>
     _noteSearchDebounce?.cancel();
     _noteSearchController.dispose();
     _noteSearchFocus.dispose();
-    _mindmapPresentation?.dispose();
-    _mindmapPresentation = null;
     _detachAudioListener(controller);
     controller.onElementCommitted = null;
     if (!controller.isDisposed) controller.setAudioDimmedElementIds(const {});
@@ -438,10 +428,6 @@ class EditorScreenState extends State<EditorScreen>
     }
     if (_epubReflowActive) {
       setState(() => _epubReflowActive = false);
-      return true;
-    }
-    if (_mindmapPresentation != null) {
-      _exitMindmapPresentation();
       return true;
     }
     if (_focusMode) {
@@ -554,44 +540,22 @@ class EditorScreenState extends State<EditorScreen>
             ),
           );
         }
-        if (_mindmapPresentation != null &&
-            (page.id != _presentationPageId || !controller.meta.isInfinite)) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && _mindmapPresentation != null) {
-              _exitMindmapPresentation();
-            }
-          });
-        }
         final actions = _actions();
-        final presenting = _mindmapPresentation != null;
         final canEditShortcuts =
-            !presenting &&
             !controller.readOnly &&
             !controller.readerMode &&
             !_readerScrollActive;
         // Never bind bare single-letter / Backspace / Delete / clipboard
         // shortcuts in CallbackShortcuts while a TextField overlay
-        // (NoteSearchBar, inline card editor, docked nav filter) or Mindmap
-        // Presentation Mode is active, because CallbackShortcuts always
-        // swallows matching keys even when the callback returns early!
+        // (NoteSearchBar, inline card editor, docked nav filter) is active,
+        // because CallbackShortcuts always swallows matching keys even when
+        // the callback returns early!
         final allowCanvasKeyShortcuts =
-            !presenting &&
             !_noteSearchOpen &&
             !controller.isInlineEditing &&
             !(_effectiveNavPanelOpen() &&
                 _navPanelTab == DocumentNavTab.outline);
         final shortcuts = <ShortcutActivator, VoidCallback>{
-          if (presenting) ...{
-            const SingleActivator(LogicalKeyboardKey.arrowLeft): () {
-              if (!_isTextInputFocused) _presentationPrev();
-            },
-            const SingleActivator(LogicalKeyboardKey.arrowRight): () {
-              if (!_isTextInputFocused) _presentationRevealOrNext();
-            },
-            const SingleActivator(LogicalKeyboardKey.space, includeRepeats: false): () {
-              if (!_isTextInputFocused) _presentationRevealOrNext();
-            },
-          },
           if (allowCanvasKeyShortcuts) ...{
             const SingleActivator(LogicalKeyboardKey.keyZ, control: true): () {
               if (canEditShortcuts && !_isTextInputFocused) controller.undo();
@@ -759,33 +723,10 @@ class EditorScreenState extends State<EditorScreen>
           const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false):
               _handleEscape,
           const SingleActivator(
-            LogicalKeyboardKey.keyL,
-            control: true,
-            shift: true,
-            includeRepeats: false,
-          ): () {
-            if (_isTextInputFocused) return;
-            if (canEditShortcuts && controller.meta.isInfinite) {
-              _relayoutMindmapTree();
-            }
-          },
-          const SingleActivator(
-            LogicalKeyboardKey.keyL,
-            meta: true,
-            shift: true,
-            includeRepeats: false,
-          ): () {
-            if (_isTextInputFocused) return;
-            if (canEditShortcuts && controller.meta.isInfinite) {
-              _relayoutMindmapTree();
-            }
-          },
-          const SingleActivator(
             LogicalKeyboardKey.keyF,
             control: true,
             includeRepeats: false,
           ): () {
-            if (presenting) return;
             if (controller.meta.isBook) {
               unawaited(_openSearch());
             } else {
@@ -797,7 +738,6 @@ class EditorScreenState extends State<EditorScreen>
             meta: true,
             includeRepeats: false,
           ): () {
-            if (presenting) return;
             if (controller.meta.isBook) {
               unawaited(_openSearch());
             } else {
@@ -817,8 +757,6 @@ class EditorScreenState extends State<EditorScreen>
   double _lastLayoutWidth = 0;
 
   bool _clippingRegion = false;
-
-  bool _synthesizingMindmap = false;
 
   // ---------------------------------------------------------------------------
   // Navigation / metadata

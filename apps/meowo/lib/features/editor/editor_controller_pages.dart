@@ -8,7 +8,6 @@ extension _EditorControllerPages on EditorController {
     if (scribblePoints.length < 2 || !_requireWritable()) return 0;
     final page = _page;
     if (page == null) return 0;
-    final hidden = hiddenMindmapElementIds;
     final scribbleBounds = boundsOfPoints(scribblePoints).inflate(
       extraRadius + 16.0,
     );
@@ -17,11 +16,10 @@ extension _EditorControllerPages on EditorController {
       if (!layer.visible || layer.locked) continue;
       for (final el in layer.elements) {
         if (el is! StrokeElement) continue;
-        // Never break Mindmap connector edges or Study Tape occlusion strips
+        // Never break connector edges or Study Tape occlusion strips
         // by scribbling near cards or masked answers.
         if (el.fromElementId != null || el.toElementId != null) continue;
         if (!el.highlighter && el.brush == BrushKind.tape) continue;
-        if (hidden.contains(el.id)) continue;
         if (!el.visualBounds.overlaps(scribbleBounds)) continue;
         final hitRadius = extraRadius + el.width * 0.5;
         var hit = false;
@@ -82,15 +80,6 @@ extension _EditorControllerPages on EditorController {
       label: 'card_tint',
     );
     return replacements.length;
-  }
-
-  void _pruneFoldedMindmapRoots(PageModel after) {
-    if (_foldedMindmapRoots.isEmpty) return;
-    final g = MindmapGraph.fromPage(after);
-    _foldedMindmapRoots.removeWhere(
-      (id) => !(g.childrenById[id]?.isNotEmpty ?? false),
-    );
-    _invalidateMindmapFoldCache();
   }
 
   bool _tryToggleTapeAtImpl(ui.Offset pagePoint, {PageModel? targetPage}) {
@@ -197,9 +186,7 @@ extension _EditorControllerPages on EditorController {
     // If the top undo entry is our just-created card, unwind it cleanly so
     // cancelling leaves zero ghost card, zero dangling arrow, and clean Undo!
     if (_undoStack.isNotEmpty &&
-        (_undoStack.last.label == 'mindmap_add_child' ||
-            _undoStack.last.label == 'mindmap_add_sibling' ||
-            _undoStack.last.label == 'quick_canvas_card')) {
+        _undoStack.last.label == 'quick_canvas_card') {
       final entry = _undoStack.removeLast();
       entry.undo();
       _selectedIds.remove(id);
@@ -519,8 +506,6 @@ extension _EditorControllerPages on EditorController {
       _activeLayerId = model.layers.isEmpty ? null : model.layers.first.id;
     }
     _selectedIds.clear();
-    _foldedMindmapRoots.clear();
-    _invalidateMindmapFoldCache();
     _ephemeralNewCardId = null;
     _ephemeralNewConnectorId = null;
     _clearTextSelectionState();

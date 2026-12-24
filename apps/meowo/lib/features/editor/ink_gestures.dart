@@ -10,15 +10,12 @@ enum CanvasInteractionPolicy {
   annotate,
 
   /// Book reading mode (edge taps, swipes, text selection, chrome toggle).
-  reader,
-
-  /// Mindmap Active-Recall Presentation Mode (strictly pan & pinch only).
-  presentation;
+  reader;
 
   bool get allowsInkMutation => this == CanvasInteractionPolicy.annotate;
   bool get allowsMultiFingerUndo => this == CanvasInteractionPolicy.annotate;
   bool get allowsStylusHover => this == CanvasInteractionPolicy.annotate;
-  bool get allowsCanvasOverlays => this != CanvasInteractionPolicy.presentation;
+  bool get allowsCanvasOverlays => true;
 }
 
 /// Result returned when a completed pen stroke is recognized as an intentional

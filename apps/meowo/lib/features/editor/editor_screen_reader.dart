@@ -2,10 +2,6 @@ part of 'editor_screen.dart';
 
 extension _EditorScreenReader on EditorScreenState {
   void _handleEscape() {
-    if (_mindmapPresentation != null) {
-      _exitMindmapPresentation();
-      return;
-    }
     if (_focusMode) {
       _setState(() => _focusMode = false);
       return;
@@ -573,15 +569,6 @@ extension _EditorScreenReader on EditorScreenState {
       },
       onOpenDocument: (docId) =>
           unawaited(_openBacklinkDocument(docId, popModal: true)),
-      onSynthesizeMindmap:
-          ({
-            required List<MindmapExcerptInput> excerpts,
-            required bool populatedChaptersOnly,
-          }) => _synthesizeBookMindmap(
-            excerpts: excerpts,
-            populatedChaptersOnly: populatedChaptersOnly,
-            popModal: true,
-          ),
     );
     if (selected == null || !mounted) return;
     await _navigateToPage(selected);
@@ -623,54 +610,6 @@ extension _EditorScreenReader on EditorScreenState {
     }
     _rememberNavTab(DocumentNavTab.outline);
     await _showNavSideSheet(DocumentNavTab.outline);
-  }
-
-  Future<void> _synthesizeBookMindmap({
-    required List<MindmapExcerptInput> excerpts,
-    required bool populatedChaptersOnly,
-    bool popModal = false,
-  }) async {
-    final activeController = controller;
-    if (_synthesizingMindmap ||
-        activeController.isDisposed ||
-        activeController.readOnly ||
-        !activeController.meta.isBook) {
-      return;
-    }
-    _synthesizingMindmap = true;
-    try {
-      if (popModal) {
-        Navigator.of(context, rootNavigator: true).maybePop();
-      }
-      final l10n = context.l10n;
-      final viewportWidth = MediaQuery.sizeOf(context).width;
-      final res = await widget.workspace.synthesizeBookMindmap(
-        bookController: activeController,
-        excerpts: excerpts,
-        populatedChaptersOnly: populatedChaptersOnly,
-        viewportWidth: viewportWidth,
-        boardSuffix: l10n.studyBoardSuffix,
-        untitledFallback: l10n.untitled,
-        pageGroupLabel: l10n.synthesizeMindmapPagesGroup,
-      );
-      if (res == null || !mounted) return;
-      if (res.openedInSplit && _effectiveNavPanelOpen()) {
-        _setState(() {
-          _navPanelUserToggled = true;
-          _navPanelOpen = false;
-        });
-      }
-      _showSnack(
-        res.cardsAdded > 0
-            ? l10n.synthesizeMindmapAdded(res.cardsAdded)
-            : l10n.synthesizeMindmapUpToDate,
-      );
-    } catch (e) {
-      if (!mounted) return;
-      _showSnack(describeError(context.l10n, e));
-    } finally {
-      _synthesizingMindmap = false;
-    }
   }
 
   Future<void> _openPageText() async {
@@ -771,10 +710,6 @@ extension _EditorScreenReader on EditorScreenState {
     const scrollStep = 120.0;
     switch (event.logicalKey) {
       case LogicalKeyboardKey.arrowLeft:
-        if (_mindmapPresentation != null) {
-          if (event is KeyDownEvent) _presentationPrev();
-          return KeyEventResult.handled;
-        }
         if (spreadView != null) {
           if (event is KeyDownEvent) spreadView.stepPrev();
           return KeyEventResult.handled;
@@ -783,10 +718,6 @@ extension _EditorScreenReader on EditorScreenState {
         canvas!.panByScreen(const Offset(panStep, 0));
         return KeyEventResult.handled;
       case LogicalKeyboardKey.arrowRight:
-        if (_mindmapPresentation != null) {
-          if (event is KeyDownEvent) _presentationRevealOrNext();
-          return KeyEventResult.handled;
-        }
         if (spreadView != null) {
           if (event is KeyDownEvent) spreadView.stepNext();
           return KeyEventResult.handled;
@@ -826,48 +757,7 @@ extension _EditorScreenReader on EditorScreenState {
         }
         unawaited(_turnPageWithFeedback(-1));
         return KeyEventResult.handled;
-      case LogicalKeyboardKey.tab:
-        if (event is KeyDownEvent &&
-            node.hasPrimaryFocus &&
-            !_isTextInputFocused &&
-            !controller.readOnly &&
-            !controller.readerMode &&
-            !controller.isInlineEditing &&
-            controller.meta.isInfinite &&
-            controller.singleSelectedElement != null &&
-            !HardwareKeyboard.instance.isShiftPressed &&
-            !HardwareKeyboard.instance.isControlPressed &&
-            !HardwareKeyboard.instance.isMetaPressed &&
-            !HardwareKeyboard.instance.isAltPressed) {
-          if (controller.addMindmapChildCard() != null) {
-            return KeyEventResult.handled;
-          }
-        }
-        return KeyEventResult.ignored;
-      case LogicalKeyboardKey.enter:
-      case LogicalKeyboardKey.numpadEnter:
-        if (event is KeyDownEvent &&
-            node.hasPrimaryFocus &&
-            !_isTextInputFocused &&
-            !controller.readOnly &&
-            !controller.readerMode &&
-            !controller.isInlineEditing &&
-            controller.meta.isInfinite &&
-            controller.singleSelectedElement != null &&
-            !HardwareKeyboard.instance.isShiftPressed &&
-            !HardwareKeyboard.instance.isControlPressed &&
-            !HardwareKeyboard.instance.isMetaPressed &&
-            !HardwareKeyboard.instance.isAltPressed) {
-          if (controller.addMindmapSiblingCard() != null) {
-            return KeyEventResult.handled;
-          }
-        }
-        return KeyEventResult.ignored;
       case LogicalKeyboardKey.space:
-        if (_mindmapPresentation != null) {
-          if (event is KeyDownEvent) _presentationRevealOrNext();
-          return KeyEventResult.handled;
-        }
         if (!controller.readerMode || controller.kind == DocumentKind.infinite) {
           return KeyEventResult.ignored;
         }

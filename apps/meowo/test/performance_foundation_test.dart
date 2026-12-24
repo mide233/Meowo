@@ -111,7 +111,6 @@ class _ScrollPerfRepository extends MeowoRepository {
         isNotePage: summary.isNotePage,
         sourceIndex: summary.sourceIndex,
         sourceAssetId: null,
-        body: null,
         layers: [
           PageLayer(
             id: '${summary.id}-layer',
@@ -1729,7 +1728,6 @@ void main() {
           isNotePage: false,
           sourceIndex: i,
           sourceAssetId: null,
-          hasBody: false,
         ),
     ];
     final meta = DocumentMeta(

@@ -889,88 +889,7 @@
       }
     }
   },
-  "synthesizeMindmap": "Synthesize Mindmap",
-  "synthesizeMindmapTitle": "Book-to-Mindmap Studio",
-  "synthesizeMindmapSummary": "Build an interactive Mindmap on your Study Board from {chapters} chapter(s) and {excerpts} highlight/note(s).",
-  "@synthesizeMindmapSummary": {
-    "placeholders": {
-      "chapters": {
-        "type": "int"
-      },
-      "excerpts": {
-        "type": "int"
-      }
-    }
-  },
-  "synthesizeMindmapPopulatedOnly": "Populated chapters only",
-  "synthesizeMindmapPopulatedOnlyHint": "Skip chapters without highlights or notes",
-  "synthesizeMindmapAdded": "Synced {nodes} mindmap node(s) to Study Board",
-  "@synthesizeMindmapAdded": {
-    "placeholders": {
-      "nodes": {
-        "type": "int"
-      }
-    }
-  },
-  "synthesizeMindmapUpToDate": "Study Board mindmap is already up to date",
-  "synthesizeMindmapPagesGroup": "Pages {start}–{end}",
-  "@synthesizeMindmapPagesGroup": {
-    "placeholders": {
-      "start": {
-        "type": "int"
-      },
-      "end": {
-        "type": "int"
-      }
-    }
-  },
-  "synthesizeMindmapPageGroupedSummary": "Group {excerpts} highlight/note(s) by page range into an interactive Mindmap on your Study Board.",
-  "@synthesizeMindmapPageGroupedSummary": {
-    "placeholders": {
-      "excerpts": {
-        "type": "int"
-      }
-    }
-  },
-  "synthesizeMindmapEmptyNotice": "No chapters or text highlights/notes were found to map yet. Add a text highlight or margin note first.",
   "errorLayerLocked": "All layers on the Study Board are locked or hidden.",
-  "mindmapAddChild": "Add child card",
-  "mindmapAddSibling": "Add sibling card",
-  "mindmapSelectBranch": "Select branch",
-  "mindmapRelayoutTree": "Re-layout mindmap",
-  "mindmapRelayoutDone": "Re-laid out {count} mindmap node(s)",
-  "@mindmapRelayoutDone": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "mindmapCollapseBranch": "Collapse branch ({count})",
-  "@mindmapCollapseBranch": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "mindmapExpandBranch": "Expand branch ({count})",
-  "@mindmapExpandBranch": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "mindmapExpandAll": "Expand all branches",
-  "mindmapBranchSelected": "Selected {count} node(s) in branch",
-  "@mindmapBranchSelected": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "cardTintAction": "Card tint",
   "cardTintNone": "Transparent",
   "cardTintPaper": "Paper card",
@@ -985,12 +904,6 @@
   "todoFromNotesEmpty": "No checklist tasks in notes or memos",
   "todoFromNotesEmptyBody": "Write - [ ] tasks on any Note, Study Board card, or Memo and they appear here with 2-way sync.",
   "todoJumpToSource": "Open source",
-  "mindmapPresent": "Present & Active Recall",
-  "mindmapRecallMode": "Active-recall veil (Feynman mode)",
-  "mindmapTapToRecall": "Tap to recall",
-  "mindmapRevealCard": "Reveal",
-  "mindmapPrevStep": "Previous step",
-  "mindmapNextStep": "Next",
   "shapeDoubleArrow": "Double arrow",
   "shapeRoundedRect": "Rounded rectangle",
   "shapeDiamond": "Diamond",

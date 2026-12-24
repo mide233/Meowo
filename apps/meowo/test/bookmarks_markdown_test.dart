@@ -11,7 +11,6 @@ PageSummary _page(String id, int index, {bool note = false}) => PageSummary(
   isNotePage: note,
   sourceIndex: note ? null : index,
   sourceAssetId: null,
-  hasBody: false,
 );
 
 void main() {

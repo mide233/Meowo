@@ -269,7 +269,7 @@ void main() {
   });
 
   group('Sprint 30 Pro Ink Studio 2.0 — Controller & UI Integration', () {
-    test('scribbleEraseIntersectingStrokes erases hit ink atomically, protects Mindmap connectors, and Undo restores', () async {
+    test('scribbleEraseIntersectingStrokes erases hit ink atomically, protects connectors, and Undo restores', () async {
       final harness = await createHarness();
       addTearDown(() async => harness.dispose());
 
@@ -282,17 +282,25 @@ void main() {
       await harness.workspace.openDocument(doc.document.id);
       final ctrl = harness.workspace.activeTab!;
 
-      // Create a Mindmap parent + child (with connector edge) and 2 freehand strokes!
+      // Create two connected cards (with connector edge) and 2 freehand strokes!
       final root = ctrl.addQuickCanvasCard(
         const Offset(10, 10),
         initialMarkdown: 'Root',
         startInlineEdit: false,
       )!;
-      ctrl.addMindmapChildCard(
-        parentId: root.id,
+      final child = ctrl.addQuickCanvasCard(
+        const Offset(320, 10),
         initialMarkdown: 'Child',
         startInlineEdit: false,
-      );
+      )!;
+      ctrl.selectByPolygon([
+        const Offset(0, 0),
+        const Offset(700, 0),
+        const Offset(700, 120),
+        const Offset(0, 120),
+      ], true);
+      expect(ctrl.selectedIds.containsAll([root.id, child.id]), isTrue);
+      expect(ctrl.connectSelectedCards(), greaterThanOrEqualTo(1));
       ctrl.addStroke(
         const [Offset(110, 110), Offset(180, 110)],
         const [0.6, 0.6],
@@ -324,8 +332,13 @@ void main() {
       final erased = ctrl.scribbleEraseIntersectingStrokes(_horizontalScribble());
       expect(erased, 2);
       expect(ctrl.page!.layers.first.elements.length, beforeCount - 2);
-      // Mindmap connector AND Study Tape strip are completely untouched!
-      expect(ctrl.pageHasMindmapConnectors, isTrue);
+      // Connector AND Study Tape strip are completely untouched!
+      expect(
+        ctrl.page!.layers.first.elements.any(
+          (e) => e is StrokeElement && e.isConnector,
+        ),
+        isTrue,
+      );
       expect(ctrl.pageHasTapeStrokes, isTrue);
 
       // Single Undo restores both strokes instantaneously!

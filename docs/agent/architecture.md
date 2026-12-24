@@ -42,7 +42,7 @@ flowchart TB
 | `core/` | FFI 封装 `meowo_core.dart`、`errors.dart`、`ids.dart`、强类型模型（`models.dart`、`reader_models.dart`、`study_models.dart`、`todo_memo_models.dart`）与偏好模型 |
 | `data/` | `repository.dart`（唯一数据门面与边界解析）、`db_worker.dart`、`render_worker.dart`、`save_batch.dart`（增量批次与 `diffPage`）、`packed_codec.dart`（`MPK1`）、`export_models.dart`、`library_recovery.dart` |
 | `features/library/` | `library_screen.dart`、`cover_studio.dart`、`document_cover_cache.dart`、`workspace_health_dialog.dart` |
-| `features/editor/` | `editor_controller.dart`、`editor_screen.dart`、`canvas_view.dart`、`page_painter.dart`、笔迹算法（`ink_geometry`/`smoother`/`ribbon`/`gestures`/`tool_nibs`）、阅读器（`book_raster`、`reader_scroll_view`、`reader_spread_view`、`epub_reflow_view`、`reader_text_selection`）、`pdf_export_job.dart`、`audio_notes.dart` 及双链/反链/导图/学习板面板 |
+| `features/editor/` | `editor_controller.dart`、`editor_screen.dart`、`canvas_view.dart`、`page_painter.dart`、笔迹算法（`ink_geometry`/`smoother`/`ribbon`/`gestures`/`tool_nibs`）、阅读器（`book_raster`、`reader_scroll_view`、`reader_spread_view`、`epub_reflow_view`、`reader_text_selection`）、`pdf_export_job.dart`、`audio_notes.dart` 及双链/反链/学习板面板 |
 | `features/todo/` | `todo_controller.dart`、`todo_screen.dart`、`embedded_task_harvester.dart` |
 | `features/memo/` | `memo_controller.dart`、`memo_screen.dart`、`memo_detail_screen.dart`、`memo_sketch_sheet.dart` |
 | `features/settings/` | 当前为空目录；设置弹窗聚合在 `ui/home_chrome.dart` 等顶层界面中 |

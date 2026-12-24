@@ -352,21 +352,6 @@ bool _sameElement(CanvasElement a, CanvasElement b) {
   }
 }
 
-bool _sameBody(BodyText? a, BodyText? b) {
-  if (identical(a, b)) return true;
-  if (a == null || b == null) return false;
-  return a.markdown == b.markdown &&
-      a.fontSize == b.fontSize &&
-      a.lineHeight == b.lineHeight &&
-      a.color == b.color &&
-      a.align == b.align &&
-      a.opacity == b.opacity &&
-      a.x == b.x &&
-      a.y == b.y &&
-      a.w == b.w &&
-      a.h == b.h;
-}
-
 int _elementWeight(CanvasElement element) {
   if (element is StrokeElement) {
     return 64 + element.points.length * 48;
@@ -390,8 +375,7 @@ SaveBatch diffPage(PageModel before, PageModel after) {
       before.sourceAssetId == after.sourceAssetId &&
       before.margins == after.margins &&
       before.title == after.title;
-  final bodySame = _sameBody(before.body, after.body);
-  if (!pageHeaderSame || !bodySame) batch.upsertPage(after);
+  if (!pageHeaderSame) batch.upsertPage(after);
 
   // Fast path for the 99% ink-writing case: a single newly appended element
   // at the tail of one layer with all other layers and prefix elements shared
@@ -538,11 +522,6 @@ int estimateDiffWeight(PageModel before, PageModel after) {
     if (!afterById.containsKey(entry.key)) {
       total += _elementWeight(entry.value);
     }
-  }
-  if (!_sameBody(before.body, after.body)) {
-    final beforeText = before.body?.markdown.length ?? 0;
-    final afterText = after.body?.markdown.length ?? 0;
-    total += 512 + (beforeText + afterText) * 2;
   }
   if (before.title != after.title) {
     total += 128 + (before.title.length + after.title.length) * 2;

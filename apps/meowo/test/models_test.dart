@@ -17,7 +17,6 @@ PageModel emptyPage({String id = 'page-1', PageBackground background = PageBackg
     isNotePage: false,
     sourceIndex: null,
     sourceAssetId: null,
-    body: null,
     layers: [
       PageLayer(
         id: 'layer-1',
@@ -101,7 +100,6 @@ void main() {
         isNotePage: true,
         sourceIndex: null,
         sourceAssetId: null,
-        body: const BodyText(markdown: '# Hello', w: 204, h: 304),
         textContent: '# Extracted text',
         layers: [
           PageLayer(
@@ -164,7 +162,6 @@ void main() {
         'isNotePage': page.isNotePage,
         'sourceIndex': null,
         'sourceAssetId': null,
-        'body': page.body!.toJson(),
         'textContent': page.textContent,
         'layers': [
           {
@@ -173,7 +170,6 @@ void main() {
           },
         ],
       });
-      expect(restored.body?.markdown, '# Hello');
       expect(restored.layers.single.elements.length, 4);
       expect(restored.layers.single.elements[0], isA<StrokeElement>());
       final stroke = restored.layers.single.elements[0] as StrokeElement;
@@ -205,7 +201,6 @@ void main() {
         'isNotePage': false,
         'sourceIndex': null,
         'sourceAssetId': null,
-        'hasBody': false,
       });
       expect(summary.annotationCount, 0);
       expect(summary.copyWith(annotationCount: 3).annotationCount, 3);
@@ -215,7 +210,7 @@ void main() {
         'annotationCount': 9,
       });
       expect(parsed.annotationCount, 9);
-      expect(parsed.copyWith(hasBody: true).annotationCount, 9);
+      expect(parsed.copyWith(title: 'Sheet').annotationCount, 9);
     });
   });
 
@@ -527,7 +522,6 @@ void main() {
             isNotePage: false,
             sourceIndex: null,
             sourceAssetId: null,
-            hasBody: false,
           ),
       ];
       final small = estimatePdfExport(
@@ -559,7 +553,7 @@ void main() {
         points: const [StrokePoint(Offset(0, 0)), StrokePoint(Offset(10, 0))],
       );
       final after1 = before.copyWith(
-        body: const BodyText(markdown: 'body'),
+        title: 'Updated',
         layers: [before.layers.first.copyWith(elements: [stroke])],
       );
       final batch1 = diffPage(before, after1);

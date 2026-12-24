@@ -24,7 +24,7 @@ TEST(DocumentStore, SavesElementBatchAndUpdatesMetadata) {
   EXPECT_EQ(page["layers"][0]["name"], "");
   EXPECT_EQ(page["layers"][0]["visible"], true);
   EXPECT_EQ(page["layers"][0]["locked"], false);
-  EXPECT_EQ(page["body"], nullptr);
+  EXPECT_FALSE(page.contains("body"));
 
   const json stroke{{"id", "stroke-1"}, {"type", "stroke"}, {"color", "#112233"},
                     {"width", 3.5}, {"opacity", 0.9}, {"highlighter", false},
@@ -148,7 +148,7 @@ TEST(DocumentStore, EnforcesPagedAndInfinitePageRules) {
     extra.push_back(json{{"id", "page-" + std::to_string(i)}, {"index", i},
                          {"width", 300.0}, {"height", 400.0}, {"background", "blank"},
                          {"isNotePage", false}, {"sourceIndex", nullptr},
-                         {"sourceAssetId", nullptr}, {"body", nullptr}});
+                         {"sourceAssetId", nullptr}});
   }
   EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", id},
                                {"upsertPages", extra}}),
@@ -170,7 +170,7 @@ TEST(DocumentStore, EnforcesPagedAndInfinitePageRules) {
              {"upsertPages", json::array({json{
                   {"id", "second"}, {"index", 1}, {"width", 595.0},
                   {"height", 842.0}, {"background", "grid"},
-                  {"isNotePage", false}, {"body", nullptr}}})},
+                  {"isNotePage", false}}})},
              {"upsertLayers", json::array({json{
                   {"id", "second-layer"}, {"pageId", "second"}, {"index", 0},
                   {"name", ""}, {"visible", true}, {"locked", false},
@@ -224,22 +224,28 @@ TEST(DocumentStore, RejectsMalformedRequestsAndUnknownDocuments) {
   EXPECT_CORE_ERROR(core.call({{"op", "no_such_operation"}}), "unknown_op");
 }
 
-TEST(DocumentStore, BodyTextCanBeEditedOnNoteAndPagedPages) {
+TEST(DocumentStore, TextElementCanBeEditedAndSearchedOnPagedPages) {
   TempDir temp;
   Core core(temp.path);
   const json created = create_paged(core);
   const std::string id = created["document"]["id"];
   const json page = core.call({{"op", "get_page"}, {"documentId", id},
                                {"pageId", created["pages"][0]["id"]}});
-  json page_write{{"id", page["id"]}, {"index", 0}, {"width", page["width"]},
-                  {"height", page["height"]}, {"background", page["background"]},
-                  {"isNotePage", false}, {"sourceIndex", nullptr},
-                  {"sourceAssetId", nullptr},
-                  {"body", {{"type", "text"}, {"markdown", "正文内容"}}}};
+  const std::string layer = page["layers"][0]["id"];
+  const json el{{"id", "txt-body"},
+                {"layerId", layer},
+                {"index", 0},
+                {"data", {{"id", "txt-body"},
+                          {"type", "text"},
+                          {"x", 40.0},
+                          {"y", 40.0},
+                          {"w", 300.0},
+                          {"h", 80.0},
+                          {"markdown", "正文内容"}}}};
   core.call({{"op", "save_document"}, {"documentId", id},
-             {"upsertPages", json::array({page_write})}});
+             {"upsertElements", json::array({el})}});
   const json loaded = core.call({{"op", "get_page"}, {"documentId", id}, {"pageId", page["id"]}});
-  EXPECT_EQ(loaded["body"]["markdown"], "正文内容");
+  EXPECT_EQ(loaded["layers"][0]["elements"][0]["markdown"], "正文内容");
   EXPECT_EQ(core.call({{"op", "search"}, {"query", "正文内容"}})["items"].size(), 1u);
 }
 
@@ -273,17 +279,6 @@ TEST(DocumentStore, RejectsCorruptSchemaMetadataAndRowCounts) {
     const std::string id = created["document"]["id"];
     exec_workspace_sql(temp.path, "UPDATE documents SET brushes_json='{bad';");
     EXPECT_CORE_ERROR(core.call({{"op", "open_document"}, {"id", id}}),
-                      "invalid_document_format");
-  }
-  {
-    TempDir temp;
-    Core core(temp.path);
-    const json created = create_paged(core);
-    const std::string id = created["document"]["id"];
-    const std::string page_id = created["pages"][0]["id"];
-    exec_workspace_sql(temp.path, "UPDATE pages SET body_style_json='{bad';");
-    EXPECT_CORE_ERROR(core.call({{"op", "get_page"}, {"documentId", id},
-                                 {"pageId", page_id}}),
                       "invalid_document_format");
   }
   {
@@ -393,28 +388,22 @@ TEST(DocumentStore, RejectsMissingOrderIdsAndInvalidTypedBatchesAtomically) {
   const json note_page{{"id", "paged-note"}, {"index", 1}, {"width", 300.0},
                        {"height", 400.0}, {"background", "blank"},
                        {"isNotePage", true}, {"sourceIndex", nullptr},
-                       {"sourceAssetId", nullptr}, {"body", nullptr}};
+                       {"sourceAssetId", nullptr}};
   EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", id},
                                {"upsertPages", json::array({note_page})}}),
                     "invalid_structure");
   const json huge_page{{"id", "paged-huge"}, {"index", 1}, {"width", 1e308},
                        {"height", 400.0}, {"background", "blank"},
                        {"isNotePage", false}, {"sourceIndex", nullptr},
-                       {"sourceAssetId", nullptr}, {"body", nullptr}};
+                       {"sourceAssetId", nullptr}};
   EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", id},
                                {"upsertPages", json::array({huge_page})}}),
                     "bad_request");
   const json float_index_page{{"id", "paged-float"}, {"index", 0.5}, {"width", 300.0},
                               {"height", 400.0}, {"background", "blank"},
-                              {"isNotePage", false}, {"body", nullptr}};
+                              {"isNotePage", false}};
   EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", id},
                                {"upsertPages", json::array({float_index_page})}}),
-                    "bad_request");
-  const json missing_markdown_body{{"id", page_id}, {"index", 0}, {"width", 595.0},
-                                   {"height", 842.0}, {"background", "blank"},
-                                   {"isNotePage", false}, {"body", json::object()}};
-  EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", id},
-                               {"upsertPages", json::array({missing_markdown_body})}}),
                     "bad_request");
   const json after = core.call({{"op", "get_page"}, {"documentId", id}, {"pageId", page_id}});
   EXPECT_EQ(after["layers"].size(), 1u);
@@ -664,7 +653,7 @@ TEST(DocumentStore, InfiniteSheetTitleRoundTripsAndMigratesLegacyV4) {
       "PRAGMA foreign_keys=OFF;"
       "CREATE TABLE pages_old AS SELECT id, document_id, sort_key, page_index, "
       "width, height, background, is_note_page, source_index, margin_json, "
-      "body_markdown, body_style_json, updated_at, hlc, local_seq, deleted_at "
+      "updated_at, hlc, local_seq, deleted_at "
       "FROM pages;"
       "DROP TABLE pages;"
       "CREATE TABLE pages ("
@@ -672,7 +661,6 @@ TEST(DocumentStore, InfiniteSheetTitleRoundTripsAndMigratesLegacyV4) {
       "page_index INTEGER NOT NULL, width REAL NOT NULL, height REAL NOT NULL, "
       "background TEXT NOT NULL DEFAULT 'blank', is_note_page INTEGER NOT NULL DEFAULT 0, "
       "source_index INTEGER, margin_json TEXT NOT NULL DEFAULT '{}', "
-      "body_markdown TEXT NOT NULL DEFAULT '', body_style_json TEXT NOT NULL DEFAULT '{}', "
       "updated_at INTEGER NOT NULL, hlc TEXT NOT NULL, local_seq INTEGER NOT NULL DEFAULT 0, "
       "deleted_at INTEGER);"
       "INSERT INTO pages SELECT * FROM pages_old;"

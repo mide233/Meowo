@@ -36,7 +36,11 @@ void main() {
     final md = await workspace.importFile(kind: ImportKind.markdown, path: markdown.path);
     expect(md.pages, 1);
     expect(workspace.activeTab?.documentId, md.id);
-    expect(workspace.activeTab!.page!.body?.markdown, contains('Some body text'));
+    expect(
+      (workspace.activeTab!.page!.layers.first.elements.first as TextElement)
+          .markdown,
+      contains('Some body text'),
+    );
     expect(File(progressPath).existsSync(), isFalse);
   });
 

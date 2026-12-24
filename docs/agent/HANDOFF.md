@@ -1,12 +1,12 @@
 # HANDOFF — 当前状态与交接
 
-最后更新：2026-12-23 · 版本 `1.0.0-alpha.26` · 分支 `dev-agent`（**未 push**）
+最后更新：2026-12-24 · 版本 `1.0.0-alpha.26` · 分支 `refactor/lean-modular`（**未 push**）
 
 ## 1. 状态一览
 
 | 项 | 状态 |
 |---|---|
-| 存储 | Storage vNext：单 `workspace.sqlite`（schema v4）+ `blobs/` + ZIP vault；v4 干净起点，不兼容旧库 |
+| 存储 | Storage vNext：单 `workspace.sqlite`（schema v4）+ `blobs/` + ZIP vault；页面正文列已移除，不兼容旧库 |
 | 平台 | Android arm64（主力）、Linux x64；Windows 工程就绪但未在真实 Windows 验证 |
 | 门禁 | C++ GTest **151/151**；`flutter analyze` 无问题；Flutter **735/735**；arm64 Release APK **34.2 MB** |
 | 设备 | Pixel 3 XL（Android 15）为自动化调试设备；用户平板/手机仅人工查看 |

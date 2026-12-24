@@ -7,6 +7,8 @@ extension _CanvasViewGestures on CanvasViewState {
     _textSelectCreatedSelection = false;
     _textHandleIndex = -1;
     _textSelectStart = null;
+    _textHandleGrabOffset = Offset.zero;
+    if (!controller.isDisposed) controller.endSelectionHandleDrag();
   }
 
   void _resetRulerGesture({bool clearStroke = true}) {
@@ -190,17 +192,6 @@ extension _CanvasViewGestures on CanvasViewState {
       }
       return;
     }
-    // Presentation Mode enforces strict pan/pinch isolation: no ink, erasing,
-    // shapes, card moves, checkbox mutations, ruler drags, or double-tap edits.
-    if (_isPresenting) {
-      _stopZoomAnimation();
-      _handPointer = event.pointer;
-      _handDownLocal = event.localPosition;
-      _handMovedEnough = false;
-      _panLast = event.localPosition;
-      _setState(() => _panning = true);
-      return;
-    }
     // Inverted stylus end acts as a temporary eraser without changing tool.
     final effectiveTool = controller.effectiveToolForPointer(event.kind);
     if (event.kind == PointerDeviceKind.invertedStylus &&
@@ -237,6 +228,8 @@ extension _CanvasViewGestures on CanvasViewState {
           _textSelectCreatedSelection = false;
           _textSelectStart = handPagePt;
           _textSelectMoved = false;
+          _textHandleGrabOffset = _computeHandleGrabOffset(handle, handPagePt);
+          controller.beginSelectionHandleDrag(isStart: handle == 0);
           return;
         }
       }
@@ -714,7 +707,7 @@ extension _CanvasViewGestures on CanvasViewState {
       _setState(() => _panning = false);
       _resetHandGesture();
       _activePointerTool = null;
-      if (wasTap && !_isPresenting && isHand) {
+      if (wasTap && isHand) {
         _handleHandTap(localPosition);
       }
       return;
@@ -918,12 +911,10 @@ extension _CanvasViewGestures on CanvasViewState {
     if (widget.onAudioSeekElementTap != null) {
       final page = controller.page;
       if (page != null) {
-        final hiddenIds = controller.hiddenMindmapElementIds;
         final hitTol = math.max(10.0, 14.0 / math.max(_lastScale, 0.25));
         for (final layer in page.layers.reversed) {
           if (!layer.visible) continue;
           for (final el in layer.elements.reversed) {
-            if (hiddenIds.isNotEmpty && hiddenIds.contains(el.id)) continue;
             if (el is StrokeElement &&
                 strokeTouches(el, pagePoint, hitTol + el.width * 0.5)) {
               if (widget.onAudioSeekElementTap!(el.id)) {
@@ -955,11 +946,9 @@ extension _CanvasViewGestures on CanvasViewState {
         if (!controller.readOnly) {
           final page = controller.page;
           if (page != null) {
-            final hiddenIds = controller.hiddenMindmapElementIds;
             for (final layer in page.layers.reversed) {
               if (!layer.visible || layer.locked) continue;
               for (final el in layer.elements.reversed) {
-                if (hiddenIds.contains(el.id)) continue;
                 if (el is TextElement &&
                     rotatedRectContains(el.bounds, el.rotation, pagePoint, inflate: 4)) {
                   unawaited(HapticFeedback.selectionClick());
@@ -1153,10 +1142,39 @@ extension _CanvasViewGestures on CanvasViewState {
     final start = controller.selectionStart;
     final end = controller.selectionEnd;
     if (start == null || end == null) return -1;
-    final threshold = 28 / math.max(_lastScale, 0.01);
-    if ((pagePoint - end).distance <= threshold) return 1;
-    if ((pagePoint - start).distance <= threshold) return 0;
-    return -1;
+    final quads = controller.selectedTextQuads;
+    final startAnchor = quads.isNotEmpty ? quads.first.ll : start;
+    final endAnchor = quads.isNotEmpty ? quads.last.lr : end;
+    final safeScale = math.max(_lastScale, 0.01);
+    final centers = readerSelectionHandleCenters(
+      startAnchor: startAnchor,
+      endAnchor: endAnchor,
+      scale: safeScale,
+    );
+    final distStart = math.min(
+      (pagePoint - centers.startCenter).distance,
+      (pagePoint - start).distance,
+    );
+    final distEnd = math.min(
+      (pagePoint - centers.endCenter).distance,
+      (pagePoint - end).distance,
+    );
+    final threshold = 34 / safeScale;
+    if (distStart > threshold && distEnd > threshold) return -1;
+    return distStart <= distEnd ? 0 : 1;
+  }
+
+  Offset _computeHandleGrabOffset(int handle, Offset pagePoint) {
+    final quads = controller.selectedTextQuads;
+    if (quads.isEmpty) return Offset.zero;
+    final safeScale = math.max(_lastScale, 0.01);
+    final quad = handle == 0 ? quads.first : quads.last;
+    final anchor = handle == 0 ? quad.ll : quad.lr;
+    if (pagePoint.dy <= anchor.dy + 2 / safeScale) return Offset.zero;
+    final dy = (quad.center.dy - pagePoint.dy)
+        .clamp(-28 / safeScale, 28 / safeScale)
+        .toDouble();
+    return Offset(0, dy);
   }
 
   void _pointerTextSelectDown(Offset point) {
@@ -1167,9 +1185,12 @@ extension _CanvasViewGestures on CanvasViewState {
       _textSelecting = true;
       _textHandleIndex = handle;
       _textSelectCreatedSelection = false;
+      _textHandleGrabOffset = _computeHandleGrabOffset(handle, point);
+      controller.beginSelectionHandleDrag(isStart: handle == 0);
       return;
     }
     _textHandleIndex = -1;
+    _textHandleGrabOffset = Offset.zero;
     final began = controller.beginTextSelection(point);
     _textSelecting = began;
     _textSelectCreatedSelection = began;
@@ -1178,7 +1199,7 @@ extension _CanvasViewGestures on CanvasViewState {
   void _pointerTextSelectMove(Offset point, Offset localPosition) {
     if (!_textSelecting) return;
     if (_textHandleIndex == 0 || _textHandleIndex == 1) {
-      controller.setSelectionHandle(start: _textHandleIndex == 0, pagePoint: point);
+      controller.updateSelectionHandleDrag(point + _textHandleGrabOffset);
       _textSelectMoved = true;
       return;
     }
@@ -1195,7 +1216,7 @@ extension _CanvasViewGestures on CanvasViewState {
       return;
     }
     if (_textHandleIndex == 0 || _textHandleIndex == 1) {
-      controller.setSelectionHandle(start: _textHandleIndex == 0, pagePoint: point);
+      controller.updateSelectionHandleDrag(point + _textHandleGrabOffset);
     } else if (!_textSelectMoved) {
       controller.selectWordAt(point);
     } else {
@@ -1271,11 +1292,10 @@ extension _CanvasViewGestures on CanvasViewState {
       final page = controller.page;
       if (page != null) {
         final selected = controller.selectedIds;
-        final hiddenIds = controller.hiddenMindmapElementIds;
         for (final layer in page.layers) {
           if (!layer.visible) continue;
           for (final el in layer.elements) {
-            if (!selected.contains(el.id) && !hiddenIds.contains(el.id)) {
+            if (!selected.contains(el.id)) {
               final b = el.visualBounds;
               if (!b.isEmpty && b.isFinite) siblings.add(b);
             }

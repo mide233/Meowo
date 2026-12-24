@@ -116,18 +116,24 @@ TEST(StorageVNext, Fts5SearchWikilinksAndReadOnlyEmbeddedTasks) {
   const std::string id_b = doc_b["document"]["id"];
   const std::string page_b = doc_b["pages"][0]["id"];
 
-  // Save Markdown body with [[Quantum Mechanics]] wikilink and checkboxes.
+  // Save text element with [[Quantum Mechanics]] wikilink and checkboxes.
+  const json full_page_b =
+      core.call({{"op", "get_page"}, {"documentId", id_b}, {"pageId", page_b}});
+  const std::string layer_b = full_page_b["layers"][0]["id"];
   core.call({{"op", "save_document"},
              {"documentId", id_b},
-             {"upsertPages",
-              json::array({{{"id", page_b},
+             {"upsertElements",
+              json::array({{{"id", "txt-study-plan"},
+                            {"layerId", layer_b},
                             {"index", 0},
-                            {"width", 595.276},
-                            {"height", 841.89},
-                            {"background", "blank"},
-                            {"isNotePage", false},
-                            {"body",
-                             {{"markdown",
+                            {"data",
+                             {{"id", "txt-study-plan"},
+                              {"type", "text"},
+                              {"x", 40.0},
+                              {"y", 40.0},
+                              {"w", 400.0},
+                              {"h", 180.0},
+                              {"markdown",
                                "Review [[Quantum Mechanics]] chapter 3.\n"
                                "- [ ] Derive Schrodinger equation\n"
                                "- [x] Read Hilbert space appendix\n"
@@ -484,22 +490,24 @@ TEST(StorageVNext, SyncEngineTwoDeviceOfflineConvergenceAndE2EE) {
       dev_a.call({{"op", "sync_pack_delta"}, {"sinceLocalSeq", 0}});
   const int64_t a_synced_seq = init_delta["toSeq"].get<int64_t>();
   dev_b.call({{"op", "sync_apply_delta"}, {"delta", init_delta}});
-  const int64_t b_synced_seq =
-      dev_b.call({{"op", "sync_status"}})["localSeq"].get<int64_t>();
 
-  // Both devices go OFFLINE and concurrently:
-  //  - Draw distinct strokes on the same page (conflict-free union!)
-  //  - Edit the same page's body_markdown with different prose (Conflict Copy!)
+  // Both devices go OFFLINE and concurrently draw distinct strokes on the same page
+  // (conflict-free union!) and edit the same memo (Conflict Copy!).
+  const json created_memo = dev_a.call(
+      {{"op", "create_memo"}, {"basicMarkdown", "Shared initial memo"}});
+  const std::string memo_id = created_memo["memo"]["id"];
+  const json memo_delta =
+      dev_a.call({{"op", "sync_pack_delta"}, {"sinceLocalSeq", a_synced_seq}});
+  const int64_t a_memo_seq = memo_delta["toSeq"].get<int64_t>();
+  dev_b.call({{"op", "sync_apply_delta"}, {"delta", memo_delta}});
+
+  const int64_t b_memo_seq =
+      dev_b.call({{"op", "sync_status"}})["localSeq"].get<int64_t>();
+  dev_a.call({{"op", "update_memo"},
+              {"id", memo_id},
+              {"basicMarkdown", "Device A offline memo edit"}});
   dev_a.call({{"op", "save_document"},
               {"documentId", doc_id},
-              {"upsertPages",
-               json::array({{{"id", page_id},
-                             {"index", 0},
-                             {"width", 595.276},
-                             {"height", 841.89},
-                             {"background", "blank"},
-                             {"isNotePage", false},
-                             {"body", {{"markdown", "Device A offline draft"}}}}})},
               {"upsertElements",
                json::array({{{"id", "stroke-from-a"},
                              {"layerId", layer_id},
@@ -513,16 +521,11 @@ TEST(StorageVNext, SyncEngineTwoDeviceOfflineConvergenceAndE2EE) {
                                {"highlighter", false},
                                {"points", {{1.0, 2.0, 0.5}, {3.0, 4.0, 0.5}}}}}}})}});
 
+  dev_b.call({{"op", "update_memo"},
+              {"id", memo_id},
+              {"basicMarkdown", "Device B offline memo edit"}});
   dev_b.call({{"op", "save_document"},
               {"documentId", doc_id},
-              {"upsertPages",
-               json::array({{{"id", page_id},
-                             {"index", 0},
-                             {"width", 595.276},
-                             {"height", 841.89},
-                             {"background", "blank"},
-                             {"isNotePage", false},
-                             {"body", {{"markdown", "Device B offline draft"}}}}})},
               {"upsertElements",
                json::array({{{"id", "stroke-from-b"},
                              {"layerId", layer_id},
@@ -539,16 +542,16 @@ TEST(StorageVNext, SyncEngineTwoDeviceOfflineConvergenceAndE2EE) {
   // Exchange deltas via MemorySyncTransport!
   meowo::MemorySyncTransport transport;
   const json delta_a =
-      dev_a.call({{"op", "sync_pack_delta"}, {"sinceLocalSeq", a_synced_seq}});
+      dev_a.call({{"op", "sync_pack_delta"}, {"sinceLocalSeq", a_memo_seq}});
   const json delta_b =
-      dev_b.call({{"op", "sync_pack_delta"}, {"sinceLocalSeq", b_synced_seq}});
+      dev_b.call({{"op", "sync_pack_delta"}, {"sinceLocalSeq", b_memo_seq}});
   const std::string da_str = delta_a.dump();
   const std::string db_str = delta_b.dump();
   transport.push_delta(meowo::SyncDeltaPacket{
-      delta_a["deviceId"], a_synced_seq, delta_a["toSeq"],
+      delta_a["deviceId"], a_memo_seq, delta_a["toSeq"],
       std::vector<uint8_t>(da_str.begin(), da_str.end())});
   transport.push_delta(meowo::SyncDeltaPacket{
-      delta_b["deviceId"], b_synced_seq, delta_b["toSeq"],
+      delta_b["deviceId"], b_memo_seq, delta_b["toSeq"],
       std::vector<uint8_t>(db_str.begin(), db_str.end())});
 
   // Device A pulls B's delta; Device B pulls A's delta.
@@ -557,7 +560,7 @@ TEST(StorageVNext, SyncEngineTwoDeviceOfflineConvergenceAndE2EE) {
   const json apply_a = dev_a.call(
       {{"op", "sync_apply_delta"},
        {"delta", json::parse(pulled_a[0].payload.begin(), pulled_a[0].payload.end())},
-       {"lastSyncedLocalSeq", a_synced_seq}});
+       {"lastSyncedLocalSeq", a_memo_seq}});
   EXPECT_EQ(apply_a["conflictCopies"], 1);
 
   const auto pulled_b = transport.pull_deltas(delta_b["deviceId"], 0);
@@ -565,20 +568,19 @@ TEST(StorageVNext, SyncEngineTwoDeviceOfflineConvergenceAndE2EE) {
   const json apply_b = dev_b.call(
       {{"op", "sync_apply_delta"},
        {"delta", json::parse(pulled_b[0].payload.begin(), pulled_b[0].payload.end())},
-       {"lastSyncedLocalSeq", b_synced_seq}});
+       {"lastSyncedLocalSeq", b_memo_seq}});
   EXPECT_EQ(apply_b["conflictCopies"], 1);
 
   // Both devices now have BOTH strokes (conflict-free union) AND preserved
-  // BOTH offline markdown edits (primary body + Conflict Copy text box)!
+  // BOTH offline memo edits (primary memo + Conflict Copy memo)!
   const json page_a =
       dev_a.call({{"op", "get_page"}, {"documentId", doc_id}, {"pageId", page_id}});
   const json page_b =
       dev_b.call({{"op", "get_page"}, {"documentId", doc_id}, {"pageId", page_id}});
-
-  EXPECT_EQ(page_a["body"]["markdown"], page_b["body"]["markdown"]);
-  // 2 strokes + 1 conflict copy text box = 3 elements on each device!
-  EXPECT_EQ(page_a["layers"][0]["elements"].size(), 3u);
-  EXPECT_EQ(page_b["layers"][0]["elements"].size(), 3u);
+  EXPECT_EQ(page_a["layers"][0]["elements"].size(), 2u);
+  EXPECT_EQ(page_b["layers"][0]["elements"].size(), 2u);
+  EXPECT_EQ(dev_a.call({{"op", "list_memos"}})["memos"].size(), 2u);
+  EXPECT_EQ(dev_b.call({{"op", "list_memos"}})["memos"].size(), 2u);
 }
 
 TEST(StorageVNextTest, AudioNoteBlobsProtectedFromGcAndDeleteAsset) {

@@ -1427,22 +1427,6 @@ void paintTextBlock(
   );
 }
 
-void paintBody(Canvas canvas, PageModel page, DocumentMeta document) {
-  final body = page.body;
-  if (body == null || document.isInfinite) return;
-  final rect = Rect.fromLTWH(body.x, body.y, body.w, body.h);
-  paintTextBlock(
-    canvas,
-    rect: rect,
-    markdown: body.markdown,
-    fontSize: body.fontSize,
-    lineHeight: body.lineHeight,
-    color: body.color,
-    align: body.align,
-    opacity: body.opacity,
-  );
-}
-
 void paintImageElementContent(
   Canvas canvas,
   Rect destination,
@@ -1623,7 +1607,6 @@ void paintPageLayers(
   Set<String> revealedTapeIds = const {},
   Set<String> audioDimmedElementIds = const {},
 }) {
-  if (!document.isInfinite) paintBody(canvas, page, document);
   for (final layer in page.layers) {
     if (!layer.visible || layer.opacity <= 0.01) continue;
     for (final element in layer.elements) {

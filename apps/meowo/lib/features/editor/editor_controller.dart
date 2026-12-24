@@ -23,7 +23,6 @@ import 'brush_state.dart';
 import 'document_text_search.dart';
 import 'ink_geometry.dart';
 import 'markdown_text.dart';
-import 'mindmap_tree_logic.dart';
 import 'page_render.dart';
 import 'page_thumbnail_cache.dart';
 import 'reader_page_labels.dart';
@@ -324,6 +323,7 @@ class EditorController extends ChangeNotifier {
   // Text selection (pure UI state, never persisted into PageModel/history).
   int? _textAnchorIndex;
   int? _textFocusIndex;
+  int? _textHandleFixedIndex;
   ui.Offset? _textAnchorPoint;
   ui.Offset? _textFocusPoint;
   List<PageTextLine>? _flatTextLines;
@@ -361,115 +361,8 @@ class EditorController extends ChangeNotifier {
   final Set<String> _revealedTapeIds = {};
   Set<String> get revealedTapeIds => UnmodifiableSetView(_revealedTapeIds);
 
-  // Interactive Mindmap Studio 2.0 (non-destructive UI-level subtree folding).
-  final Set<String> _foldedMindmapRoots = {};
-  PageModel? _cachedMindmapPage;
-  MindmapGraph? _cachedMindmapGraph;
-  Set<String>? _cachedHiddenMindmapIds;
-  Map<String, int>? _cachedFoldableMindmapParents;
-
-  MindmapGraph? _currentMindmapGraph() {
-    final page = _page;
-    if (page == null) return null;
-    if (!identical(_cachedMindmapPage, page) || _cachedMindmapGraph == null) {
-      _cachedMindmapPage = page;
-      _cachedMindmapGraph = MindmapGraph.fromPage(page);
-      _cachedHiddenMindmapIds = null;
-      _cachedFoldableMindmapParents = null;
-    }
-    return _cachedMindmapGraph;
-  }
-
-  void _invalidateMindmapFoldCache() {
-    _cachedHiddenMindmapIds = null;
-    _cachedFoldableMindmapParents = null;
-  }
-
-  Set<String> get foldedMindmapRoots => UnmodifiableSetView(_foldedMindmapRoots);
-
-  bool get pageHasMindmapConnectors {
-    final g = _currentMindmapGraph();
-    return g != null && g.hasConnectors;
-  }
-
-  bool get hasFoldedMindmapBranches => hiddenMindmapElementIds.isNotEmpty;
-
-  Set<String> get hiddenMindmapElementIds {
-    final g = _currentMindmapGraph();
-    if (g == null || _foldedMindmapRoots.isEmpty) return const {};
-    return _cachedHiddenMindmapIds ??= UnmodifiableSetView(
-      g.computeHiddenElementIds(_foldedMindmapRoots),
-    );
-  }
-
-  Map<String, int> get foldableMindmapParents {
-    final g = _currentMindmapGraph();
-    if (g == null || !g.hasConnectors) return const {};
-    return _cachedFoldableMindmapParents ??= Map.unmodifiable(
-      g.visibleFoldableParents(_foldedMindmapRoots),
-    );
-  }
-
-  bool hasMindmapDescendants(String cardId) {
-    final g = _currentMindmapGraph();
-    if (g == null) return false;
-    return (g.childrenById[cardId]?.isNotEmpty ?? false);
-  }
-
-  /// Toggles non-destructive collapse/expand of the Mindmap subtree rooted at
-  /// [rootId]. Never mutates persisted `.meowo` document data.
-  bool toggleMindmapFold(String rootId) {
-    if (_disposed) return false;
-    final g = _currentMindmapGraph();
-    if (g == null || !(g.childrenById[rootId]?.isNotEmpty ?? false)) {
-      return false;
-    }
-    final collapsed = !_foldedMindmapRoots.remove(rootId);
-    if (collapsed) {
-      _foldedMindmapRoots.add(rootId);
-    }
-    _invalidateMindmapFoldCache();
-    final hidden = hiddenMindmapElementIds;
-    if (hidden.isNotEmpty) {
-      _selectedIds.removeWhere(hidden.contains);
-      if (_inlineEditingElementId != null &&
-          hidden.contains(_inlineEditingElementId)) {
-        cancelInlineEditText();
-      }
-    }
-    _notify();
-    return collapsed;
-  }
-
-  void expandAllMindmapBranches() {
-    if (_disposed || _foldedMindmapRoots.isEmpty) return;
-    _foldedMindmapRoots.clear();
-    _invalidateMindmapFoldCache();
-    _notify();
-  }
-
-  /// Unfolds any collapsed Mindmap ancestors hiding [elementId] so jumping to
-  /// a search hit inside a folded subtree reveals it immediately.
-  bool expandAncestorsOf(String elementId) {
-    if (_disposed || _foldedMindmapRoots.isEmpty) return false;
-    final graph = _currentMindmapGraph();
-    if (graph == null) return false;
-    var changed = false;
-    for (final root in List<String>.of(_foldedMindmapRoots)) {
-      if (graph.descendantsOf(root).contains(elementId)) {
-        _foldedMindmapRoots.remove(root);
-        changed = true;
-      }
-    }
-    if (changed) {
-      _invalidateMindmapFoldCache();
-      _notify();
-    }
-    return changed;
-  }
-
   /// Read-only safe in-document text search across up to 120 pages of a Paged
-  /// Note or Infinite Study Board (BodyText + visible TextElement cards).
+  /// Note or Infinite Study Board (visible TextElement cards).
   List<DocumentTextHit> searchDocumentText(String query) {
     if (_disposed) return const [];
     final trimmed = query.trim();
@@ -477,7 +370,6 @@ class EditorController extends ChangeNotifier {
     final hits = <DocumentTextHit>[];
     final activePage = _page;
     final activeIdx = _pageIndex;
-    final activeHidden = hiddenMindmapElementIds;
     final maxPages = math.min(_pages.length, 120);
     for (var i = 0; i < maxPages; i++) {
       final summary = _pages[i];
@@ -488,7 +380,7 @@ class EditorController extends ChangeNotifier {
         model = _pageCache[summary.id];
       }
       if (model == null &&
-          (summary.hasBody || summary.annotationCount > 0 || _meta.isInfinite)) {
+          (summary.annotationCount > 0 || _meta.isInfinite)) {
         try {
           model = repository.getPage(documentId, pageIndex: i);
         } catch (_) {
@@ -501,7 +393,6 @@ class EditorController extends ChangeNotifier {
           model,
           trimmed,
           pageIndexOverride: i,
-          hiddenIds: i == activeIdx ? activeHidden : const {},
         ),
       );
       if (hits.length >= 200) break;
@@ -840,7 +731,7 @@ class EditorController extends ChangeNotifier {
   double get pendingCanvasFocusMinZoom => _pendingCanvasFocusMinZoom;
 
   /// Requests any attached infinite [CanvasView] to re-fit its viewport onto
-  /// the current page's content (e.g., after Mindmap synthesis or tree layout).
+  /// the current page's content (e.g., after auto-arrange).
   void requestViewportFit() {
     if (_disposed) return;
     _viewportFitGeneration++;
@@ -944,7 +835,7 @@ class EditorController extends ChangeNotifier {
   Future<void> initialize() => _initializeImpl();
 
   /// Commits any active inline card text edit or live stroke/transform gesture
-  /// cleanly before switching modes (e.g., Mindmap Presentation Mode).
+  /// cleanly before switching modes.
   void commitActiveInlineEdit() => _commitLiveGestures();
 
   final List<({BookRasterTile tile, Timer timer})> _retiredZoomTiles = [];
@@ -1211,9 +1102,9 @@ class EditorController extends ChangeNotifier {
   bool tryToggleTaskCheckboxAt(ui.Offset pagePoint) => _tryToggleTaskCheckboxAtImpl(pagePoint);
 
   /// Toggles an embedded Markdown `- [ ]` / `- [x]` task by exact [taskIndex]
-  /// on the active page (either [BodyText] when [elementId] is `null` or a
-  /// specific [TextElement]), verifying [expectedCompleted] and [expectedText]
-  /// when provided so stale indexes never mutate the wrong line.
+  /// on the active page inside a specific [TextElement], verifying
+  /// [expectedCompleted] and [expectedText] when provided so stale indexes
+  /// never mutate the wrong line.
   bool toggleEmbeddedTaskAt({
     required String pageId,
     String? elementId,
@@ -1443,6 +1334,18 @@ class EditorController extends ChangeNotifier {
   /// the opposite normalized endpoint. Falls back to the nearest glyph within
   /// a generous radius so dragging across line gaps stays fluid.
   bool setSelectionHandle({required bool start, required ui.Offset pagePoint}) => _setSelectionHandleImpl(start: start, pagePoint: pagePoint);
+
+  /// Locks the opposite endpoint as the fixed anchor for the duration of a
+  /// continuous selection-handle drag so crossing the other handle flips the
+  /// selection smoothly instead of collapsing it.
+  void beginSelectionHandleDrag({required bool isStart}) => _beginSelectionHandleDragImpl(isStart: isStart);
+
+  /// Updates the active selection-handle drag against the pinned anchor set by
+  /// [beginSelectionHandleDrag].
+  bool updateSelectionHandleDrag(ui.Offset pagePoint) => _updateSelectionHandleDragImpl(pagePoint);
+
+  /// Releases the pinned handle-drag anchor.
+  void endSelectionHandleDrag() => _endSelectionHandleDragImpl();
 
   void clearTextSelection() {
     if (_disposed) return;
@@ -1995,32 +1898,6 @@ class EditorController extends ChangeNotifier {
     return (image: image, caption: caption);
   }
 
-  /// Appends a synthesized Book-to-Mindmap batch of [TextElement] cards and
-  /// directed [StrokeElement] Bézier connectors onto the active unlocked layer
-  /// in a single atomic Undoable command.
-  int applySynthesizedMindmap({
-    required List<TextElement> newCards,
-    required List<StrokeElement> newConnectors,
-  }) => _applySynthesizedMindmapImpl(newCards: newCards, newConnectors: newConnectors);
-
-  /// Spawns a connected Mindmap child card to the right of [parentId] (or the
-  /// single selected card) with a live horizontal Bézier connector in 1 atomic
-  /// Undo step, automatically unfolding the parent and entering inline editing!
-  TextElement? addMindmapChildCard({
-    String? parentId,
-    String initialMarkdown = '',
-    bool startInlineEdit = true,
-  }) => _addMindmapChildCardImpl(parentId: parentId, initialMarkdown: initialMarkdown, startInlineEdit: startInlineEdit);
-
-  /// Spawns a sibling Mindmap card directly beneath [siblingId] (or the single
-  /// selected card). If [siblingId] has a Mindmap parent, connects the new
-  /// sibling from that same parent automatically!
-  TextElement? addMindmapSiblingCard({
-    String? siblingId,
-    String initialMarkdown = '',
-    bool startInlineEdit = true,
-  }) => _addMindmapSiblingCardImpl(siblingId: siblingId, initialMarkdown: initialMarkdown, startInlineEdit: startInlineEdit);
-
   /// OneNote-style quick note container on Infinite Canvas: spawns a clean,
   /// borderless auto-growing Markdown container right at [worldPoint] and
   /// immediately focuses inline typing!
@@ -2029,15 +1906,6 @@ class EditorController extends ChangeNotifier {
     String initialMarkdown = '',
     bool startInlineEdit = true,
   }) => _addQuickCanvasCardImpl(worldPoint, initialMarkdown: initialMarkdown, startInlineEdit: startInlineEdit);
-
-  /// Selects [rootId] (or the single selected card) PLUS all of its currently
-  /// visible Mindmap descendants so dragging moves the whole branch together!
-  int selectMindmapBranch({String? rootId}) => _selectMindmapBranchImpl(rootId: rootId);
-
-  /// Re-lays out all visible connected Mindmap trees on the active Infinite
-  /// Study Board into a crisp, zero-overlap left-to-right tree with horizontal
-  /// Bézier connectors in 1 atomic Undoable step, and auto-fits the camera!
-  int relayoutMindmapTree() => _relayoutMindmapTreeImpl();
 
   /// Builds a topologically sorted Markdown synthesis outline from the
   /// currently selected [TextElement] cards and any connector arrows between them.

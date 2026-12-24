@@ -114,7 +114,6 @@ void main() {
         width: 600,
         height: 800,
         background: PageBackground.blank,
-        body: null,
         isNotePage: false,
         sourceAssetId: null,
         sourceIndex: 0,

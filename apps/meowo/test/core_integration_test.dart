@@ -265,7 +265,6 @@ void main() {
       isNotePage: false,
       sourceIndex: null,
       sourceAssetId: null,
-      body: null,
       layers: [
         PageLayer(id: 'layer-2', index: 0, name: '', visible: true, locked: false, opacity: 1, elements: const []),
       ],
@@ -535,9 +534,11 @@ void main() {
     expect(md.pages, 1);
     final mdDoc = repo.openDocument(md.id);
     expect(mdDoc.document.kind, DocumentKind.paged);
-    expect(mdDoc.pages.single.hasBody, isTrue);
     final mdPage = repo.getPage(md.id, pageId: mdDoc.pages.single.id);
-    expect(mdPage.body?.markdown, contains('Quantum mechanics'));
+    expect(
+      (mdPage.layers.single.elements.single as TextElement).markdown,
+      contains('Quantum mechanics'),
+    );
     expect(repo.search('Quantum mechanics').map((d) => d.id), contains(md.id));
   });
 
@@ -1118,14 +1119,20 @@ void main() {
       final created = repo.createDocument(title: 'Task Note', kind: DocumentKind.paged);
       final docId = created.document.id;
       final page = repo.getPage(docId, pageIndex: 0);
+      final layer = page.layers.first;
       repo.saveDocument(
         docId,
         SaveBatch()
-          ..upsertPage(
-            page.copyWith(
-              body: const BodyText(
-                markdown: '- [ ] Read chapter 1\n- [x] Setup workspace',
-              ),
+          ..upsertElement(
+            layer.id,
+            0,
+            const TextElement(
+              id: 'task-note-el',
+              x: 40,
+              y: 40,
+              w: 360,
+              h: 120,
+              markdown: '- [ ] Read chapter 1\n- [x] Setup workspace',
             ),
           ),
       );

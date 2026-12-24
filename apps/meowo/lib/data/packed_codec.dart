@@ -232,7 +232,6 @@ PageModel decodePageMpk1(Uint8List bytes) {
     isNotePage: readBool(map['isNotePage']),
     sourceIndex: readNullableInt(map['sourceIndex']),
     sourceAssetId: readNullableString(map['sourceAssetId']),
-    body: map['body'] is Map ? BodyText.fromJson(asMap(map['body'])) : null,
     textContent: readString(map['textContent']),
     margins: map['margins'] is Map
         ? PageMargins.fromJson(asMap(map['margins']))

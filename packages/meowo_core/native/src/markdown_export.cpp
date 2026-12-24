@@ -237,7 +237,7 @@ int64_t write_markdown_notes_export(Database& db,
   Statement p_stmt(
       db,
       "SELECT p.id, p.page_index, typeof(p.page_index), p.is_note_page, "
-      "p.source_index, p.body_markdown, COALESCE(b.text_content, '') "
+      "p.source_index, COALESCE(b.text_content, '') "
       "FROM pages p "
       "LEFT JOIN book_page_texts b "
       "  ON b.document_id = p.document_id AND b.page_index = p.source_index "
@@ -276,9 +276,8 @@ int64_t write_markdown_notes_export(Database& db,
     ++expected_page_index;
     const int page_index = static_cast<int>(raw_page_index);
     const bool is_note = p_stmt.column_int(3) != 0;
-    const std::string body_md = sanitize_utf8(p_stmt.column_text(5));
     const std::string src_text =
-        truncate_utf8(sanitize_utf8(p_stmt.column_text(6)), kMaxSourceTextBytes);
+        truncate_utf8(sanitize_utf8(p_stmt.column_text(5)), kMaxSourceTextBytes);
 
     PageCounts counts;
     count_stmt.reset();
@@ -328,8 +327,7 @@ int64_t write_markdown_notes_export(Database& db,
                 return a.id < b.id;
               });
 
-    const bool has_body = !is_blank_text(body_md);
-    if (!has_body && boxes.empty() && counts.total() == 0) continue;
+    if (boxes.empty() && counts.total() == 0) continue;
 
     out.append("\n## Page ");
     out.append(std::to_string(page_index + 1));
@@ -337,12 +335,6 @@ int64_t write_markdown_notes_export(Database& db,
       out.append(is_note ? " (Note)" : " (Source)");
     }
     out.append("\n");
-
-    if (has_body) {
-      out.append("\n");
-      out.append(body_md);
-      if (body_md.back() != '\n') out.append("\n");
-    }
 
     for (const auto& box : boxes) {
       out.append("\n");

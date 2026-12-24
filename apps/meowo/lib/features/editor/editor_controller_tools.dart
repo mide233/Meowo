@@ -177,14 +177,11 @@ extension _EditorControllerTools on EditorController {
       _selectedIds.clear();
       return;
     }
-    final hiddenIds = hiddenMindmapElementIds;
     final visibleIds = <String>{};
     for (final layer in page.layers) {
       if (!layer.visible || layer.locked) continue;
       for (final element in layer.elements) {
-        if (!hiddenIds.contains(element.id)) {
-          visibleIds.add(element.id);
-        }
+        visibleIds.add(element.id);
       }
     }
     _selectedIds.removeWhere((id) => !visibleIds.contains(id));
@@ -203,7 +200,6 @@ extension _EditorControllerTools on EditorController {
     final old = _pages[index];
     _pages[index] = old.copyWith(
       background: page.background,
-      hasBody: page.body != null,
       annotationCount: annotationCount ?? page.annotationCount,
       margins: page.margins,
       title: page.title,
@@ -243,7 +239,6 @@ extension _EditorControllerTools on EditorController {
     _cachePage(normalizedAfter);
     _page = normalizedAfter;
     _pruneDeletedTapeIds(before, normalizedAfter);
-    _pruneFoldedMindmapRoots(normalizedAfter);
     _updateSummaryForPage(normalizedAfter);
     _pruneSelection();
     _pending.absorb(batch);
@@ -279,7 +274,6 @@ extension _EditorControllerTools on EditorController {
       after,
       annotationCount: _summaryAnnotationCountForPage(after.id),
     );
-    _pruneFoldedMindmapRoots(after);
     _pruneSelection();
     _thumbnails.invalidatePage(after.id);
     _scheduleSave();
@@ -294,7 +288,6 @@ extension _EditorControllerTools on EditorController {
     _pending.absorb(diffPage(other, target));
     if (_page?.id == target.id) {
       _page = target;
-      _pruneFoldedMindmapRoots(target);
       _pruneSelection();
       _resetTransformState();
       _schedulePageResources(target);
@@ -788,7 +781,6 @@ extension _EditorControllerTools on EditorController {
     var totalDelta = 0;
     final newLayers = <PageLayer>[];
     final singlePoint = (to - from).distanceSquared <= 1e-6;
-    final hiddenIds = hiddenMindmapElementIds;
     for (final layer in page.layers) {
       if (!candidates.any((candidate) => candidate.id == layer.id)) {
         newLayers.add(layer);
@@ -798,7 +790,6 @@ extension _EditorControllerTools on EditorController {
       final elements = List<CanvasElement>.from(layer.elements);
       for (var i = elements.length - 1; i >= 0; i--) {
         final element = elements[i];
-        if (hiddenIds.contains(element.id)) continue;
         if (element is! StrokeElement) continue;
         if (_eraserHighlighterOnly && !element.highlighter) continue;
         final radius = element.width * 0.5 + _eraserRadius;

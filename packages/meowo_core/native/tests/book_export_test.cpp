@@ -316,8 +316,7 @@ TEST(BookExport, ExportsNotePagesWithUprightInkAndActualPageNumbers) {
                        {"background", "blank"},
                        {"isNotePage", true},
                        {"sourceIndex", nullptr},
-                       {"sourceAssetId", nullptr},
-                       {"body", nullptr}};
+                       {"sourceAssetId", nullptr}};
   const json note_layer{{"id", "note-layer"},
                         {"pageId", "note-page"},
                         {"index", 0},

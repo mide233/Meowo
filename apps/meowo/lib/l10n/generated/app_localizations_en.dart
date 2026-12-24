@@ -2320,84 +2320,8 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get synthesizeMindmap => 'Synthesize Mindmap';
-
-  @override
-  String get synthesizeMindmapTitle => 'Book-to-Mindmap Studio';
-
-  @override
-  String synthesizeMindmapSummary(int chapters, int excerpts) {
-    return 'Build an interactive Mindmap on your Study Board from $chapters chapter(s) and $excerpts highlight/note(s).';
-  }
-
-  @override
-  String get synthesizeMindmapPopulatedOnly => 'Populated chapters only';
-
-  @override
-  String get synthesizeMindmapPopulatedOnlyHint =>
-      'Skip chapters without highlights or notes';
-
-  @override
-  String synthesizeMindmapAdded(int nodes) {
-    return 'Synced $nodes mindmap node(s) to Study Board';
-  }
-
-  @override
-  String get synthesizeMindmapUpToDate =>
-      'Study Board mindmap is already up to date';
-
-  @override
-  String synthesizeMindmapPagesGroup(int start, int end) {
-    return 'Pages $start–$end';
-  }
-
-  @override
-  String synthesizeMindmapPageGroupedSummary(int excerpts) {
-    return 'Group $excerpts highlight/note(s) by page range into an interactive Mindmap on your Study Board.';
-  }
-
-  @override
-  String get synthesizeMindmapEmptyNotice =>
-      'No chapters or text highlights/notes were found to map yet. Add a text highlight or margin note first.';
-
-  @override
   String get errorLayerLocked =>
       'All layers on the Study Board are locked or hidden.';
-
-  @override
-  String get mindmapAddChild => 'Add child card';
-
-  @override
-  String get mindmapAddSibling => 'Add sibling card';
-
-  @override
-  String get mindmapSelectBranch => 'Select branch';
-
-  @override
-  String get mindmapRelayoutTree => 'Re-layout mindmap';
-
-  @override
-  String mindmapRelayoutDone(int count) {
-    return 'Re-laid out $count mindmap node(s)';
-  }
-
-  @override
-  String mindmapCollapseBranch(int count) {
-    return 'Collapse branch ($count)';
-  }
-
-  @override
-  String mindmapExpandBranch(int count) {
-    return 'Expand branch ($count)';
-  }
-
-  @override
-  String get mindmapExpandAll => 'Expand all branches';
-
-  @override
-  String mindmapBranchSelected(int count) {
-    return 'Selected $count node(s) in branch';
-  }
 
   @override
   String get cardTintAction => 'Card tint';
@@ -2441,24 +2365,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get todoJumpToSource => 'Open source';
-
-  @override
-  String get mindmapPresent => 'Present & Active Recall';
-
-  @override
-  String get mindmapRecallMode => 'Active-recall veil (Feynman mode)';
-
-  @override
-  String get mindmapTapToRecall => 'Tap to recall';
-
-  @override
-  String get mindmapRevealCard => 'Reveal';
-
-  @override
-  String get mindmapPrevStep => 'Previous step';
-
-  @override
-  String get mindmapNextStep => 'Next';
 
   @override
   String get shapeDoubleArrow => 'Double arrow';

@@ -331,77 +331,6 @@ extension _EditorScreenActions on EditorScreenState {
 
   void _resetInfiniteOrigin() => _canvasState?.resetInfiniteOrigin();
 
-  void _relayoutMindmapTree() {
-    if (controller.readOnly || !controller.meta.isInfinite) return;
-    final count = controller.relayoutMindmapTree();
-    if (count > 0 && mounted) {
-      _showSnack(context.l10n.mindmapRelayoutDone(count));
-    }
-  }
-
-  void _startMindmapPresentation() {
-    if (!mounted || controller.isDisposed || !controller.meta.isInfinite) return;
-    controller.commitActiveInlineEdit();
-    final page = controller.page;
-    if (page == null) return;
-    final startRootId = controller.singleSelectedElement?.id;
-    final steps = buildMindmapTour(
-      page,
-      startRootId: startRootId,
-      hiddenIds: controller.hiddenMindmapElementIds,
-    );
-    if (steps.isEmpty) return;
-    controller.clearSelection();
-    _closeNoteSearch();
-    _mindmapPresentation?.dispose();
-    final pres = MindmapPresentationController(
-      steps: steps,
-      recallVeilEnabled: true,
-    );
-    _setState(() {
-      _mindmapPresentation = pres;
-      _presentationPageId = page.id;
-    });
-    _canvasFocusNode.requestFocus();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _mindmapPresentation == pres) {
-        _canvasState?.focusWorldRect(pres.currentCameraTarget);
-      }
-    });
-  }
-
-  void _exitMindmapPresentation() {
-    final pres = _mindmapPresentation;
-    if (pres == null) return;
-    _setState(() {
-      _mindmapPresentation = null;
-      _presentationPageId = null;
-    });
-    pres.dispose();
-  }
-
-  void _presentationPrev() {
-    final pres = _mindmapPresentation;
-    if (pres == null) return;
-    if (pres.previous()) {
-      unawaited(HapticFeedback.selectionClick());
-      _canvasState?.focusWorldRect(pres.currentCameraTarget);
-    }
-    _canvasFocusNode.requestFocus();
-  }
-
-  void _presentationRevealOrNext() {
-    final pres = _mindmapPresentation;
-    if (pres == null) return;
-    final hadVeil = pres.hasUnrevealedChildren;
-    final advanced = pres.revealOrAdvance();
-    unawaited(HapticFeedback.selectionClick());
-    if (advanced || hadVeil) {
-      _canvasState?.focusWorldRect(pres.currentCameraTarget);
-    }
-    _canvasFocusNode.requestFocus();
-  }
-
   void _openNoteSearch() {
     if (!mounted || controller.isDisposed || controller.meta.isBook) return;
     _setState(() => _noteSearchOpen = true);
@@ -475,7 +404,6 @@ extension _EditorScreenActions on EditorScreenState {
       }
     }
     if (hit.elementId != null) {
-      controller.expandAncestorsOf(hit.elementId!);
       final el = controller.page?.elementById(hit.elementId!);
       if (el != null) {
         controller.requestFocusWorldPoint(

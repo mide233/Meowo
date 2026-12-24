@@ -284,7 +284,6 @@ PageModel _testPage({
     isNotePage: false,
     sourceIndex: null,
     sourceAssetId: null,
-    body: null,
     layers: [
       PageLayer(
         id: 'layer',
@@ -1291,40 +1290,6 @@ final **not** parsed;
       expect(listEquals(bold, italic), isFalse);
     });
 
-    test('paintBody skips infinite canvases with a non-null body', () async {
-      const body = BodyText(
-        x: 10,
-        y: 10,
-        w: 180,
-        h: 80,
-        markdown: '# Heading\n\n**bold**',
-      );
-      final page = PageModel(
-        id: 'body-page',
-        index: 0,
-        width: 200,
-        height: 120,
-        background: PageBackground.blank,
-        isNotePage: false,
-        sourceIndex: null,
-        sourceAssetId: null,
-        body: body,
-        layers: const [],
-      );
-      final infiniteDoc = _testDocument(kind: DocumentKind.infinite, id: 'inf');
-      final pagedDoc = _testDocument(kind: DocumentKind.paged, id: 'paged');
-      final infinitePixels = await _renderPixels(
-        size: const ui.Size(200, 120),
-        paint: (canvas) => paintBody(canvas, page, infiniteDoc),
-      );
-      expect(_allTransparent(infinitePixels), isTrue);
-      final pagedPixels = await _renderPixels(
-        size: const ui.Size(200, 120),
-        paint: (canvas) => paintBody(canvas, page, pagedDoc),
-      );
-      expect(_inkCount(pagedPixels), greaterThan(0));
-    });
-
     test('MarkdownTextPainter.shouldRepaint compares all visual fields', () {
       const base = MarkdownTextPainter(
         markdown: '**a**',
@@ -1709,7 +1674,6 @@ final **not** parsed;
         isNotePage: false,
         sourceIndex: null,
         sourceAssetId: null,
-        body: null,
         layers: [
           PageLayer(
             id: 'layer',

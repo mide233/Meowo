@@ -12,8 +12,6 @@ class _PageAnnotationDigest {
     required this.inkCount,
     required this.textSnippets,
     required this.fullTextNotes,
-    required this.bodySnippet,
-    required this.fullBodyNote,
     this.harvestedHighlights = const [],
   });
 
@@ -24,128 +22,14 @@ class _PageAnnotationDigest {
   final int inkCount;
   final List<String> textSnippets;
   final List<String> fullTextNotes;
-  final String? bodySnippet;
-  final String? fullBodyNote;
   final List<HarvestedHighlight> harvestedHighlights;
 
   bool get isEmpty =>
       highlightCount == 0 &&
       inkCount == 0 &&
       textSnippets.isEmpty &&
-      harvestedHighlights.isEmpty &&
-      (bodySnippet == null || bodySnippet!.isEmpty);
+      harvestedHighlights.isEmpty;
 }
-
-List<MindmapExcerptInput> _excerptsFromDigests(
-  EditorController controller,
-  List<_PageAnnotationDigest> entries,
-) {
-  final excerpts = <MindmapExcerptInput>[];
-  for (final entry in entries) {
-    final pageLabel = controller.pageLabelOrNumber(entry.pageIndex);
-    for (final h in entry.harvestedHighlights) {
-      if (h.text.trim().isNotEmpty) {
-        excerpts.add(
-          MindmapExcerptInput(
-            pageIndex: entry.pageIndex,
-            pageLabel: pageLabel,
-            text: h.text.trim(),
-            accentColor: h.color,
-          ),
-        );
-      }
-    }
-    for (final note in entry.fullTextNotes) {
-      if (note.trim().isNotEmpty) {
-        excerpts.add(
-          MindmapExcerptInput(
-            pageIndex: entry.pageIndex,
-            pageLabel: pageLabel,
-            text: note.trim(),
-            isNote: true,
-          ),
-        );
-      }
-    }
-    if (entry.fullBodyNote != null && entry.fullBodyNote!.trim().isNotEmpty) {
-      excerpts.add(
-        MindmapExcerptInput(
-          pageIndex: entry.pageIndex,
-          pageLabel: pageLabel,
-          text: entry.fullBodyNote!.trim(),
-          isNote: true,
-        ),
-      );
-    }
-  }
-  return excerpts;
-}
-
-/// Scans up to 80 annotated pages of [controller] to collect untruncated
-/// highlights, study-tape excerpts, and margin notes for Mindmap synthesis.
-Future<List<MindmapExcerptInput>> collectBookMindmapExcerpts(
-  EditorController controller,
-) async {
-  if (controller.isDisposed || !controller.meta.isBook) return const [];
-  final pages = List<PageSummary>.of(controller.pages);
-  final activePage = controller.page;
-  final candidateIndexes = <int>[];
-  for (var i = 0; i < pages.length; i++) {
-    final p = pages[i];
-    if (p.annotationCount > 0 || p.id == activePage?.id) {
-      candidateIndexes.add(i);
-    }
-  }
-  final bounded = candidateIndexes.length > 80
-      ? candidateIndexes.sublist(0, 80)
-      : candidateIndexes;
-  final digests = <_PageAnnotationDigest>[];
-  for (final idx in bounded) {
-    if (controller.isDisposed) return const [];
-    final summary = pages[idx];
-    PageModel? model;
-    if (activePage != null &&
-        idx == controller.pageIndex &&
-        activePage.id == summary.id) {
-      model = activePage;
-    } else {
-      model = controller.peekReaderPage(idx);
-    }
-    if (model == null) {
-      try {
-        model = await controller.loadReaderPageModel(
-          idx,
-          shouldLoad: () => !controller.isDisposed,
-        );
-      } catch (_) {
-        model = null;
-      }
-    }
-    if (model == null || controller.isDisposed) continue;
-    if (!model.isNotePage &&
-        _AnnotationsIndexSheetState._pageNeedsTextHarvest(model) &&
-        controller.readerTextLinesForDocumentPage(idx).isEmpty) {
-      try {
-        await controller.ensureReaderTextLinesForPageIndex(idx);
-      } catch (_) {}
-    }
-    if (controller.isDisposed) return const [];
-    final digest = _AnnotationsIndexSheetState._digestPage(
-      controller,
-      idx,
-      model,
-    );
-    if (!digest.isEmpty) digests.add(digest);
-  }
-  digests.sort((a, b) => a.pageIndex.compareTo(b.pageIndex));
-  return _excerptsFromDigests(controller, digests);
-}
-
-typedef SynthesizeMindmapCallback =
-    Future<void> Function({
-      required List<MindmapExcerptInput> excerpts,
-      required bool populatedChaptersOnly,
-    });
 
 class AnnotationsIndexSheet extends StatefulWidget {
   const AnnotationsIndexSheet({
@@ -154,14 +38,12 @@ class AnnotationsIndexSheet extends StatefulWidget {
     this.embedded = true,
     this.keepOpenOnNavigate = false,
     this.onSelectPage,
-    this.onSynthesizeMindmap,
   });
 
   final EditorController controller;
   final bool embedded;
   final bool keepOpenOnNavigate;
   final ValueChanged<int>? onSelectPage;
-  final SynthesizeMindmapCallback? onSynthesizeMindmap;
 
   @override
   State<AnnotationsIndexSheet> createState() => _AnnotationsIndexSheetState();
@@ -173,7 +55,6 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
   bool _scanning = false;
   bool _copied = false;
   bool _copying = false;
-  bool _synthesizing = false;
   bool _disposed = false;
   int _lastPagesSignature = 0;
 
@@ -274,16 +155,6 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
         }
       }
     }
-    final rawBodyFull = page.body?.markdown.trim();
-    final rawBody = rawBodyFull?.replaceAll(RegExp(r'\s+'), ' ').trim();
-    final bodySnippet = (rawBody != null && rawBody.isNotEmpty)
-        ? (rawBody.length > 140 ? '${rawBody.substring(0, 140)}…' : rawBody)
-        : null;
-    final fullBodyNote = (rawBodyFull != null && rawBodyFull.isNotEmpty)
-        ? (rawBodyFull.length > 2000
-              ? '${rawBodyFull.substring(0, 2000)}…'
-              : rawBodyFull)
-        : null;
     var harvestedHighlights = const <HarvestedHighlight>[];
     if (controller.meta.isBook && !page.isNotePage) {
       final lines = controller.readerTextLinesForDocumentPage(pageIndex);
@@ -307,8 +178,6 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
       inkCount: inkCount,
       textSnippets: textSnippets,
       fullTextNotes: fullTextNotes,
-      bodySnippet: bodySnippet,
-      fullBodyNote: fullBodyNote,
       harvestedHighlights: harvestedHighlights,
     );
   }
@@ -460,8 +329,6 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
             inkCount: d.inkCount,
             textSnippets: d.textSnippets,
             fullTextNotes: d.fullTextNotes,
-            bodySnippet: d.bodySnippet,
-            fullBodyNote: d.fullBodyNote,
             harvestedHighlights: d.harvestedHighlights,
           ),
         );
@@ -482,9 +349,6 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
     for (final entry in entries) {
       final token = controller.pageLabelOrNumber(entry.pageIndex);
       buf.writeln('\n## p.$token');
-      if (entry.bodySnippet != null && entry.bodySnippet!.isNotEmpty) {
-        buf.writeln(entry.bodySnippet);
-      }
       for (final h in entry.harvestedHighlights) {
         buf.writeln('> ${h.text}');
       }
@@ -520,40 +384,6 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
       context,
       ok ? context.l10n.copied : context.l10n.copyFailed,
     );
-  }
-
-  Future<void> _openSynthesizeMindmap(
-    List<_PageAnnotationDigest> entries,
-  ) async {
-    final cb = widget.onSynthesizeMindmap;
-    if (_synthesizing ||
-        _scanning ||
-        cb == null ||
-        controller.readOnly ||
-        !controller.meta.isBook) {
-      return;
-    }
-    setState(() => _synthesizing = true);
-    try {
-      final excerpts = _excerptsFromDigests(controller, entries);
-      await controller.loadReaderInfo();
-      if (!mounted || controller.isDisposed) return;
-      final outlineCount = countMindmapOutlineNodes(
-        controller.readerInfo?.outline ?? const [],
-      );
-      final populatedOnly = await showMeowoDialog<bool>(
-        context: context,
-        builder: (_) => _SynthesizeMindmapDialog(
-          chapterCount: outlineCount,
-          excerptCount: excerpts.length,
-          initialPopulatedOnly: excerpts.isNotEmpty && outlineCount > 0,
-        ),
-      );
-      if (populatedOnly == null || !mounted || controller.isDisposed) return;
-      await cb(excerpts: excerpts, populatedChaptersOnly: populatedOnly);
-    } finally {
-      if (mounted) setState(() => _synthesizing = false);
-    }
   }
 
   void _jumpToPage(int pageIndex) {
@@ -603,7 +433,7 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
                         : null;
                     final noteSnippet = entry.textSnippets.isNotEmpty
                         ? entry.textSnippets.first
-                        : (entry.bodySnippet ?? '');
+                        : '';
                     return ListTile(
                       key: ValueKey('annotation-page-${entry.pageId}'),
                       selected: isCurrent,
@@ -772,29 +602,6 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (controller.meta.isBook &&
-                      !controller.readOnly &&
-                      widget.onSynthesizeMindmap != null) ...[
-                    FilledButton.icon(
-                      key: const ValueKey('annotations-synthesize-mindmap'),
-                      onPressed: (_scanning || _synthesizing)
-                          ? null
-                          : () => unawaited(_openSynthesizeMindmap(entries)),
-                      icon: _scanning
-                          ? const SizedBox(
-                              width: 15,
-                              height: 15,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.account_tree_outlined, size: 17),
-                      label: Text(
-                        l10n.synthesizeMindmap,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                  ],
                   FilledButton.tonalIcon(
                     key: const ValueKey('annotations-copy-markdown'),
                     onPressed: _copying ? null : () => _copyMarkdown(entries),
@@ -809,95 +616,6 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
               ),
             ),
           ),
-      ],
-    );
-  }
-}
-
-class _SynthesizeMindmapDialog extends StatefulWidget {
-  const _SynthesizeMindmapDialog({
-    required this.chapterCount,
-    required this.excerptCount,
-    required this.initialPopulatedOnly,
-  });
-
-  final int chapterCount;
-  final int excerptCount;
-  final bool initialPopulatedOnly;
-
-  @override
-  State<_SynthesizeMindmapDialog> createState() =>
-      _SynthesizeMindmapDialogState();
-}
-
-class _SynthesizeMindmapDialogState extends State<_SynthesizeMindmapDialog> {
-  late bool _populatedOnly = widget.initialPopulatedOnly;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final scheme = Theme.of(context).colorScheme;
-    final isEmpty = widget.chapterCount == 0 && widget.excerptCount == 0;
-    final canTogglePopulated =
-        widget.chapterCount > 0 && widget.excerptCount > 0;
-    final summaryText = isEmpty
-        ? l10n.synthesizeMindmapEmptyNotice
-        : (widget.chapterCount == 0
-              ? l10n.synthesizeMindmapPageGroupedSummary(widget.excerptCount)
-              : l10n.synthesizeMindmapSummary(
-                  widget.chapterCount,
-                  widget.excerptCount,
-                ));
-    return AlertDialog(
-      key: const ValueKey('synthesize-mindmap-dialog'),
-      scrollable: true,
-      title: Text(l10n.synthesizeMindmapTitle),
-      content: SizedBox(
-        width: 400,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              summaryText,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: isEmpty ? scheme.error : scheme.onSurfaceVariant,
-              ),
-            ),
-            if (canTogglePopulated) ...[
-              const SizedBox(height: 12),
-              SwitchListTile.adaptive(
-                key: const ValueKey('mindmap-populated-only-switch'),
-                contentPadding: EdgeInsets.zero,
-                title: Text(l10n.synthesizeMindmapPopulatedOnly),
-                subtitle: Text(
-                  l10n.synthesizeMindmapPopulatedOnlyHint,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-                value: _populatedOnly,
-                onChanged: (v) => setState(() => _populatedOnly = v),
-              ),
-            ],
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(l10n.cancel),
-        ),
-        FilledButton.icon(
-          key: const ValueKey('mindmap-confirm-btn'),
-          onPressed: isEmpty
-              ? null
-              : () => Navigator.of(
-                  context,
-                ).pop(canTogglePopulated ? _populatedOnly : false),
-          icon: const Icon(Icons.account_tree_outlined, size: 18),
-          label: Text(l10n.synthesizeMindmap),
-        ),
       ],
     );
   }

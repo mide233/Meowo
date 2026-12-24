@@ -4352,125 +4352,11 @@ abstract class AppLocalizations {
   /// **'Arranged {count} card(s)'**
   String autoArrangedNotice(int count);
 
-  /// No description provided for @synthesizeMindmap.
-  ///
-  /// In en, this message translates to:
-  /// **'Synthesize Mindmap'**
-  String get synthesizeMindmap;
-
-  /// No description provided for @synthesizeMindmapTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Book-to-Mindmap Studio'**
-  String get synthesizeMindmapTitle;
-
-  /// No description provided for @synthesizeMindmapSummary.
-  ///
-  /// In en, this message translates to:
-  /// **'Build an interactive Mindmap on your Study Board from {chapters} chapter(s) and {excerpts} highlight/note(s).'**
-  String synthesizeMindmapSummary(int chapters, int excerpts);
-
-  /// No description provided for @synthesizeMindmapPopulatedOnly.
-  ///
-  /// In en, this message translates to:
-  /// **'Populated chapters only'**
-  String get synthesizeMindmapPopulatedOnly;
-
-  /// No description provided for @synthesizeMindmapPopulatedOnlyHint.
-  ///
-  /// In en, this message translates to:
-  /// **'Skip chapters without highlights or notes'**
-  String get synthesizeMindmapPopulatedOnlyHint;
-
-  /// No description provided for @synthesizeMindmapAdded.
-  ///
-  /// In en, this message translates to:
-  /// **'Synced {nodes} mindmap node(s) to Study Board'**
-  String synthesizeMindmapAdded(int nodes);
-
-  /// No description provided for @synthesizeMindmapUpToDate.
-  ///
-  /// In en, this message translates to:
-  /// **'Study Board mindmap is already up to date'**
-  String get synthesizeMindmapUpToDate;
-
-  /// No description provided for @synthesizeMindmapPagesGroup.
-  ///
-  /// In en, this message translates to:
-  /// **'Pages {start}–{end}'**
-  String synthesizeMindmapPagesGroup(int start, int end);
-
-  /// No description provided for @synthesizeMindmapPageGroupedSummary.
-  ///
-  /// In en, this message translates to:
-  /// **'Group {excerpts} highlight/note(s) by page range into an interactive Mindmap on your Study Board.'**
-  String synthesizeMindmapPageGroupedSummary(int excerpts);
-
-  /// No description provided for @synthesizeMindmapEmptyNotice.
-  ///
-  /// In en, this message translates to:
-  /// **'No chapters or text highlights/notes were found to map yet. Add a text highlight or margin note first.'**
-  String get synthesizeMindmapEmptyNotice;
-
   /// No description provided for @errorLayerLocked.
   ///
   /// In en, this message translates to:
   /// **'All layers on the Study Board are locked or hidden.'**
   String get errorLayerLocked;
-
-  /// No description provided for @mindmapAddChild.
-  ///
-  /// In en, this message translates to:
-  /// **'Add child card'**
-  String get mindmapAddChild;
-
-  /// No description provided for @mindmapAddSibling.
-  ///
-  /// In en, this message translates to:
-  /// **'Add sibling card'**
-  String get mindmapAddSibling;
-
-  /// No description provided for @mindmapSelectBranch.
-  ///
-  /// In en, this message translates to:
-  /// **'Select branch'**
-  String get mindmapSelectBranch;
-
-  /// No description provided for @mindmapRelayoutTree.
-  ///
-  /// In en, this message translates to:
-  /// **'Re-layout mindmap'**
-  String get mindmapRelayoutTree;
-
-  /// No description provided for @mindmapRelayoutDone.
-  ///
-  /// In en, this message translates to:
-  /// **'Re-laid out {count} mindmap node(s)'**
-  String mindmapRelayoutDone(int count);
-
-  /// No description provided for @mindmapCollapseBranch.
-  ///
-  /// In en, this message translates to:
-  /// **'Collapse branch ({count})'**
-  String mindmapCollapseBranch(int count);
-
-  /// No description provided for @mindmapExpandBranch.
-  ///
-  /// In en, this message translates to:
-  /// **'Expand branch ({count})'**
-  String mindmapExpandBranch(int count);
-
-  /// No description provided for @mindmapExpandAll.
-  ///
-  /// In en, this message translates to:
-  /// **'Expand all branches'**
-  String get mindmapExpandAll;
-
-  /// No description provided for @mindmapBranchSelected.
-  ///
-  /// In en, this message translates to:
-  /// **'Selected {count} node(s) in branch'**
-  String mindmapBranchSelected(int count);
 
   /// No description provided for @cardTintAction.
   ///
@@ -4555,42 +4441,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Open source'**
   String get todoJumpToSource;
-
-  /// No description provided for @mindmapPresent.
-  ///
-  /// In en, this message translates to:
-  /// **'Present & Active Recall'**
-  String get mindmapPresent;
-
-  /// No description provided for @mindmapRecallMode.
-  ///
-  /// In en, this message translates to:
-  /// **'Active-recall veil (Feynman mode)'**
-  String get mindmapRecallMode;
-
-  /// No description provided for @mindmapTapToRecall.
-  ///
-  /// In en, this message translates to:
-  /// **'Tap to recall'**
-  String get mindmapTapToRecall;
-
-  /// No description provided for @mindmapRevealCard.
-  ///
-  /// In en, this message translates to:
-  /// **'Reveal'**
-  String get mindmapRevealCard;
-
-  /// No description provided for @mindmapPrevStep.
-  ///
-  /// In en, this message translates to:
-  /// **'Previous step'**
-  String get mindmapPrevStep;
-
-  /// No description provided for @mindmapNextStep.
-  ///
-  /// In en, this message translates to:
-  /// **'Next'**
-  String get mindmapNextStep;
 
   /// No description provided for @shapeDoubleArrow.
   ///

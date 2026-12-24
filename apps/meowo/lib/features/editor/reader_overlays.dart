@@ -97,6 +97,27 @@ void paintReaderLinkOverlays(
   }
 }
 
+const double kReaderHandleRadiusPx = 7.5;
+const double kReaderHandleDropPx = 10.0;
+const double kReaderHandleSideOffsetPx = 6.0;
+
+/// Computes the visual centers of the start and end selection handle circles
+/// in page coordinates, offset slightly outward and below the baseline anchors
+/// so the user's fingertip never covers the glyph being selected.
+({Offset startCenter, Offset endCenter}) readerSelectionHandleCenters({
+  required Offset startAnchor,
+  required Offset endAnchor,
+  required double scale,
+}) {
+  final safeScale = scale > 0.01 && scale.isFinite ? scale : 1.0;
+  final side = kReaderHandleSideOffsetPx / safeScale;
+  final drop = kReaderHandleDropPx / safeScale;
+  return (
+    startCenter: Offset(startAnchor.dx - side, startAnchor.dy + drop),
+    endCenter: Offset(endAnchor.dx + side, endAnchor.dy + drop),
+  );
+}
+
 void paintReaderTextSelection(
   Canvas canvas,
   List<TextQuad> quads, {
@@ -110,15 +131,31 @@ void paintReaderTextSelection(
   for (final quad in quads) {
     canvas.drawPath(readerQuadPath(quad), fill);
   }
-  final start = startHandle ?? quads.first.ll;
-  final end = endHandle ?? quads.last.lr;
-  final radius = 6.5 / scale;
+  final startBottom = quads.first.ll;
+  final startTop = quads.first.ul;
+  final endBottom = quads.last.lr;
+  final endTop = quads.last.ur;
+  final centers = readerSelectionHandleCenters(
+    startAnchor: startBottom,
+    endAnchor: endBottom,
+    scale: scale,
+  );
+  final stemPaint = Paint()
+    ..color = accent
+    ..strokeWidth = 2.0 / scale
+    ..strokeCap = StrokeCap.round;
+  canvas.drawLine(startTop, startBottom, stemPaint);
+  canvas.drawLine(startBottom, centers.startCenter, stemPaint);
+  canvas.drawLine(endTop, endBottom, stemPaint);
+  canvas.drawLine(endBottom, centers.endCenter, stemPaint);
+
+  final radius = kReaderHandleRadiusPx / scale;
   final handleFill = Paint()..color = accent;
   final handleBorder = Paint()
     ..color = const Color(0xFFFFFCF5)
     ..style = PaintingStyle.stroke
-    ..strokeWidth = 1.3 / scale;
-  for (final point in [start, end]) {
+    ..strokeWidth = 1.4 / scale;
+  for (final point in [centers.startCenter, centers.endCenter]) {
     canvas.drawCircle(point, radius, handleFill);
     canvas.drawCircle(point, radius, handleBorder);
   }

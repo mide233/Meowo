@@ -60,23 +60,6 @@ class EditorFloatingCornerPills extends StatelessWidget {
               icon: Icons.fit_screen_outlined,
               onPressed: actions.onFitInfiniteContent,
             ),
-            if (controller.pageHasMindmapConnectors &&
-                !controller.readOnly &&
-                actions.onRelayoutMindmap != null)
-              _buildCompactEditorIcon(
-                key: const ValueKey('infinite-relayout-mindmap'),
-                tooltip: l10n.mindmapRelayoutTree,
-                icon: Icons.account_tree_outlined,
-                onPressed: actions.onRelayoutMindmap,
-              ),
-            if (controller.pageHasMindmapConnectors &&
-                actions.onStartMindmapPresentation != null)
-              _buildCompactEditorIcon(
-                key: const ValueKey('infinite-present-mindmap'),
-                tooltip: l10n.mindmapPresent,
-                icon: Icons.slideshow_outlined,
-                onPressed: actions.onStartMindmapPresentation,
-              ),
             if (actions.onToggleMinimap != null)
               _buildCompactEditorIcon(
                 key: const ValueKey('infinite-toggle-minimap'),

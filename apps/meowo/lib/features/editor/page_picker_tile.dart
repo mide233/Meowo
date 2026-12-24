@@ -98,7 +98,6 @@ class _PageTileState extends State<_PageTile> {
         oldSummary.background != summary.background ||
         oldSummary.width != summary.width ||
         oldSummary.height != summary.height ||
-        oldSummary.hasBody != summary.hasBody ||
         oldSummary.annotationCount != summary.annotationCount ||
         oldSummary.isNotePage != summary.isNotePage ||
         oldSummary.sourceIndex != summary.sourceIndex ||
@@ -193,7 +192,7 @@ class _PageTileState extends State<_PageTile> {
           }
           return Center(
             child: Icon(
-              summary.hasBody ? Icons.notes : Icons.description_outlined,
+              Icons.description_outlined,
               color: scheme.outline,
               size: placeholderSize,
             ),
@@ -473,14 +472,6 @@ class _PageTileState extends State<_PageTile> {
                                   ),
                                 ),
                               ),
-                              if (summary.hasBody) ...[
-                                const SizedBox(width: 6),
-                                Icon(
-                                  Icons.notes,
-                                  size: 14,
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                              ],
                             ],
                           ),
                         ],

@@ -13,7 +13,6 @@ import '../core/models.dart';
 import '../data/repository.dart';
 import '../features/editor/audio_notes.dart';
 import '../features/editor/book_region_snapshot.dart';
-import '../features/editor/book_mindmap_synthesizer.dart';
 import '../features/editor/editor_controller.dart';
 import '../features/memo/memo_controller.dart';
 import '../features/todo/embedded_task_harvester.dart';
@@ -601,33 +600,6 @@ class WorkspaceController extends ChangeNotifier {
   }) => _openDocumentInSplitAtPageImpl(id, pageIndex: pageIndex, focusNormalizedRegion: focusNormalizedRegion);
 
   bool _pinningExcerpt = false;
-
-  /// Synthesizes a structured Book-to-Mindmap DAG (root + chapters + highlighted
-  /// excerpts + live auto-routing Bézier connectors) onto the companion dot-grid
-  /// Infinite Study Board with non-destructive incremental deduplication.
-  ///
-  /// On wide viewports (`>= kSplitScreenMinWidth`), reveals the Study Board side
-  /// by side in Split View; on phones, switches directly to the Study Board so
-  /// the user can immediately explore and interact with the mindmap.
-  Future<
-    ({
-      EditorController board,
-      bool openedInSplit,
-      int cardsAdded,
-      int chaptersAdded,
-      int excerptsAdded,
-      int skippedDuplicates,
-    })?
-  >
-  synthesizeBookMindmap({
-    required EditorController bookController,
-    required List<MindmapExcerptInput> excerpts,
-    bool populatedChaptersOnly = true,
-    required double viewportWidth,
-    String boardSuffix = 'Study Board',
-    String untitledFallback = 'Untitled',
-    String Function(int startPage, int endPage)? pageGroupLabel,
-  }) => _synthesizeBookMindmapImpl(bookController: bookController, excerpts: excerpts, populatedChaptersOnly: populatedChaptersOnly, viewportWidth: viewportWidth, boardSuffix: boardSuffix, untitledFallback: untitledFallback, pageGroupLabel: pageGroupLabel);
 
   /// Appends a user-authored Markdown excerpt card directly onto an explicit
   /// target Note or Infinite Canvas without auto-creating unsolicited boards or

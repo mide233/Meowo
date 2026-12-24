@@ -154,10 +154,7 @@ extension _CanvasViewViewport on CanvasViewState {
           final page = controller.page;
           if (page == null || _viewportSize.isEmpty) return;
           _setState(() {
-            if (hasInfiniteContent(
-              page,
-              hiddenIds: controller.hiddenMindmapElementIds,
-            )) {
+            if (hasInfiniteContent(page)) {
               _fitInfiniteContent(_viewportSize, page);
             } else {
               _zoom = 1.0;
@@ -492,7 +489,6 @@ extension _CanvasViewViewport on CanvasViewState {
         oldPage.height != newPage.height ||
         oldPage.margins != newPage.margins ||
         oldPage.background != newPage.background ||
-        !identical(oldPage.body, newPage.body) ||
         oldPage.layers.length != newPage.layers.length) {
       return null;
     }
@@ -622,6 +618,8 @@ extension _CanvasViewViewport on CanvasViewState {
     _textSelectCreatedSelection = false;
     _textSelectStart = pagePoint;
     _textSelectMoved = true;
+    _textHandleGrabOffset = Offset.zero;
+    controller.beginSelectionHandleDrag(isStart: false);
   }
 
   Future<void> _loadAndSelectWordAt(Offset pagePoint) async {
@@ -658,7 +656,6 @@ extension _CanvasViewViewport on CanvasViewState {
     final content = infiniteContentBounds(
       page,
       padding: 48,
-      hiddenIds: controller.hiddenMindmapElementIds,
     );
     final availableWidth = math.max(1.0, viewport.width - 96);
     final availableHeight = math.max(1.0, viewport.height - 96);

@@ -22,7 +22,6 @@ PageSummary _summary(
     isNotePage: note,
     sourceIndex: sourceIndex,
     sourceAssetId: null,
-    hasBody: false,
   );
 }
 

@@ -899,18 +899,20 @@ TEST(Workspace, ListDocumentsSnippetsFlagAndQueryValidation) {
   const std::string page_id = created["pages"][0]["id"];
   const json page = core.call(
       {{"op", "get_page"}, {"documentId", id}, {"pageId", page_id}});
-  const json page_write{{"id", page["id"]},
-                        {"index", 0},
-                        {"width", page["width"]},
-                        {"height", page["height"]},
-                        {"background", page["background"]},
-                        {"isNotePage", false},
-                        {"sourceIndex", nullptr},
-                        {"sourceAssetId", nullptr},
-                        {"body", {{"type", "text"}, {"markdown", "BodyAnchor words"}}}};
+  const std::string layer_id = page["layers"][0]["id"];
+  const json body_el{{"id", "body-anchor-el"},
+                     {"layerId", layer_id},
+                     {"index", 0},
+                     {"data", {{"id", "body-anchor-el"},
+                               {"type", "text"},
+                               {"x", 40.0},
+                               {"y", 40.0},
+                               {"w", 300.0},
+                               {"h", 80.0},
+                               {"markdown", "BodyAnchor words"}}}};
   core.call({{"op", "save_document"},
              {"documentId", id},
-             {"upsertPages", json::array({page_write})}});
+             {"upsertElements", json::array({body_el})}});
 
   const json plain = core.call({{"op", "list_documents"}});
   ASSERT_EQ(plain["items"].size(), 1u);
@@ -1002,19 +1004,19 @@ TEST(Workspace, ListDocumentsSnippetsMatchStoredCatalogSources) {
   const json page = core.call(
       {{"op", "get_page"}, {"documentId", id}, {"pageId", page_id}});
   const std::string layer = page["layers"][0]["id"];
-  const json page_write{{"id", page["id"]},
-                        {"index", 0},
-                        {"width", page["width"]},
-                        {"height", page["height"]},
-                        {"background", page["background"]},
-                        {"isNotePage", false},
-                        {"sourceIndex", nullptr},
-                        {"sourceAssetId", nullptr},
-                        {"body", {{"type", "text"},
-                                  {"markdown", "MARKDOWN_UNIQUE_BODY"}}}};
+  const json body_el{{"id", "body-md-el"},
+                     {"layerId", layer},
+                     {"index", 0},
+                     {"data", {{"id", "body-md-el"},
+                               {"type", "text"},
+                               {"x", 40.0},
+                               {"y", 40.0},
+                               {"w", 300.0},
+                               {"h", 80.0},
+                               {"markdown", "MARKDOWN_UNIQUE_BODY"}}}};
   core.call({{"op", "save_document"},
              {"documentId", id},
-             {"upsertPages", json::array({page_write})}});
+             {"upsertElements", json::array({body_el})}});
 
   const fs::path source = temp.path / "asset-source.bin";
   write_binary_file(source, "asset-bytes");
@@ -1026,7 +1028,7 @@ TEST(Workspace, ListDocumentsSnippetsMatchStoredCatalogSources) {
   const std::string asset_id = asset["id"];
   const json text_element{{"id", "text-snippet"},
                           {"layerId", layer},
-                          {"index", 0},
+                          {"index", 1},
                           {"data", {{"id", "text-snippet"},
                                     {"type", "text"},
                                     {"x", 10.0},
@@ -1037,7 +1039,7 @@ TEST(Workspace, ListDocumentsSnippetsMatchStoredCatalogSources) {
   const json attachment_element{
       {"id", "attachment-snippet"},
       {"layerId", layer},
-      {"index", 1},
+      {"index", 2},
       {"data", {{"id", "attachment-snippet"},
                 {"type", "attachment"},
                 {"assetId", asset_id},
@@ -1078,19 +1080,21 @@ TEST(Workspace, ListDocumentsSnippetsNormalizeMatchAndBounds) {
   const std::string page_id = created["pages"][0]["id"];
   const json page = core.call(
       {{"op", "get_page"}, {"documentId", id}, {"pageId", page_id}});
+  const std::string layer = page["layers"][0]["id"];
   const auto set_body = [&](const std::string& md) {
-    const json page_write{{"id", page["id"]},
-                          {"index", 0},
-                          {"width", page["width"]},
-                          {"height", page["height"]},
-                          {"background", page["background"]},
-                          {"isNotePage", false},
-                          {"sourceIndex", nullptr},
-                          {"sourceAssetId", nullptr},
-                          {"body", {{"type", "text"}, {"markdown", md}}}};
+    const json el{{"id", "norm-txt"},
+                  {"layerId", layer},
+                  {"index", 0},
+                  {"data", {{"id", "norm-txt"},
+                            {"type", "text"},
+                            {"x", 40.0},
+                            {"y", 40.0},
+                            {"w", 300.0},
+                            {"h", 80.0},
+                            {"markdown", md}}}};
     core.call({{"op", "save_document"},
                {"documentId", id},
-               {"upsertPages", json::array({page_write})}});
+               {"upsertElements", json::array({el})}});
   };
   const auto query = [&](const std::string& value) {
     return core.call({{"op", "list_documents"},
@@ -1173,18 +1177,20 @@ TEST(Workspace, ListDocumentsSnippetsPreserveFiltersSortsAndSearchSemantics) {
     const std::string page_id = created["pages"][0]["id"];
     const json page = core.call(
         {{"op", "get_page"}, {"documentId", id}, {"pageId", page_id}});
-    const json page_write{{"id", page["id"]},
-                          {"index", 0},
-                          {"width", page["width"]},
-                          {"height", page["height"]},
-                          {"background", page["background"]},
-                          {"isNotePage", false},
-                          {"sourceIndex", nullptr},
-                          {"sourceAssetId", nullptr},
-                          {"body", {{"type", "text"}, {"markdown", body}}}};
+    const std::string layer = page["layers"][0]["id"];
+    const json el{{"id", "body-" + id},
+                  {"layerId", layer},
+                  {"index", 0},
+                  {"data", {{"id", "body-" + id},
+                            {"type", "text"},
+                            {"x", 40.0},
+                            {"y", 40.0},
+                            {"w", 300.0},
+                            {"h", 80.0},
+                            {"markdown", body}}}};
     core.call({{"op", "save_document"},
                {"documentId", id},
-               {"upsertPages", json::array({page_write})}});
+               {"upsertElements", json::array({el})}});
     return id;
   };
   const std::string id_a = create_with_body("Alpha Note", "shared needle alpha");
@@ -1294,19 +1300,20 @@ TEST(Workspace, ListDocumentsSnippetsReadOnlyWorkerMakesNoWrites) {
     const json page = owner.call({{"op", "get_page"},
                                   {"documentId", doc_id},
                                   {"pageId", page_id}});
-    const json page_write{
-        {"id", page["id"]},
-        {"index", 0},
-        {"width", page["width"]},
-        {"height", page["height"]},
-        {"background", page["background"]},
-        {"isNotePage", false},
-        {"sourceIndex", nullptr},
-        {"sourceAssetId", nullptr},
-        {"body", {{"type", "text"}, {"markdown", "worker needle text"}}}};
+    const std::string layer_id = page["layers"][0]["id"];
+    const json el{{"id", "worker-txt"},
+                  {"layerId", layer_id},
+                  {"index", 0},
+                  {"data", {{"id", "worker-txt"},
+                            {"type", "text"},
+                            {"x", 40.0},
+                            {"y", 40.0},
+                            {"w", 300.0},
+                            {"h", 80.0},
+                            {"markdown", "worker needle text"}}}};
     owner.call({{"op", "save_document"},
                 {"documentId", doc_id},
-                {"upsertPages", json::array({page_write})}});
+                {"upsertElements", json::array({el})}});
   }
   set_readonly_permissions(library.path, true);
   struct RestorePermissions {
@@ -1725,12 +1732,14 @@ TEST(Workspace, RenameDocumentRefactorsWikiLinksAndSourceRefsPreservingCode) {
       core.call({{"op", "get_page"}, {"documentId", id_b}, {"pageIndex", 0}});
   const std::string layer_b = full_page_b["layers"][0]["id"];
 
-  // Put [[Old Algebra]] in Doc B's body + text element AND inside inline/fenced code.
-  const json body_obj = {
+  // Put [[Old Algebra]] in two text elements AND inside inline/fenced code.
+  const json text_el_0 = {
+      {"id", "txt-0"},
+      {"type", "text"},
       {"x", 40.0},
       {"y", 40.0},
       {"w", 400.0},
-      {"h", 300.0},
+      {"h", 120.0},
       {"fontSize", 14.0},
       {"lineHeight", 1.4},
       {"color", "#111111"},
@@ -1743,7 +1752,7 @@ TEST(Workspace, RenameDocumentRefactorsWikiLinksAndSourceRefsPreservingCode) {
       {"id", "txt-1"},
       {"type", "text"},
       {"x", 50.0},
-      {"y", 100.0},
+      {"y", 180.0},
       {"w", 240.0},
       {"h", 60.0},
       {"fontSize", 14.0},
@@ -1755,16 +1764,13 @@ TEST(Workspace, RenameDocumentRefactorsWikiLinksAndSourceRefsPreservingCode) {
   };
   core.call({{"op", "save_document"},
              {"documentId", id_b},
-             {"upsertPages", json::array({json{{"id", page_b},
-                                               {"index", 0},
-                                               {"width", 612.0},
-                                               {"height", 792.0},
-                                               {"background", "blank"},
-                                               {"isNotePage", false},
-                                               {"body", body_obj}}})},
-             {"upsertElements", json::array({json{{"id", "txt-1"},
+             {"upsertElements", json::array({json{{"id", "txt-0"},
                                                   {"layerId", layer_b},
                                                   {"index", 0},
+                                                  {"data", text_el_0}},
+                                             json{{"id", "txt-1"},
+                                                  {"layerId", layer_b},
+                                                  {"index", 1},
                                                   {"data", text_el}}})}});
 
   // Create a memo linking [[Old Algebra]] + SourceRef.documentTitle.
@@ -1780,15 +1786,15 @@ TEST(Workspace, RenameDocumentRefactorsWikiLinksAndSourceRefsPreservingCode) {
                                   {"title", "Modern Algebra"}});
   EXPECT_EQ(renamed["title"], "Modern Algebra");
   ASSERT_TRUE(renamed.contains("updatedWikiLinks"));
-  EXPECT_EQ(renamed["updatedWikiLinks"].get<int64_t>(), 3);  // memo + body + text
+  EXPECT_EQ(renamed["updatedWikiLinks"].get<int64_t>(), 3);  // memo + 2 text elements
 
-  // Verify Doc B body & text updated while code spans stayed untouched.
+  // Verify Doc B text elements updated while code spans stayed untouched.
   const json page_b_after =
       core.call({{"op", "get_page"}, {"documentId", id_b}, {"pageIndex", 0}});
   EXPECT_EQ(
-      page_b_after["body"]["markdown"],
+      page_b_after["layers"][0]["elements"][0]["markdown"],
       "See [[Modern Algebra]] and `[[Old Algebra]]`.\n```\n[[Old Algebra]]\n```");
-  EXPECT_EQ(page_b_after["layers"][0]["elements"][0]["markdown"],
+  EXPECT_EQ(page_b_after["layers"][0]["elements"][1]["markdown"],
             "Card ref [[Modern Algebra|LA]]");
 
   // Verify Memo updated both wiki-links and SourceRef.documentTitle.

@@ -9,7 +9,6 @@ import 'book_raster.dart';
 import 'page_painter.dart';
 
 bool pageHasRasterContent(PageModel page) {
-  if (page.body != null) return true;
   for (final layer in page.layers) {
     if (!layer.visible || layer.opacity <= 0.01) continue;
     for (final element in layer.elements) {

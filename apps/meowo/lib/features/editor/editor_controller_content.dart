@@ -537,8 +537,6 @@ extension _EditorControllerContent on EditorController {
     _pageIndex = afterIndex;
     _activeLayerId = afterActiveLayer;
     _selectedIds.clear();
-    _foldedMindmapRoots.clear();
-    _invalidateMindmapFoldCache();
     _ephemeralNewCardId = null;
     _ephemeralNewConnectorId = null;
     _clearTextSelectionState();
@@ -869,7 +867,6 @@ extension _EditorControllerContent on EditorController {
       isNotePage: _meta.isBook,
       sourceIndex: null,
       sourceAssetId: null,
-      body: null,
       layers: [
         PageLayer(
           id: layerId,
@@ -923,7 +920,6 @@ extension _EditorControllerContent on EditorController {
       isNotePage: page.isNotePage,
       sourceIndex: null,
       sourceAssetId: null,
-      body: page.body,
       textContent: page.textContent,
       margins: page.margins,
       title: page.title,
@@ -957,7 +953,6 @@ extension _EditorControllerContent on EditorController {
           isNotePage: page.isNotePage,
           sourceIndex: page.sourceIndex,
           sourceAssetId: page.sourceAssetId,
-          body: null,
           layers: const [],
         ),
         newPage,
@@ -1025,7 +1020,6 @@ extension _EditorControllerContent on EditorController {
           isNotePage: page.isNotePage,
           sourceIndex: page.sourceIndex,
           sourceAssetId: page.sourceAssetId,
-          body: null,
           layers: const [],
         ),
         page,

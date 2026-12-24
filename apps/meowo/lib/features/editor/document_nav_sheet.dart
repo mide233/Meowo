@@ -28,7 +28,6 @@ class DocumentNavPanel extends StatelessWidget {
     this.onSelectPage,
     this.onOpenMemo,
     this.onOpenDocument,
-    this.onSynthesizeMindmap,
     this.docked = false,
     this.active = true,
   });
@@ -40,7 +39,6 @@ class DocumentNavPanel extends StatelessWidget {
   final ValueChanged<int>? onSelectPage;
   final ValueChanged<String>? onOpenMemo;
   final ValueChanged<String>? onOpenDocument;
-  final SynthesizeMindmapCallback? onSynthesizeMindmap;
   final bool docked;
   final bool active;
 
@@ -258,7 +256,6 @@ class DocumentNavPanel extends StatelessWidget {
                           controller: controller,
                           embedded: true,
                           keepOpenOnNavigate: docked,
-                          onSynthesizeMindmap: onSynthesizeMindmap,
                         ),
                       ),
                       bookmarksTab,
@@ -270,7 +267,6 @@ class DocumentNavPanel extends StatelessWidget {
                           embedded: true,
                           onSelectPage: docked ? onSelectPage : null,
                           keepOpenOnNavigate: docked,
-                          onSynthesizeMindmap: onSynthesizeMindmap,
                         ),
                       ),
                       linksTab,
@@ -314,7 +310,6 @@ Future<int?> showDocumentNavigationSideSheet(
   ValueChanged<DocumentNavTab>? onTabChanged,
   ValueChanged<String>? onOpenMemo,
   ValueChanged<String>? onOpenDocument,
-  SynthesizeMindmapCallback? onSynthesizeMindmap,
 }) {
   final reduced = MeowoMotion.reduce(context);
   final effectiveTab = controller.meta.isBook
@@ -340,7 +335,6 @@ Future<int?> showDocumentNavigationSideSheet(
           onTabChanged: onTabChanged,
           onOpenMemo: onOpenMemo,
           onOpenDocument: onOpenDocument,
-          onSynthesizeMindmap: onSynthesizeMindmap,
         );
       },
       transitionsBuilder: (dialogContext, animation, secondaryAnimation, child) {
@@ -374,7 +368,6 @@ class _ModalDocumentNavSheet extends StatefulWidget {
     this.onTabChanged,
     this.onOpenMemo,
     this.onOpenDocument,
-    this.onSynthesizeMindmap,
   });
 
   final EditorController controller;
@@ -382,7 +375,6 @@ class _ModalDocumentNavSheet extends StatefulWidget {
   final ValueChanged<DocumentNavTab>? onTabChanged;
   final ValueChanged<String>? onOpenMemo;
   final ValueChanged<String>? onOpenDocument;
-  final SynthesizeMindmapCallback? onSynthesizeMindmap;
 
   @override
   State<_ModalDocumentNavSheet> createState() => _ModalDocumentNavSheetState();
@@ -422,7 +414,6 @@ class _ModalDocumentNavSheetState extends State<_ModalDocumentNavSheet> {
                 tab: _tab,
                 onOpenMemo: widget.onOpenMemo,
                 onOpenDocument: widget.onOpenDocument,
-                onSynthesizeMindmap: widget.onSynthesizeMindmap,
                 onTabChanged: (next) {
                   if (next != _tab) {
                     setState(() => _tab = next);

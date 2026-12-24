@@ -88,8 +88,6 @@ CREATE TABLE pages (
   is_note_page    INTEGER NOT NULL DEFAULT 0,
   source_index    INTEGER,
   margin_json     TEXT NOT NULL DEFAULT '{}',
-  body_markdown   TEXT NOT NULL DEFAULT '',
-  body_style_json TEXT NOT NULL DEFAULT '{}',
   title           TEXT NOT NULL DEFAULT '',
   updated_at      INTEGER NOT NULL,
   hlc             TEXT NOT NULL,
@@ -307,7 +305,7 @@ CREATE VIRTUAL TABLE search_fts USING fts5(
 );
 
 CREATE TABLE wikilinks (
-  source_kind       TEXT NOT NULL CHECK(source_kind IN ('page_body','element_text','memo','epub_ann')),
+  source_kind       TEXT NOT NULL CHECK(source_kind IN ('element_text','memo','epub_ann')),
   source_id         TEXT NOT NULL,
   source_doc_id     TEXT,
   target_title_norm TEXT NOT NULL,
@@ -316,7 +314,7 @@ CREATE TABLE wikilinks (
 CREATE INDEX wikilinks_target_idx ON wikilinks(target_title_norm);
 
 CREATE TABLE embedded_tasks (
-  source_kind   TEXT NOT NULL CHECK(source_kind IN ('page_body','element_text','memo')),
+  source_kind   TEXT NOT NULL CHECK(source_kind IN ('element_text','memo')),
   source_id     TEXT NOT NULL,
   document_id   TEXT,
   page_index    INTEGER,
@@ -440,8 +438,7 @@ bool validate_workspace_vnext_schema(Database& db) {
              db, "pages",
              {"id", "document_id", "sort_key", "page_index", "width", "height",
               "background", "is_note_page", "source_index", "margin_json",
-              "body_markdown", "body_style_json", "updated_at", "hlc",
-              "local_seq", "deleted_at"},
+              "updated_at", "hlc", "local_seq", "deleted_at"},
              {"id"}) &&
          table_has_columns(
              db, "layers",
@@ -898,23 +895,17 @@ void rebuild_all_derived_indexes(Database& db) {
     }
   }
 
-  // 2. Pages body_markdown
-  {
+  // 2. Optional sheet titles (pages.title)
+  if (pages_has_title_column(db)) {
     Statement stmt(
         db,
-        "SELECT p.id, p.document_id, p.page_index, p.body_markdown, p.updated_at "
+        "SELECT p.id, p.document_id, p.page_index, p.title "
         "FROM pages p JOIN documents d ON d.id = p.document_id "
         "WHERE d.deleted_at IS NULL AND p.deleted_at IS NULL "
-        "  AND p.body_markdown != '';");
+        "  AND p.title != '';");
     while (stmt.step_row()) {
-      const std::string pid = stmt.column_text(0);
-      const std::string did = stmt.column_text(1);
-      const int idx = stmt.column_int(2);
-      const std::string body = stmt.column_text(3);
-      const int64_t upd = stmt.column_int64(4);
-      upsert_fts_row(db, "page_body", pid, did, idx, body);
-      sync_wikilinks_for_source(db, "page_body", pid, did, body);
-      sync_embedded_tasks_for_source(db, "page_body", pid, did, idx, body, upd);
+      upsert_fts_row(db, "page_title", stmt.column_text(0), stmt.column_text(1),
+                     stmt.column_int(2), stmt.column_text(3));
     }
   }
 

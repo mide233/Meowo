@@ -1098,43 +1098,8 @@ json Workspace::rename_document(const json& request) {
   std::set<std::string> updated_doc_ids;
 
   if (old_title != title) {
-    // 1. Refactor wikilinks in pages.body_markdown that point to old_literal_norm.
     if (allow_wikilink_rewrite) {
-      std::vector<std::tuple<std::string, std::string, int, std::string>> page_updates;
-      {
-        Statement ps(
-            *db_,
-            "SELECT p.id, p.document_id, p.page_index, p.body_markdown "
-            "FROM pages p "
-            "JOIN wikilinks w ON w.source_kind = 'page_body' AND w.source_id = p.id "
-            "WHERE w.target_title_norm = ? AND p.deleted_at IS NULL;");
-        ps.bind_text_static(1, old_literal_norm);
-        while (ps.step_row()) {
-          page_updates.emplace_back(ps.column_text(0), ps.column_text(1),
-                                    ps.column_int(2), ps.column_text(3));
-        }
-      }
-      for (const auto& [pid, pdoc, pidx, body] : page_updates) {
-        int hits = 0;
-        const std::string rewritten = rewrite_wikilinks(body, hits);
-        if (hits <= 0) continue;
-        updated_wikilinks += hits;
-        updated_doc_ids.insert(pdoc);
-        Statement upd(
-            *db_,
-            "UPDATE pages SET body_markdown = ?, updated_at = ?, hlc = ?, "
-            "local_seq = ? WHERE id = ?;");
-        upd.bind_text_static(1, rewritten);
-        upd.bind_int64(2, now);
-        upd.bind_text_static(3, stamp.hlc);
-        upd.bind_int64(4, stamp.local_seq);
-        upd.bind_text_static(5, pid);
-        upd.step_done();
-        upsert_fts_row(*db_, "page_body", pid, pdoc, pidx, rewritten);
-        sync_wikilinks_for_source(*db_, "page_body", pid, pdoc, rewritten);
-      }
-
-      // 2. Refactor wikilinks in text elements.
+      // 1. Refactor wikilinks in text elements.
       std::vector<std::tuple<std::string, std::string, int, std::string>> elem_updates;
       {
         Statement es(

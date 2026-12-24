@@ -78,6 +78,7 @@ extension _ReaderScrollSync on ReaderScrollViewState {
     _textSelectPending = false;
     _textSelectReleased = false;
     _textPrepGeneration++;
+    if (!controller.isDisposed) controller.endSelectionHandleDrag();
   }
 
   void _clearTextSelectionForNavigation() {
@@ -146,10 +147,26 @@ extension _ReaderScrollSync on ReaderScrollViewState {
     final start = activeController.selectionStart;
     final end = activeController.selectionEnd;
     if (start == null || end == null) return -1;
-    final threshold = 28 / math.max(scale, 0.01);
-    if ((pagePoint - end).distance <= threshold) return 1;
-    if ((pagePoint - start).distance <= threshold) return 0;
-    return -1;
+    final quads = activeController.selectedTextQuads;
+    final startAnchor = quads.isNotEmpty ? quads.first.ll : start;
+    final endAnchor = quads.isNotEmpty ? quads.last.lr : end;
+    final safeScale = math.max(scale, 0.01);
+    final centers = readerSelectionHandleCenters(
+      startAnchor: startAnchor,
+      endAnchor: endAnchor,
+      scale: safeScale,
+    );
+    final distStart = math.min(
+      (pagePoint - centers.startCenter).distance,
+      (pagePoint - start).distance,
+    );
+    final distEnd = math.min(
+      (pagePoint - centers.endCenter).distance,
+      (pagePoint - end).distance,
+    );
+    final threshold = 34 / safeScale;
+    if (distStart > threshold && distEnd > threshold) return -1;
+    return distStart <= distEnd ? 0 : 1;
   }
 
   void _onTextSelectPointerDown(
@@ -212,6 +229,7 @@ extension _ReaderScrollSync on ReaderScrollViewState {
         _textSelectReleased = false;
         _textPrepGeneration++;
         _pinCurrentPageForTextSelection(index, pageId);
+        activeController.beginSelectionHandleDrag(isStart: handle == 0);
         return;
       }
     }
@@ -277,10 +295,7 @@ extension _ReaderScrollSync on ReaderScrollViewState {
     if (_textSelectPending || !_textSelecting) return;
     if (_textSelectHandleIndex == 0 || _textSelectHandleIndex == 1) {
       if (!outside) {
-        controller.setSelectionHandle(
-          start: _textSelectHandleIndex == 0,
-          pagePoint: pagePoint,
-        );
+        controller.updateSelectionHandleDrag(pagePoint);
       }
       return;
     }
@@ -314,10 +329,7 @@ extension _ReaderScrollSync on ReaderScrollViewState {
     }
     if (_textSelectHandleIndex == 0 || _textSelectHandleIndex == 1) {
       if (!outside) {
-        controller.setSelectionHandle(
-          start: _textSelectHandleIndex == 0,
-          pagePoint: pagePoint,
-        );
+        controller.updateSelectionHandleDrag(pagePoint);
       }
     } else if (!_textSelectMoved) {
       controller.selectWordAt(outside ? (start ?? pagePoint) : pagePoint);

@@ -7,7 +7,14 @@ extension _CanvasViewOverlays on CanvasViewState {
     if (_fittedPageId != null && _fittedPageId != page.id) {
       _resetViewForNewPage(keepZoom: controller.readerMode);
     }
-    if (controller.tool != EditorTool.textSelect && _textSelecting) {
+    final handHandleDragging =
+        controller.tool == EditorTool.hand &&
+        controller.readerMode &&
+        controller.meta.isBook &&
+        _activePointerTool == EditorTool.textSelect;
+    if (controller.tool != EditorTool.textSelect &&
+        !handHandleDragging &&
+        _textSelecting) {
       _resetTextSelectionGesture();
       _toolPointer = null;
       _toolKind = null;
@@ -51,10 +58,7 @@ extension _CanvasViewOverlays on CanvasViewState {
           if (_needsFit || _fittedPageId != page.id) {
             _zoom = 1.0;
             _lastScale = 1.0;
-            if (hasInfiniteContent(
-              page,
-              hiddenIds: controller.hiddenMindmapElementIds,
-            )) {
+            if (hasInfiniteContent(page)) {
               _fitInfiniteContent(viewport, page);
             } else {
               _offset = _clampInfiniteOffset(kInfiniteOriginScreen, 1);
@@ -66,14 +70,6 @@ extension _CanvasViewOverlays on CanvasViewState {
                 (previousViewport.center(Offset.zero) - previousOffset) / previousLastScale;
             final nextScale = _zoom.clamp(kInfiniteMinZoom, kInfiniteMaxZoom).toDouble();
             _offset = viewport.center(Offset.zero) - centerWorld * nextScale;
-            if (_isPresenting) {
-              final pres = widget.presentation!;
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (mounted && widget.presentation == pres) {
-                  focusWorldRect(pres.currentCameraTarget);
-                }
-              });
-            }
           }
           _lastScale = _zoom.clamp(kInfiniteMinZoom, kInfiniteMaxZoom).toDouble();
           _zoom = _lastScale;
@@ -149,7 +145,6 @@ extension _CanvasViewOverlays on CanvasViewState {
             !_viewGesture) {
           final hasComplexStaticContent =
               page.background != PageBackground.blank ||
-              (page.body?.markdown.trim().isNotEmpty ?? false) ||
               page.layers.any((l) => l.visible && l.elements.isNotEmpty) ||
               raster != null;
           if (hasComplexStaticContent) {
@@ -163,18 +158,16 @@ extension _CanvasViewOverlays on CanvasViewState {
           }
         }
 
-        final cursor = _isPresenting
-            ? SystemMouseCursors.grab
-            : switch (controller.tool) {
-                EditorTool.hand => SystemMouseCursors.grab,
-                EditorTool.select => SystemMouseCursors.basic,
-                EditorTool.textSelect => SystemMouseCursors.text,
-                EditorTool.pen ||
-                EditorTool.highlighter ||
-                EditorTool.eraser ||
-                EditorTool.shape ||
-                EditorTool.laser => SystemMouseCursors.precise,
-              };
+        final cursor = switch (controller.tool) {
+          EditorTool.hand => SystemMouseCursors.grab,
+          EditorTool.select => SystemMouseCursors.basic,
+          EditorTool.textSelect => SystemMouseCursors.text,
+          EditorTool.pen ||
+          EditorTool.highlighter ||
+          EditorTool.eraser ||
+          EditorTool.shape ||
+          EditorTool.laser => SystemMouseCursors.precise,
+        };
         final searchHighlights = _searchHighlightsFor(page);
         final halo = controller.regionFocusHalo;
         final Rect? regionFocusRect =
@@ -344,42 +337,6 @@ extension _CanvasViewOverlays on CanvasViewState {
                   ),
                 ),
                 ),
-                if (widget.presentation != null && _isInfinite)
-                  Positioned.fill(
-                    child: ListenableBuilder(
-                      listenable: widget.presentation!,
-                      builder: (context, _) => MindmapSpotlightVeilLayer(
-                        page: page,
-                        presentation: widget.presentation!,
-                        canvasOffset: _offset,
-                        scale: _lastScale,
-                        viewport: viewport,
-                        darkSurface: controller.paperTone.isDark,
-                      ),
-                    ),
-                  ),
-                if (_interactionPolicy.allowsInkMutation &&
-                    !controller.isInlineEditing &&
-                    _isInfinite &&
-                    controller.pageHasMindmapConnectors &&
-                    _lasso.isEmpty &&
-                    _toolPointer == null)
-                  Positioned.fill(
-                    child: ValueListenableBuilder<bool>(
-                      valueListenable: _drawingNotifier,
-                      builder: (context, drawing, _) {
-                        if (drawing) return const SizedBox.shrink();
-                        return Stack(
-                          fit: StackFit.expand,
-                          children: _buildMindmapFoldPills(
-                            context,
-                            page: page,
-                            viewport: viewport,
-                          ),
-                        );
-                      },
-                    ),
-                  ),
                 if (_interactionPolicy.allowsInkMutation &&
                     !controller.readOnly &&
                     !controller.isInlineEditing &&
@@ -420,8 +377,7 @@ extension _CanvasViewOverlays on CanvasViewState {
                     viewport: viewport,
                   ),
                 if (_interactionPolicy.allowsCanvasOverlays &&
-                    (controller.pageHasTapeStrokes ||
-                        (_isInfinite && controller.hasFoldedMindmapBranches)) &&
+                    controller.pageHasTapeStrokes &&
                     !controller.isInlineEditing)
                   Positioned(
                     top: 12,
@@ -434,62 +390,33 @@ extension _CanvasViewOverlays on CanvasViewState {
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          if (controller.pageHasTapeStrokes)
-                            ActionChip(
-                              key: const ValueKey('canvas-tape-toggle-pill'),
-                              visualDensity: VisualDensity.compact,
-                              materialTapTargetSize:
-                                  MaterialTapTargetSize.shrinkWrap,
-                              avatar: Icon(
-                                controller.allPageTapeRevealed
-                                    ? Icons.visibility_off_outlined
-                                    : Icons.visibility_outlined,
-                                size: 16,
-                              ),
-                              label: Text(
-                                controller.allPageTapeRevealed
-                                    ? context.l10n.tapeCoverAll
-                                    : context.l10n.tapeRevealAll,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              onPressed: () {
-                                unawaited(HapticFeedback.selectionClick());
-                                controller.toggleAllTapeVisibility();
-                              },
+                          ActionChip(
+                            key: const ValueKey('canvas-tape-toggle-pill'),
+                            visualDensity: VisualDensity.compact,
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                            avatar: Icon(
+                              controller.allPageTapeRevealed
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                              size: 16,
                             ),
-                          if (_isInfinite &&
-                              controller.hasFoldedMindmapBranches) ...[
-                            if (controller.pageHasTapeStrokes)
-                              const SizedBox(height: 6),
-                            ActionChip(
-                              key: const ValueKey('canvas-mindmap-expand-all'),
-                              visualDensity: VisualDensity.compact,
-                              materialTapTargetSize:
-                                  MaterialTapTargetSize.shrinkWrap,
-                              avatar: const Icon(
-                                Icons.unfold_more_rounded,
-                                size: 16,
+                            label: Text(
+                              controller.allPageTapeRevealed
+                                  ? context.l10n.tapeCoverAll
+                                  : context.l10n.tapeRevealAll,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
                               ),
-                              label: Text(
-                                context.l10n.mindmapExpandAll,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              onPressed: () {
-                                unawaited(HapticFeedback.selectionClick());
-                                controller.expandAllMindmapBranches();
-                              },
                             ),
-                          ],
+                            onPressed: () {
+                              unawaited(HapticFeedback.selectionClick());
+                              controller.toggleAllTapeVisibility();
+                            },
+                          ),
                         ],
                       ),
                     ),
@@ -498,16 +425,13 @@ extension _CanvasViewOverlays on CanvasViewState {
                     _isInfinite &&
                     _minimapVisible &&
                     !controller.isInlineEditing &&
-                    hasInfiniteContent(
-                      page,
-                      hiddenIds: controller.hiddenMindmapElementIds,
-                    ))
+                    hasInfiniteContent(page))
                   Positioned(
                     right: 12,
                     bottom: widget.minimapBottomInset,
                     child: SpatialMinimap(
                       page: page,
-                      hiddenIds: controller.hiddenMindmapElementIds,
+                      hiddenIds: const {},
                       visibleWorldRect: (_lastScale > 0 && !_viewportSize.isEmpty)
                           ? Rect.fromLTWH(
                               -_offset.dx / _lastScale,
@@ -638,16 +562,6 @@ extension _CanvasViewOverlays on CanvasViewState {
         (!controller.readOnly && !controller.readerMode)
             ? controller.inlineEditingElementId
             : null;
-    final hiddenMindmapIds = controller.hiddenMindmapElementIds;
-    final hiddenMindmapVersion = _syncSetVersion(
-      hiddenMindmapIds,
-      _lastHiddenMindmapIds,
-      _hiddenMindmapVersion,
-      (next, ver) {
-        _lastHiddenMindmapIds = next;
-        _hiddenMindmapVersion = ver;
-      },
-    );
     final revealedTapeIds = controller.revealedTapeIds;
     final revealedTapeVersion = _syncSetVersion(
       revealedTapeIds,
@@ -751,7 +665,7 @@ extension _CanvasViewOverlays on CanvasViewState {
       readingTheme: controller.readingTheme,
       paperTone: controller.paperTone,
       hiddenElementId: hiddenElementId,
-      hiddenElementsVersion: hiddenMindmapVersion,
+      hiddenElementsVersion: 0,
       revealedTapeVersion: revealedTapeVersion,
       audioDimmedVersion: audioDimmedVersion,
       infiniteHeaderTitle: infiniteHeaderTitle,
@@ -811,7 +725,6 @@ extension _CanvasViewOverlays on CanvasViewState {
         paintStrokes: true,
         visibleWorld: infiniteCullWorld,
         hiddenElementId: hiddenElementId,
-        hiddenElementIds: hiddenMindmapIds,
         revealedTapeIds: revealedTapeIds,
         audioDimmedElementIds: audioDimmedIds,
         darkSurface: controller.paperTone.isDark,
@@ -830,7 +743,6 @@ extension _CanvasViewOverlays on CanvasViewState {
         readingTheme: controller.readingTheme,
         paperTone: controller.paperTone,
         hiddenElementId: hiddenElementId,
-        hiddenElementIds: hiddenMindmapIds,
         revealedTapeIds: revealedTapeIds,
         audioDimmedElementIds: audioDimmedIds,
       );
@@ -849,120 +761,6 @@ extension _CanvasViewOverlays on CanvasViewState {
       _clearStaticBacking();
     }
     return _staticPicture!;
-  }
-
-  List<Widget> _buildMindmapFoldPills(
-    BuildContext context, {
-    required PageModel page,
-    required Size viewport,
-  }) {
-    final parents = controller.foldableMindmapParents;
-    if (parents.isEmpty || _lastScale < 0.14) return const [];
-    final l10n = context.l10n;
-    final scheme = Theme.of(context).colorScheme;
-    final folded = controller.foldedMindmapRoots;
-    final pills = <Widget>[];
-    for (final entry in parents.entries) {
-      if (pills.length >= 40) break; // Bound overlay count for 120Hz fluidity.
-      final el = page.elementById(entry.key);
-      if (el == null) continue;
-      final b = connectorElementBounds(el);
-      final rightPx = _offset.dx + b.right * _lastScale;
-      final centerYPx = _offset.dy + b.center.dy * _lastScale;
-      if (rightPx < -24 ||
-          rightPx > viewport.width + 24 ||
-          centerYPx < -24 ||
-          centerYPx > viewport.height + 24) {
-        continue;
-      }
-      final isFolded = folded.contains(entry.key);
-      final isSelected = controller.selectedIds.contains(entry.key);
-      final count = entry.value;
-      // Center the 44dp touch target right on the arrow exit port (`rightPx`)
-      // so expanded `-` dots NEVER drift onto the next column's text at low
-      // zoom, while still clearing the right text-reflow handle when selected!
-      final anchorX = rightPx + (isFolded ? 12.0 : (isSelected ? 14.0 : 2.0));
-      pills.add(
-        Positioned(
-          left: anchorX - 22.0,
-          top: centerYPx - 22.0,
-          child: MediaQuery.withClampedTextScaling(
-            maxScaleFactor: 1.4,
-            child: Semantics(
-              button: true,
-              label: isFolded
-                  ? l10n.mindmapExpandBranch(count)
-                  : l10n.mindmapCollapseBranch(count),
-              child: GestureDetector(
-                key: ValueKey('mindmap-fold-${entry.key}'),
-                behavior: HitTestBehavior.opaque,
-                onTap: () {
-                  unawaited(HapticFeedback.selectionClick());
-                  controller.toggleMindmapFold(entry.key);
-                },
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    minWidth: 44,
-                    minHeight: 44,
-                  ),
-                  child: Center(
-                    child: AnimatedContainer(
-                      duration: MeowoMotion.reduce(context)
-                          ? Duration.zero
-                          : MeowoMotion.exitFast,
-                      constraints: BoxConstraints(
-                        minWidth: isFolded ? 22 : 16,
-                        minHeight: isFolded ? 18 : 16,
-                      ),
-                      padding: EdgeInsets.symmetric(
-                        horizontal: isFolded ? 5 : 3,
-                        vertical: isFolded ? 1.5 : 0.5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: isFolded
-                            ? scheme.primaryContainer
-                            : MeowoSurface.floatingColor(scheme).withValues(
-                                alpha: 0.92,
-                              ),
-                        borderRadius: BorderRadius.circular(9),
-                        border: Border.all(
-                          color: isFolded
-                              ? scheme.primary
-                              : scheme.outlineVariant.withValues(alpha: 0.85),
-                          width: 0.9,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: scheme.shadow.withValues(alpha: 0.12),
-                            blurRadius: 2.5,
-                            offset: const Offset(0, 1),
-                          ),
-                        ],
-                      ),
-                      child: Text(
-                        isFolded ? '+$count' : '−',
-                        textAlign: TextAlign.center,
-                        maxLines: 1,
-                        softWrap: false,
-                        style: TextStyle(
-                          fontSize: isFolded ? 10.5 : 10,
-                          height: 1.1,
-                          fontWeight: FontWeight.w700,
-                          color: isFolded
-                              ? scheme.onPrimaryContainer
-                              : scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-    return pills;
   }
 
   Widget _buildSelectionPickerBar(
@@ -1010,16 +808,6 @@ extension _CanvasViewOverlays on CanvasViewState {
     final centerX = (leftPx + rightPx) * 0.5;
     final singleEl = controller.singleSelectedElement;
     final hasTextEdit = singleEl is TextElement;
-    final singleCardId =
-        (singleEl is TextElement ||
-            singleEl is ImageElement ||
-            singleEl is AttachmentElement)
-        ? singleEl!.id
-        : null;
-    final showMindmapBranchActions = _isInfinite && singleCardId != null;
-    final showSelectBranch =
-        showMindmapBranchActions &&
-        controller.hasMindmapDescendants(singleCardId);
     final canConnect = controller.selectedConnectableCount >= 2;
     final hasSelectedTextCards = controller.selectedTextElements.isNotEmpty;
     final hasSelectedStrokes = controller.selectionHasStrokes;
@@ -1030,8 +818,6 @@ extension _CanvasViewOverlays on CanvasViewState {
         (hasTextEdit ? 1 : 0) +
         (hasSelectedTextCards ? 1 : 0) + // semantic card tint picker
         (hasSelectedStrokes ? 1 : 0) + // 1-tap stroke color & width
-        (showMindmapBranchActions ? 2 : 0) + // +child +sibling
-        (showSelectBranch ? 1 : 0) +
         (canConnect ? 2 : 0) + // connect + auto-arrange
         (showOutline ? 1 : 0);
     if (!hasSelectedTextCards && _tintPickerExpanded) {
@@ -1165,44 +951,6 @@ extension _CanvasViewOverlays on CanvasViewState {
                             });
                           },
                         ),
-                  if (showMindmapBranchActions) ...[
-                    pillAction(
-                      key: const ValueKey('selection-pill-add-child'),
-                      semanticLabel: l10n.mindmapAddChild,
-                      icon: Icons.subdirectory_arrow_right_rounded,
-                      color: scheme.primary,
-                      onTap: () {
-                        unawaited(HapticFeedback.selectionClick());
-                        controller.addMindmapChildCard(parentId: singleCardId);
-                      },
-                    ),
-                    pillAction(
-                      key: const ValueKey('selection-pill-add-sibling'),
-                      semanticLabel: l10n.mindmapAddSibling,
-                      icon: Icons.add_box_outlined,
-                      onTap: () {
-                        unawaited(HapticFeedback.selectionClick());
-                        controller.addMindmapSiblingCard(
-                          siblingId: singleCardId,
-                        );
-                      },
-                    ),
-                  ],
-                  if (showSelectBranch)
-                    pillAction(
-                      key: const ValueKey('selection-pill-select-branch'),
-                      semanticLabel: l10n.mindmapSelectBranch,
-                      icon: Icons.account_tree_outlined,
-                      onTap: () {
-                        unawaited(HapticFeedback.selectionClick());
-                        final count = controller.selectMindmapBranch(
-                          rootId: singleCardId,
-                        );
-                        if (count > 1) {
-                          _showFeedbackBadge(l10n.mindmapBranchSelected(count));
-                        }
-                      },
-                    ),
                   if (canConnect) ...[
                     pillAction(
                       key: const ValueKey('selection-pill-connect'),

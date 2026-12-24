@@ -21,7 +21,6 @@ PageModel _page({
     isNotePage: false,
     sourceIndex: null,
     sourceAssetId: null,
-    body: null,
     textContent: textContent,
     layers: layers ??
         [
@@ -48,7 +47,6 @@ PageSummary _summary(int index, {bool note = false, int? sourceIndex}) {
     isNotePage: note,
     sourceIndex: sourceIndex,
     sourceAssetId: null,
-    hasBody: false,
   );
 }
 
@@ -924,7 +922,6 @@ void main() {
         'height': 20,
         'background': 'blank',
         'isNotePage': false,
-        'hasBody': false,
       });
       expect(summary.annotationCount, 0);
       expect(summary.copyWith(annotationCount: 3).annotationCount, 3);
@@ -936,11 +933,10 @@ void main() {
         'height': 20,
         'background': 'blank',
         'isNotePage': false,
-        'hasBody': false,
         'annotationCount': 7,
       });
       expect(parsed.annotationCount, 7);
-      expect(parsed.copyWith(hasBody: true).annotationCount, 7);
+      expect(parsed.copyWith(title: 'Renamed').annotationCount, 7);
       expect(
         PageSummary.fromJson({
           'id': 'p',
@@ -1002,8 +998,7 @@ void main() {
   });
 
   group('save batch fast paths', () {
-    test('identity and equal body comparisons avoid unnecessary entities', () {
-      final body = const BodyText(markdown: 'same');
+    test('identity and equal title comparisons avoid unnecessary entities', () {
       final element = const TextElement(
         id: 't',
         x: 1,
@@ -1012,23 +1007,19 @@ void main() {
         h: 40,
         markdown: 'x',
       );
-      final before = _page(elements: [element]).copyWith(body: body);
+      final before = _page(elements: [element]).copyWith(title: 'same');
       expect(diffPage(before, before).isEmpty, isTrue);
       expect(estimateDiffWeight(before, before), 0);
 
-      final sameBodyNewInstance = before.copyWith(
-        body: const BodyText(markdown: 'same'),
-      );
-      expect(diffPage(before, sameBodyNewInstance).isEmpty, isTrue);
-      expect(estimateDiffWeight(before, sameBodyNewInstance), 0);
+      final sameTitle = before.copyWith(title: 'same');
+      expect(diffPage(before, sameTitle).isEmpty, isTrue);
+      expect(estimateDiffWeight(before, sameTitle), 0);
 
-      final changedBody = before.copyWith(
-        body: const BodyText(markdown: 'changed'),
-      );
-      final bodyBatch = diffPage(before, changedBody);
-      expect(bodyBatch.upsertPages.keys, ['p1']);
-      expect(bodyBatch.upsertElements, isEmpty);
-      expect(estimateDiffWeight(before, changedBody), greaterThan(0));
+      final changedTitle = before.copyWith(title: 'changed');
+      final titleBatch = diffPage(before, changedTitle);
+      expect(titleBatch.upsertPages.keys, ['p1']);
+      expect(titleBatch.upsertElements, isEmpty);
+      expect(estimateDiffWeight(before, changedTitle), greaterThan(0));
 
       // Shared element with same position/index stays out of the batch.
       final samePageNewLayers = before.copyWith(

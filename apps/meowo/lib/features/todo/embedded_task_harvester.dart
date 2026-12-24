@@ -8,7 +8,7 @@ import '../editor/editor_controller.dart';
 import '../editor/markdown_text.dart';
 
 /// Origin of a Markdown `- [ ]` / `- [x]` task harvested across the workspace.
-enum EmbeddedTaskSourceKind { noteBody, canvasCard, memoBasic, memoDetail }
+enum EmbeddedTaskSourceKind { canvasCard, memoBasic, memoDetail }
 
 /// A live, bidirectional Markdown checklist task harvested from a Note,
 /// Infinite Study Board card, Book Note page, or IM Memo.
@@ -162,30 +162,6 @@ void _harvestPageTasks({
 }) {
   if (out.length >= maxTasks) return;
 
-  final body = page.body;
-  if (body != null && body.markdown.contains('[')) {
-    for (final t in extractIndexedMarkdownTasks(body.markdown)) {
-      if (out.length >= maxTasks) return;
-      out.add(
-        EmbeddedMarkdownTask(
-          key: 'doc:$documentId:${page.id}:body:${t.taskIndex}',
-          sourceKind: EmbeddedTaskSourceKind.noteBody,
-          title: t.text,
-          completed: t.completed,
-          taskIndex: t.taskIndex,
-          sourceTitle: documentTitle,
-          updatedAt: updatedAt,
-          documentId: documentId,
-          documentKind: documentKind,
-          pageIndex: pageIndex,
-          pageId: page.id,
-          elementId: null,
-          worldCenter: Offset(body.x + body.w * 0.5, body.y + body.h * 0.5),
-        ),
-      );
-    }
-  }
-
   for (final layer in page.layers) {
     if (!layer.visible) continue;
     for (final el in layer.elements) {
@@ -290,8 +266,7 @@ List<EmbeddedMarkdownTask> harvestWorkspaceEmbeddedTasks({
         } else {
           model = openTab.peekReaderPage(i);
           if (model == null &&
-              (summary.hasBody ||
-                  summary.annotationCount > 0 ||
+              (summary.annotationCount > 0 ||
                   doc.kind == DocumentKind.infinite)) {
             try {
               model = workspace.repository.getPage(doc.id, pageIndex: i);
@@ -334,8 +309,7 @@ List<EmbeddedMarkdownTask> harvestWorkspaceEmbeddedTasks({
           break;
         }
         final summary = opened.pages[i];
-        if (!summary.hasBody &&
-            summary.annotationCount == 0 &&
+        if (summary.annotationCount == 0 &&
             doc.kind != DocumentKind.infinite) {
           continue;
         }
@@ -469,8 +443,7 @@ Future<List<EmbeddedMarkdownTask>> harvestEmbeddedTasksNative(
       } else {
         model = tab.peekReaderPage(i);
         if (model == null &&
-            (summary.hasBody ||
-                summary.annotationCount > 0 ||
+            (summary.annotationCount > 0 ||
                 tab.kind == DocumentKind.infinite)) {
           try {
             model = workspace.repository.getPage(docId, pageIndex: i);
@@ -548,23 +521,7 @@ Future<List<EmbeddedMarkdownTask>> harvestEmbeddedTasksNative(
     final docTitle = readString(row['documentTitle']).trim();
     final docKind = docKindById[docId] ?? DocumentKind.paged;
 
-    if (rawSourceKind == 'page_body') {
-      out.add(
-        EmbeddedMarkdownTask(
-          key: 'doc:$docId:$sourceId:body:$taskIndex',
-          sourceKind: EmbeddedTaskSourceKind.noteBody,
-          title: title,
-          completed: completed,
-          taskIndex: taskIndex,
-          sourceTitle: docTitle,
-          updatedAt: updatedAt,
-          documentId: docId,
-          documentKind: docKind,
-          pageIndex: pageIndex,
-          pageId: sourceId,
-        ),
-      );
-    } else if (rawSourceKind == 'element_text') {
+    if (rawSourceKind == 'element_text') {
       final openTab = openTabByDocId[docId];
       String? resolvedPageId;
       if (openTab != null &&
@@ -706,19 +663,10 @@ Future<bool> toggleEmbeddedMarkdownTask({
   // Closed document or non-active page: atomic read -> verify -> diffPage -> saveDocument!
   final before = workspace.repository.getPage(docId, pageIndex: pageIndex);
   if (pageId != null && before.id != pageId) return false;
+  final elementId = task.elementId;
+  if (elementId == null) return false;
   PageModel? after;
-  if (task.elementId == null) {
-    final body = before.body;
-    if (body == null) return false;
-    final nextMd = toggleVerifiedMarkdownTaskAt(
-      body.markdown,
-      task.taskIndex,
-      expectedCompleted: task.completed,
-      expectedText: task.title,
-    );
-    if (nextMd == null) return false;
-    after = before.copyWith(body: body.copyWith(markdown: nextMd));
-  } else {
+  {
     var updated = false;
     final nextLayers = <PageLayer>[];
     for (final layer in before.layers) {
@@ -729,7 +677,7 @@ Future<bool> toggleEmbeddedMarkdownTask({
       var layerChanged = false;
       final nextElements = <CanvasElement>[];
       for (final el in layer.elements) {
-        if (el.id == task.elementId && el is TextElement) {
+        if (el.id == elementId && el is TextElement) {
           final nextMd = toggleVerifiedMarkdownTaskAt(
             el.markdown,
             task.taskIndex,
@@ -787,7 +735,6 @@ Future<bool> openEmbeddedTaskSource({
   final active = workspace.activeTab;
   if (active != null && !active.isDisposed && active.documentId == task.documentId) {
     if (task.elementId != null) {
-      active.expandAncestorsOf(task.elementId!);
       final el = active.page?.elementById(task.elementId!);
       if (el != null) {
         active.requestFocusWorldPoint(

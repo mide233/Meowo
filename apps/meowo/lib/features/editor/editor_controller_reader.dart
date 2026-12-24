@@ -401,6 +401,7 @@ extension _EditorControllerReader on EditorController {
   void _clearTextSelectionState() {
     _textAnchorIndex = null;
     _textFocusIndex = null;
+    _textHandleFixedIndex = null;
     _textAnchorPoint = null;
     _textFocusPoint = null;
   }
@@ -475,8 +476,55 @@ extension _EditorControllerReader on EditorController {
     return true;
   }
 
+  void _beginSelectionHandleDragImpl({required bool isStart}) {
+    if (_disposed || !_hasTextSelectionState()) return;
+    final oldStartIndex = math.min(_textAnchorIndex!, _textFocusIndex!);
+    final oldEndIndex = math.max(_textAnchorIndex!, _textFocusIndex!);
+    final oldStartPoint = selectionStart!;
+    final oldEndPoint = selectionEnd!;
+    _textHandleFixedIndex = isStart ? oldEndIndex : oldStartIndex;
+    _textAnchorIndex = _textHandleFixedIndex;
+    _textAnchorPoint = isStart ? oldEndPoint : oldStartPoint;
+    _textFocusIndex = isStart ? oldStartIndex : oldEndIndex;
+    _textFocusPoint = isStart ? oldStartPoint : oldEndPoint;
+  }
+
+  bool _updateSelectionHandleDragImpl(ui.Offset pagePoint) {
+    if (_disposed || !_hasTextSelectionState()) return false;
+    final flat = _flatCharsForCurrentLines();
+    if (flat.isEmpty) return false;
+    final fixed = _textHandleFixedIndex;
+    if (fixed == null) return false;
+    final exactIndex = hitTestReaderTextGlyphs(flat, pagePoint);
+    final index =
+        exactIndex ?? nearestReaderTextGlyph(flat, pagePoint, maxDistance: 240.0);
+    if (index == null) return false;
+    final clampedFixed = fixed.clamp(0, flat.length - 1);
+    final nextPoint = exactIndex != null
+        ? pagePoint
+        : (index < clampedFixed
+            ? flat[index].char.quad.ll
+            : flat[index].char.quad.lr);
+    final changed =
+        _textAnchorIndex != clampedFixed ||
+        _textFocusIndex != index ||
+        _textFocusPoint != nextPoint;
+    _textAnchorIndex = clampedFixed;
+    _textFocusIndex = index;
+    _textFocusPoint = nextPoint;
+    if (changed) _notify();
+    return true;
+  }
+
+  void _endSelectionHandleDragImpl() {
+    _textHandleFixedIndex = null;
+  }
+
   bool _setSelectionHandleImpl({required bool start, required ui.Offset pagePoint}) {
     if (_disposed || !_hasTextSelectionState()) return false;
+    if (_textHandleFixedIndex != null) {
+      return _updateSelectionHandleDragImpl(pagePoint);
+    }
     final flat = _flatCharsForCurrentLines();
     final exactIndex = hitTestReaderTextGlyphs(flat, pagePoint);
     final index = exactIndex ?? nearestReaderTextGlyph(flat, pagePoint);

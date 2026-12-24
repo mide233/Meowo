@@ -148,7 +148,7 @@ int main() {
       page_upserts.push_back(json{{"id", page_id}, {"index", i}, {"width", 595.276},
                                   {"height", 841.89}, {"background", "blank"},
                                   {"isNotePage", false}, {"sourceIndex", nullptr},
-                                  {"sourceAssetId", nullptr}, {"body", nullptr}});
+                                  {"sourceAssetId", nullptr}});
       layer_upserts.push_back(json{{"id", layer_id}, {"pageId", page_id}, {"index", 0},
                                    {"name", ""}, {"visible", true}, {"locked", false},
                                    {"opacity", 1.0}});
@@ -399,16 +399,24 @@ int main() {
       if (i % 10 == 0) {
         md += "Key result: hyperbolic manifold theorem holds globally.\n";
       }
+      const json page_obj = call(h500, {{"op", "get_page"},
+                                        {"documentId", doc_id},
+                                        {"pageId", page_id}});
+      const std::string layer_id = page_obj["layers"][0]["id"];
       call(h500, {{"op", "save_document"},
                   {"documentId", doc_id},
-                  {"upsertPages",
-                   json::array({json{{"id", page_id},
+                  {"upsertElements",
+                   json::array({json{{"id", "bench-txt-" + std::to_string(i)},
+                                     {"layerId", layer_id},
                                      {"index", 0},
-                                     {"width", 595.276},
-                                     {"height", 841.89},
-                                     {"background", "blank"},
-                                     {"isNotePage", false},
-                                     {"body", {{"markdown", md}}}}})}});
+                                     {"data",
+                                      {{"id", "bench-txt-" + std::to_string(i)},
+                                       {"type", "text"},
+                                       {"x", 40.0},
+                                       {"y", 40.0},
+                                       {"w", 400.0},
+                                       {"h", 300.0},
+                                       {"markdown", md}}}}})}});
     }
     meowo_workspace_close(h500);
 

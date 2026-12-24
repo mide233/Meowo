@@ -29,13 +29,11 @@ extension _EditorControllerScroll on EditorController {
     if (_disposed || readOnly) return false;
     final page = _page;
     if (page == null) return false;
-    final hiddenIds = hiddenMindmapElementIds;
     for (var li = page.layers.length - 1; li >= 0; li--) {
       final layer = page.layers[li];
       if (!layer.visible || layer.locked) continue;
       for (var ei = layer.elements.length - 1; ei >= 0; ei--) {
         final el = layer.elements[ei];
-        if (hiddenIds.contains(el.id)) continue;
         if (el is! TextElement) continue;
         final hit = _textHitGeometry(el, pagePoint);
         final hitIdx = hitTestMarkdownTaskCheckbox(
@@ -65,25 +63,6 @@ extension _EditorControllerScroll on EditorController {
           _applyPageChange(after, label: 'toggle_task');
           return true;
         }
-      }
-    }
-    final body = _meta.isInfinite ? null : page.body;
-    if (body != null && body.markdown.isNotEmpty) {
-      final rect = ui.Rect.fromLTWH(body.x, body.y, body.w, body.h);
-      final hitIdx = hitTestMarkdownTaskCheckbox(
-        rect: rect,
-        markdown: body.markdown,
-        fontSize: body.fontSize,
-        lineHeight: body.lineHeight,
-        align: body.align,
-        point: pagePoint,
-      );
-      if (hitIdx != null) {
-        final nextMd = toggleMarkdownTaskAt(body.markdown, hitIdx);
-        if (nextMd == body.markdown) return false;
-        final after = page.copyWith(body: body.copyWith(markdown: nextMd));
-        _applyPageChange(after, label: 'toggle_task');
-        return true;
       }
     }
     return false;
@@ -143,17 +122,7 @@ extension _EditorControllerScroll on EditorController {
       return nextMd == markdown ? null : nextMd;
     }
 
-    if (elementId == null) {
-      final body = page.body;
-      if (body == null) return false;
-      final nextMd = verifiedToggle(body.markdown);
-      if (nextMd == null) return false;
-      _applyPageChange(
-        page.copyWith(body: body.copyWith(markdown: nextMd)),
-        label: 'toggle_task',
-      );
-      return true;
-    }
+    if (elementId == null) return false;
     for (var li = 0; li < page.layers.length; li++) {
       final layer = page.layers[li];
       if (!layer.visible || layer.locked) continue;
@@ -199,13 +168,11 @@ extension _EditorControllerScroll on EditorController {
     if (_disposed) return null;
     final page = targetPage ?? _page;
     if (page == null) return null;
-    final hiddenIds = hiddenMindmapElementIds;
     for (var li = page.layers.length - 1; li >= 0; li--) {
       final layer = page.layers[li];
       if (!layer.visible || layer.opacity <= 0.01) continue;
       for (var ei = layer.elements.length - 1; ei >= 0; ei--) {
         final el = layer.elements[ei];
-        if (hiddenIds.contains(el.id)) continue;
         if (el is! TextElement ||
             el.opacity <= 0.01 ||
             !el.markdown.contains('[[')) {
@@ -222,19 +189,6 @@ extension _EditorControllerScroll on EditorController {
         );
         if (target != null) return target;
       }
-    }
-    final body = _meta.isInfinite ? null : page.body;
-    if (body != null && body.markdown.contains('[[')) {
-      final rect = ui.Rect.fromLTWH(body.x, body.y, body.w, body.h);
-      final target = hitTestMarkdownWikiLink(
-        rect: rect,
-        markdown: body.markdown,
-        fontSize: body.fontSize,
-        lineHeight: body.lineHeight,
-        align: body.align,
-        point: pagePoint,
-      );
-      if (target != null) return target;
     }
     return null;
   }

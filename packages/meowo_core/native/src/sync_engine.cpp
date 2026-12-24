@@ -264,16 +264,16 @@ json pack_sync_delta(Database& db, const SyncMetaState& sync,
         db,
         has_page_title
             ? "SELECT id, document_id, sort_key, page_index, width, height, "
-              "background, is_note_page, source_index, margin_json, body_markdown, "
-              "body_style_json, updated_at, hlc, local_seq, deleted_at, title "
+              "background, is_note_page, source_index, margin_json, "
+              "updated_at, hlc, local_seq, deleted_at, title "
               "FROM pages WHERE local_seq > ? ORDER BY local_seq ASC;"
             : "SELECT id, document_id, sort_key, page_index, width, height, "
-              "background, is_note_page, source_index, margin_json, body_markdown, "
-              "body_style_json, updated_at, hlc, local_seq, deleted_at, '' "
+              "background, is_note_page, source_index, margin_json, "
+              "updated_at, hlc, local_seq, deleted_at, '' "
               "FROM pages WHERE local_seq > ? ORDER BY local_seq ASC;");
     s.bind_int64(1, since_local_seq);
     while (s.step_row()) {
-      track(s.column_int64(14));
+      track(s.column_int64(12));
       json page_delta{
           {"id", s.column_text(0)},
           {"documentId", s.column_text(1)},
@@ -285,14 +285,12 @@ json pack_sync_delta(Database& db, const SyncMetaState& sync,
           {"isNotePage", s.column_int(7)},
           {"sourceIndex", s.is_null(8) ? json(nullptr) : json(s.column_int(8))},
           {"marginJson", s.column_text(9)},
-          {"bodyMarkdown", s.column_text(10)},
-          {"bodyStyleJson", s.column_text(11)},
-          {"updatedAt", s.column_int64(12)},
-          {"hlc", s.column_text(13)},
-          {"deletedAt", s.is_null(15) ? json(nullptr) : json(s.column_int64(15))},
+          {"updatedAt", s.column_int64(10)},
+          {"hlc", s.column_text(11)},
+          {"deletedAt", s.is_null(13) ? json(nullptr) : json(s.column_int64(13))},
       };
-      if (!s.is_null(16)) {
-        const std::string title = s.column_text(16);
+      if (!s.is_null(14)) {
+        const std::string title = s.column_text(14);
         if (!title.empty()) page_delta["title"] = title;
       }
       pages.push_back(std::move(page_delta));
@@ -578,134 +576,58 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
     }
   }
 
-  // 3. Pages (with automatic Conflict Copy on concurrent body_markdown edits!)
+  // 3. Pages (HLC LWW resolution)
   std::unordered_set<std::string> docs_to_renumber_pages;
   if (delta.contains("pages") && delta["pages"].is_array()) {
-    Statement sel(
-        db,
-        "SELECT hlc, local_seq, body_markdown FROM pages WHERE id = ? LIMIT 1;");
+    Statement sel(db, "SELECT hlc FROM pages WHERE id = ? LIMIT 1;");
     Statement ups(
         db,
         "INSERT INTO pages(id, document_id, sort_key, page_index, width, "
         "height, background, is_note_page, source_index, margin_json, "
-        "body_markdown, body_style_json, title, updated_at, hlc, local_seq, deleted_at) "
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?) "
+        "title, updated_at, hlc, local_seq, deleted_at) "
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?) "
         "ON CONFLICT(id) DO UPDATE SET sort_key=excluded.sort_key, "
         "page_index=excluded.page_index, width=excluded.width, "
         "height=excluded.height, background=excluded.background, "
-        "margin_json=excluded.margin_json, body_markdown=excluded.body_markdown, "
-        "body_style_json=excluded.body_style_json, title=excluded.title, "
+        "margin_json=excluded.margin_json, title=excluded.title, "
         "updated_at=excluded.updated_at, hlc=excluded.hlc, local_seq=0, "
         "deleted_at=excluded.deleted_at;");
     for (const auto& p : delta["pages"]) {
       const std::string id = p.at("id").get<std::string>();
       const std::string doc_id = p.at("documentId").get<std::string>();
       const std::string rhlc = p.at("hlc").get<std::string>();
-      const std::string rbody = p.value("bodyMarkdown", "");
 
       sel.reset();
       sel.bind_text_static(1, id);
-      std::string conflict_loser_md;
-      bool remote_wins = true;
-      if (sel.step_row()) {
-        const std::string lhlc = sel.column_text(0);
-        const int64_t lseq = sel.column_int64(1);
-        const std::string lbody = sel.column_text(2);
-        const bool local_dirty = (lseq > last_synced_local_seq);
-        if (local_dirty && lbody != rbody && !lbody.empty() && !rbody.empty()) {
-          // Concurrent offline edits on the same page body! Higher HLC wins
-          // primary body; lower HLC is preserved as a conflict copy!
-          if (rhlc > lhlc) {
-            conflict_loser_md = lbody;
-            remote_wins = true;
-          } else {
-            conflict_loser_md = rbody;
-            remote_wins = false;
-          }
-        } else if (lhlc >= rhlc) {
-          ++stats.skipped_stale;
-          continue;
-        }
+      if (sel.step_row() && sel.column_text(0) >= rhlc) {
+        ++stats.skipped_stale;
+        continue;
       }
 
-      if (remote_wins) {
-        ups.reset();
-        ups.bind_text_static(1, id);
-        ups.bind_text_static(2, doc_id);
-        ups.bind_text(3, p.value("sortKey", "a00000"));
-        ups.bind_int(4, p.value("pageIndex", 0));
-        ups.bind_double(5, p.value("width", 595.276));
-        ups.bind_double(6, p.value("height", 841.89));
-        ups.bind_text(7, p.value("background", "blank"));
-        ups.bind_int(8, p.value("isNotePage", 0));
-        if (p.contains("sourceIndex") && p["sourceIndex"].is_number_integer())
-          ups.bind_int(9, p["sourceIndex"].get<int>());
-        else
-          ups.bind_null(9);
-        ups.bind_text(10, p.value("marginJson", "{}"));
-        ups.bind_text_static(11, rbody);
-        ups.bind_text(12, p.value("bodyStyleJson", ""));
-        ups.bind_text(13, p.value("title", ""));
-        ups.bind_int64(14, p.value("updatedAt", int64_t{0}));
-        ups.bind_text_static(15, rhlc);
-        if (p.contains("deletedAt") && p["deletedAt"].is_number_integer())
-          ups.bind_int64(16, p["deletedAt"].get<int64_t>());
-        else
-          ups.bind_null(16);
-        ups.step_done();
-        docs_to_renumber_pages.insert(doc_id);
-        ++stats.applied_rows;
-      }
-
-      if (!conflict_loser_md.empty()) {
-        // Append preserved conflict copy as a visible text box on layer 0 of
-        // the page so ZERO user prose is ever lost!
-        Statement find_layer(
-            db,
-            "SELECT id FROM layers WHERE page_id = ? AND deleted_at IS NULL "
-            "ORDER BY layer_index ASC LIMIT 1;");
-        find_layer.bind_text_static(1, id);
-        if (find_layer.step_row()) {
-          const std::string lid = find_layer.column_text(0);
-          Statement cnt(
-              db,
-              "SELECT COUNT(*) FROM elements WHERE layer_id = ? AND deleted_at IS NULL;");
-          cnt.bind_text_static(1, lid);
-          cnt.step_row();
-          const int next_idx = cnt.column_int(0);
-          const std::string cid = new_uuidv7();
-          const std::string md =
-              "<!-- Conflict Copy -->\n" + conflict_loser_md;
-          const json cdata{
-              {"id", cid},    {"type", "text"}, {"x", 48.0},
-              {"y", 48.0},    {"w", 360.0},     {"h", 180.0},
-              {"markdown", md},
-          };
-          const int64_t now = now_ms();
-          const SyncStamp cstamp = next_sync_stamp(db, sync, now);
-          const std::string csk = frac_index::key_for_index(next_idx);
-          Statement cins(
-              db,
-              "INSERT INTO elements(id, layer_id, page_id, document_id, "
-              "sort_key, element_index, kind, data_json, points_blob, "
-              "blob_sha256, plain_text, updated_at, hlc, local_seq, deleted_at) "
-              "VALUES(?, ?, ?, ?, ?, ?, 'text', ?, NULL, NULL, ?, ?, ?, ?, NULL);");
-          cins.bind_text_static(1, cid);
-          cins.bind_text_static(2, lid);
-          cins.bind_text_static(3, id);
-          cins.bind_text_static(4, doc_id);
-          cins.bind_text_static(5, csk);
-          cins.bind_int(6, next_idx);
-          const std::string cdata_s = cdata.dump();
-          cins.bind_text_static(7, cdata_s);
-          cins.bind_text_static(8, md);
-          cins.bind_int64(9, now);
-          cins.bind_text_static(10, cstamp.hlc);
-          cins.bind_int64(11, cstamp.local_seq);
-          cins.step_done();
-          ++stats.conflict_copies;
-        }
-      }
+      ups.reset();
+      ups.bind_text_static(1, id);
+      ups.bind_text_static(2, doc_id);
+      ups.bind_text(3, p.value("sortKey", "a00000"));
+      ups.bind_int(4, p.value("pageIndex", 0));
+      ups.bind_double(5, p.value("width", 595.276));
+      ups.bind_double(6, p.value("height", 841.89));
+      ups.bind_text(7, p.value("background", "blank"));
+      ups.bind_int(8, p.value("isNotePage", 0));
+      if (p.contains("sourceIndex") && p["sourceIndex"].is_number_integer())
+        ups.bind_int(9, p["sourceIndex"].get<int>());
+      else
+        ups.bind_null(9);
+      ups.bind_text(10, p.value("marginJson", "{}"));
+      ups.bind_text(11, p.value("title", ""));
+      ups.bind_int64(12, p.value("updatedAt", int64_t{0}));
+      ups.bind_text_static(13, rhlc);
+      if (p.contains("deletedAt") && p["deletedAt"].is_number_integer())
+        ups.bind_int64(14, p["deletedAt"].get<int64_t>());
+      else
+        ups.bind_null(14);
+      ups.step_done();
+      docs_to_renumber_pages.insert(doc_id);
+      ++stats.applied_rows;
     }
   }
 

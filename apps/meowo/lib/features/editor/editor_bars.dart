@@ -188,8 +188,6 @@ class EditorScreenActions {
     this.onRenameCurrentSheet,
     required this.onResetInfiniteOrigin,
     required this.onFitInfiniteContent,
-    this.onRelayoutMindmap,
-    this.onStartMindmapPresentation,
     this.onToggleMinimap,
     this.minimapVisible = false,
     required this.onFitPage,
@@ -234,8 +232,6 @@ class EditorScreenActions {
   final VoidCallback? onRenameCurrentSheet;
   final VoidCallback onResetInfiniteOrigin;
   final VoidCallback onFitInfiniteContent;
-  final VoidCallback? onRelayoutMindmap;
-  final VoidCallback? onStartMindmapPresentation;
   final VoidCallback? onToggleMinimap;
   final bool minimapVisible;
   final VoidCallback onFitPage;

@@ -111,48 +111,6 @@ json parse_json_strict(std::string_view text, const char* field) {
   return parsed;
 }
 
-void split_page_body(const json& page, std::string& body_markdown_out,
-                     std::string& body_style_json_out) {
-  if (!page.contains("body") || page["body"].is_null()) {
-    body_markdown_out.clear();
-    // Empty string sentinel distinguishes body==null from body=={"markdown":""}
-    body_style_json_out.clear();
-    return;
-  }
-  const json& body = page["body"];
-  if (!body.is_object()) {
-    throw CoreError("bad_request", "body must be an object or null");
-  }
-  if (!body.contains("markdown") || !body["markdown"].is_string()) {
-    throw CoreError("bad_request", "body.markdown must be a string");
-  }
-  body_markdown_out = body["markdown"].get<std::string>();
-  json style = json::object();
-  for (const auto& kv : body.items()) {
-    if (kv.key() != "markdown") style[kv.key()] = kv.value();
-  }
-  body_style_json_out = style.dump();
-}
-
-json assemble_page_body(std::string_view body_markdown,
-                        std::string_view body_style_json) {
-  if (body_markdown.empty() && body_style_json.empty()) {
-    return nullptr;
-  }
-  json body = json::object();
-  if (!body_style_json.empty() && body_style_json != "{}") {
-    const json parsed =
-        parse_json_strict(body_style_json, "pages.body_style_json");
-    if (!parsed.is_object()) {
-      throw CoreError("invalid_document_format",
-                      "pages.body_style_json must be an object");
-    }
-    body = parsed;
-  }
-  body["markdown"] = std::string(body_markdown);
-  return body;
-}
-
 std::string sanitize_page_title(const std::string& raw) {
   std::string collapsed;
   collapsed.reserve(raw.size());
@@ -217,15 +175,6 @@ void validate_page_payload(const json& page) {
     if (!page["sourceAssetId"].is_string() ||
         !safe_id(page["sourceAssetId"].get<std::string>())) {
       throw CoreError("bad_request", "sourceAssetId is invalid");
-    }
-  }
-  if (page.contains("body") && !page["body"].is_null()) {
-    if (!page["body"].is_object()) {
-      throw CoreError("bad_request", "body must be an object or null");
-    }
-    const json& body = page["body"];
-    if (!body.contains("markdown") || !body["markdown"].is_string()) {
-      throw CoreError("bad_request", "body.markdown must be a string");
     }
   }
   if (page.contains("textContent") && !page["textContent"].is_string()) {
@@ -857,9 +806,6 @@ void insert_page_in_tx(Database& db, const std::string& document_id,
         parse_and_validate_margins(page["margins"], "bad_request");
     if (!parsed.is_zero()) margin_json = parsed.to_json().dump();
   }
-  std::string body_md;
-  std::string body_style_json;
-  split_page_body(page, body_md, body_style_json);
   const std::string page_title =
       (page.contains("title") && page["title"].is_string())
           ? sanitize_page_title(page["title"].get<std::string>())
@@ -868,16 +814,14 @@ void insert_page_in_tx(Database& db, const std::string& document_id,
   Statement stmt(
       db,
       "INSERT INTO pages(id, document_id, sort_key, page_index, width, height, "
-      "background, is_note_page, source_index, margin_json, body_markdown, "
-      "body_style_json, title, updated_at, hlc, local_seq, deleted_at) "
-      "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL) "
+      "background, is_note_page, source_index, margin_json, title, updated_at, "
+      "hlc, local_seq, deleted_at) "
+      "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL) "
       "ON CONFLICT(id) DO UPDATE SET "
       "sort_key=excluded.sort_key, page_index=excluded.page_index, "
       "width=excluded.width, height=excluded.height, "
       "background=excluded.background, is_note_page=excluded.is_note_page, "
       "source_index=excluded.source_index, margin_json=excluded.margin_json, "
-      "body_markdown=excluded.body_markdown, "
-      "body_style_json=excluded.body_style_json, "
       "title=excluded.title, "
       "updated_at=excluded.updated_at, hlc=excluded.hlc, "
       "local_seq=excluded.local_seq, deleted_at=NULL;");
@@ -892,30 +836,14 @@ void insert_page_in_tx(Database& db, const std::string& document_id,
   if (source_index) stmt.bind_int(9, *source_index);
   else stmt.bind_null(9);
   stmt.bind_text_static(10, margin_json);
-  stmt.bind_text_static(11, body_md);
-  stmt.bind_text_static(12, body_style_json);
-  stmt.bind_text_static(13, page_title);
-  stmt.bind_int64(14, now_ts);
-  stmt.bind_text_static(15, stamp.hlc);
-  stmt.bind_int64(16, stamp.local_seq);
+  stmt.bind_text_static(11, page_title);
+  stmt.bind_int64(12, now_ts);
+  stmt.bind_text_static(13, stamp.hlc);
+  stmt.bind_int64(14, stamp.local_seq);
   stmt.step_done();
 
-  // Maintain derived local indexes for page body (and optional sheet title).
-  std::string fts_text;
-  if (!page_title.empty() && !body_md.empty()) {
-    fts_text.reserve(page_title.size() + 1 + body_md.size());
-    fts_text.append(page_title);
-    fts_text.push_back('\n');
-    fts_text.append(body_md);
-  } else if (!page_title.empty()) {
-    fts_text = page_title;
-  } else {
-    fts_text = body_md;
-  }
-  upsert_fts_row(db, "page_body", id, document_id, index, fts_text);
-  sync_wikilinks_for_source(db, "page_body", id, document_id, body_md);
-  sync_embedded_tasks_for_source(db, "page_body", id, document_id, index,
-                                 body_md, now_ts);
+  // Maintain derived local FTS index for optional sheet title.
+  upsert_fts_row(db, "page_title", id, document_id, index, page_title);
 
   // If caller explicitly supplied textContent (e.g. book source page), store in
   // book_page_texts as well.
@@ -1226,7 +1154,6 @@ json load_document_pages_in_db(Database& db, const std::string& document_id) {
       has_title
           ? "SELECT p.id, p.page_index, p.width, p.height, p.background, "
             "p.is_note_page, p.source_index, "
-            "(p.body_markdown != '' OR p.body_style_json != ''), "
             "COALESCE(c.cnt, 0), p.margin_json, p.sort_key, p.title "
             "FROM pages p "
             "LEFT JOIN (SELECT page_id, COUNT(*) AS cnt FROM elements "
@@ -1236,7 +1163,6 @@ json load_document_pages_in_db(Database& db, const std::string& document_id) {
             "ORDER BY p.page_index, p.sort_key, p.id;"
           : "SELECT p.id, p.page_index, p.width, p.height, p.background, "
             "p.is_note_page, p.source_index, "
-            "(p.body_markdown != '' OR p.body_style_json != ''), "
             "COALESCE(c.cnt, 0), p.margin_json, p.sort_key, '' "
             "FROM pages p "
             "LEFT JOIN (SELECT page_id, COUNT(*) AS cnt FROM elements "
@@ -1259,11 +1185,10 @@ json load_document_pages_in_db(Database& db, const std::string& document_id) {
         {"sourceIndex",
          stmt.is_null(6) ? json(nullptr) : json(stmt.column_int(6))},
         {"sourceAssetId", nullptr},
-        {"hasBody", stmt.column_int(7) != 0},
-        {"annotationCount", stmt.column_int64(8)},
+        {"annotationCount", stmt.column_int64(7)},
     };
-    if (!stmt.is_null(9)) {
-      const std::string_view raw_margin = stmt.column_text_view(9);
+    if (!stmt.is_null(8)) {
+      const std::string_view raw_margin = stmt.column_text_view(8);
       if (!raw_margin.empty() && raw_margin != "{}") {
         const json parsed_json =
             parse_json_strict(raw_margin, "pages.margin_json");
@@ -1272,8 +1197,8 @@ json load_document_pages_in_db(Database& db, const std::string& document_id) {
         if (!parsed.is_zero()) page["margins"] = parsed.to_json();
       }
     }
-    if (!stmt.is_null(11)) {
-      const std::string_view title = stmt.column_text_view(11);
+    if (!stmt.is_null(10)) {
+      const std::string_view title = stmt.column_text_view(10);
       if (!title.empty()) page["title"] = std::string(title);
     }
     pages.push_back(std::move(page));
@@ -1316,14 +1241,14 @@ json load_page_in_db(Database& db, const std::string& document_id,
       db,
       has_title
           ? "SELECT p.id, p.page_index, p.width, p.height, p.background, "
-            "p.is_note_page, p.source_index, p.body_markdown, p.body_style_json, "
+            "p.is_note_page, p.source_index, "
             "p.margin_json, COALESCE(b.text_content, ''), p.title "
             "FROM pages p "
             "LEFT JOIN book_page_texts b "
             "  ON b.document_id = p.document_id AND b.page_index = p.source_index "
             "WHERE p.id = ? AND p.document_id = ? AND p.deleted_at IS NULL LIMIT 1;"
           : "SELECT p.id, p.page_index, p.width, p.height, p.background, "
-            "p.is_note_page, p.source_index, p.body_markdown, p.body_style_json, "
+            "p.is_note_page, p.source_index, "
             "p.margin_json, COALESCE(b.text_content, ''), '' "
             "FROM pages p "
             "LEFT JOIN book_page_texts b "
@@ -1335,10 +1260,8 @@ json load_page_in_db(Database& db, const std::string& document_id,
     throw CoreError("page_not_found", "Page not found");
   }
 
-  json body = assemble_page_body(page_stmt.column_text_view(7),
-                                 page_stmt.column_text_view(8));
   const std::string text_content = truncate_utf8(
-      sanitize_utf8(page_stmt.column_text(10)), kMaxPageTextContentBytes);
+      sanitize_utf8(page_stmt.column_text(8)), kMaxPageTextContentBytes);
   json page{
       {"id", page_stmt.column_text(0)},
       {"index", page_stmt.column_int(1)},
@@ -1349,15 +1272,14 @@ json load_page_in_db(Database& db, const std::string& document_id,
       {"sourceIndex",
        page_stmt.is_null(6) ? json(nullptr) : json(page_stmt.column_int(6))},
       {"sourceAssetId", nullptr},
-      {"body", std::move(body)},
       {"textContent", text_content},
   };
-  if (!page_stmt.is_null(11)) {
-    const std::string_view title = page_stmt.column_text_view(11);
+  if (!page_stmt.is_null(9)) {
+    const std::string_view title = page_stmt.column_text_view(9);
     if (!title.empty()) page["title"] = std::string(title);
   }
-  if (!page_stmt.is_null(9)) {
-    const std::string_view raw_margin = page_stmt.column_text_view(9);
+  if (!page_stmt.is_null(7)) {
+    const std::string_view raw_margin = page_stmt.column_text_view(7);
     if (!raw_margin.empty() && raw_margin != "{}") {
       const json parsed_json =
           parse_json_strict(raw_margin, "pages.margin_json");
@@ -1454,14 +1376,14 @@ std::vector<uint8_t> load_page_packed_in_db(Database& db,
       db,
       has_title
           ? "SELECT p.id, p.page_index, p.width, p.height, p.background, "
-            "p.is_note_page, p.source_index, p.body_markdown, p.body_style_json, "
+            "p.is_note_page, p.source_index, "
             "p.margin_json, COALESCE(b.text_content, ''), p.title "
             "FROM pages p "
             "LEFT JOIN book_page_texts b "
             "  ON b.document_id = p.document_id AND b.page_index = p.source_index "
             "WHERE p.id = ? AND p.document_id = ? AND p.deleted_at IS NULL LIMIT 1;"
           : "SELECT p.id, p.page_index, p.width, p.height, p.background, "
-            "p.is_note_page, p.source_index, p.body_markdown, p.body_style_json, "
+            "p.is_note_page, p.source_index, "
             "p.margin_json, COALESCE(b.text_content, ''), '' "
             "FROM pages p "
             "LEFT JOIN book_page_texts b "
@@ -1483,18 +1405,16 @@ std::vector<uint8_t> load_page_packed_in_db(Database& db,
       {"sourceIndex",
        page_stmt.is_null(6) ? json(nullptr) : json(page_stmt.column_int(6))},
       {"sourceAssetId", nullptr},
-      {"body", assemble_page_body(page_stmt.column_text_view(7),
-                                  page_stmt.column_text_view(8))},
       {"textContent",
-       truncate_utf8(sanitize_utf8(page_stmt.column_text(10)),
+       truncate_utf8(sanitize_utf8(page_stmt.column_text(8)),
                      kMaxPageTextContentBytes)},
   };
-  if (!page_stmt.is_null(11)) {
-    const std::string_view title = page_stmt.column_text_view(11);
+  if (!page_stmt.is_null(9)) {
+    const std::string_view title = page_stmt.column_text_view(9);
     if (!title.empty()) page_meta["title"] = std::string(title);
   }
-  if (!page_stmt.is_null(9)) {
-    const std::string_view raw_margin = page_stmt.column_text_view(9);
+  if (!page_stmt.is_null(7)) {
+    const std::string_view raw_margin = page_stmt.column_text_view(7);
     if (!raw_margin.empty() && raw_margin != "{}") {
       const json parsed_json =
           parse_json_strict(raw_margin, "pages.margin_json");
@@ -1821,9 +1741,7 @@ SaveDocumentResult save_document_in_db(
           delete_embedded_tasks_for_source(db, "element_text", eid);
         }
       }
-      delete_fts_row(db, "page_body", pid);
-      delete_wikilinks_for_source(db, "page_body", pid);
-      delete_embedded_tasks_for_source(db, "page_body", pid);
+      delete_fts_row(db, "page_title", pid);
 
       del_elems.reset();
       del_elems.bind_int64(1, now);
@@ -1862,7 +1780,7 @@ SaveDocumentResult save_document_in_db(
     Statement check_page(
         db,
         "SELECT is_note_page, width, height, background, source_index, "
-        "body_markdown, body_style_json, title FROM pages "
+        "title FROM pages "
         "WHERE id = ? AND document_id = ? AND deleted_at IS NULL LIMIT 1;");
     for (const auto& page : request["upsertPages"]) {
       validate_page_payload(page);
@@ -1893,21 +1811,15 @@ SaveDocumentResult save_document_in_db(
                 (orig_src_null ||
                  check_page.column_int(4) ==
                      optional_int64_field(page, "sourceIndex").value_or(0));
-            const json orig_body = assemble_page_body(
-                check_page.column_text_view(5), check_page.column_text_view(6));
-            const json new_body =
-                (page.contains("body") && !page["body"].is_null())
-                    ? page["body"]
-                    : json(nullptr);
             const std::string orig_title =
-                check_page.is_null(7) ? std::string() : check_page.column_text(7);
+                check_page.is_null(5) ? std::string() : check_page.column_text(5);
             const std::string new_title =
                 (page.contains("title") && page["title"].is_string())
                     ? sanitize_page_title(page["title"].get<std::string>())
                     : std::string();
             const bool same_title = (orig_title == new_title);
             if (new_note || !same_size || !same_bg || !same_src ||
-                !same_title || orig_body != new_body ||
+                !same_title ||
                 (page.contains("textContent") && !page["textContent"].is_null())) {
               throw CoreError("book_source_immutable",
                               "Book source pages cannot be modified or reordered");

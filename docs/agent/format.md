@@ -34,7 +34,7 @@
 |---|---|---|
 | `folders` | **`id`**, `name`, `parent_id` FK(SET NULL), `created_at`, `updated_at`, `hlc`, `local_seq`, `deleted_at` | `folders_sync_idx(local_seq)` |
 | `documents` | **`id`**, `title`, `kind`, `folder_id` FK(SET NULL), `favorite`, `trashed_at`, `last_opened_at`, `created_at`, `updated_at`, `paper_json`, `brushes_json`, `cover_json`, `book_format`, `source_blob` FK→blobs(RESTRICT), `source_name`, `author`, `original_title`, `encrypted`, `page_count`, `outline_json`, `page_labels_json`, `hlc`, `local_seq`, `deleted_at` | `kind IN ('paged','infinite','book')`; `book_format IS NULL OR IN ('pdf','epub')`; 索引 `docs_active_updated_idx`, `docs_folder_idx`, `docs_favorite_idx`, `docs_source_blob_idx`, `docs_sync_idx` |
-| `pages` | **`id`**, `document_id` FK(CASCADE), `sort_key`, `page_index`, `width` REAL, `height` REAL, `background`, `is_note_page`, `source_index`, `margin_json`, `body_markdown`, `body_style_json`, `title` (加性列，默认 `''`), `updated_at`, `hlc`, `local_seq`, `deleted_at` | `ensure_workspace_vnext_additive_columns` 兼容无 `title` 的早期 v4 库；索引 `pages_doc_order_idx`, `pages_doc_sort_idx`, `pages_sync_idx` |
+| `pages` | **`id`**, `document_id` FK(CASCADE), `sort_key`, `page_index`, `width` REAL, `height` REAL, `background`, `is_note_page`, `source_index`, `margin_json`, `title` (加性列，默认 `''`), `updated_at`, `hlc`, `local_seq`, `deleted_at` | `ensure_workspace_vnext_additive_columns` 兼容无 `title` 的早期 v4 库；页面正文列已彻底移除；索引 `pages_doc_order_idx`, `pages_doc_sort_idx`, `pages_sync_idx` |
 | `layers` | **`id`**, `page_id` FK(CASCADE), `document_id` FK(CASCADE), `sort_key`, `layer_index`, `name`, `visible`, `locked`, `opacity` REAL, `updated_at`, `hlc`, `local_seq`, `deleted_at` | `layers_page_idx`, `layers_sync_idx` |
 | `elements` | **`id`**, `layer_id` FK(CASCADE), `page_id` FK(CASCADE), `document_id` FK(CASCADE), `sort_key`, `element_index`, `kind`, `data_json`, `points_blob` BLOB, `blob_sha256` FK→blobs(RESTRICT), `plain_text`, `updated_at`, `hlc`, `local_seq`, `deleted_at` | `kind IN ('stroke','text','image','attachment')`; 索引 `elements_layer_idx`, `elements_layer_active_idx`, `elements_doc_page_active_idx`, `elements_non_stroke_idx`, `elements_blob_idx`, `elements_sync_idx` |
 
@@ -64,8 +64,8 @@
 | `book_page_texts` | (**`document_id`**, **`page_index`**), `text_content` — 书籍已提取页文本 |
 | `book_index_jobs` | **`document_id`**, `total_pages`, `indexed_pages`, `status` (`pending\|running\|done\|skipped_encrypted\|failed`), `updated_at` |
 | `search_fts` | `FTS5` 虚表：`entity_kind`, `entity_id`, `document_id`, `page_index`（均 `UNINDEXED`）+ `content`，`tokenize='trigram'`。查询 `<3` UTF-8 码点回退 `LIKE`；损坏可由 `recreate_search_index` 重建 |
-| `wikilinks` | (**`source_kind`**, **`source_id`**, **`target_title_norm`**), `source_doc_id`；`source_kind IN ('page_body','element_text','memo','epub_ann')`。解析 `[[target#pN@coords|alias]]`（跳过代码/数学公式），小写归一化且保留标题内 `#`（如 `C#`） |
-| `embedded_tasks` | (**`source_kind`**, **`source_id`**, **`task_index`**), `document_id`, `page_index`, `title`, `completed`, `updated_at`；`source_kind IN ('page_body','element_text','memo')`。提取代码块外 Markdown 复选框任务 |
+| `wikilinks` | (**`source_kind`**, **`source_id`**, **`target_title_norm`**), `source_doc_id`；`source_kind IN ('element_text','memo','epub_ann')`。解析 `[[target#pN@coords|alias]]`（跳过代码/数学公式），小写归一化且保留标题内 `#`（如 `C#`） |
+| `embedded_tasks` | (**`source_kind`**, **`source_id`**, **`task_index`**), `document_id`, `page_index`, `title`, `completed`, `updated_at`；`source_kind IN ('element_text','memo')`。提取代码块外 Markdown 复选框任务 |
 
 ## 3. 同步元数据、排序与加密信封
 

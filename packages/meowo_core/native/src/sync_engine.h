@@ -121,8 +121,7 @@ json pack_sync_delta(Database& db, const SyncMetaState& sync,
 
 // Applies a remote JSON delta inside a single Transaction using deterministic
 // HLC LWW resolution, generating a preserved Conflict Copy whenever both local
-// and remote concurrently edited the same long Markdown body (`pages.body_markdown`,
-// text `elements`, or `memos`) since `last_synced_seq`.
+// and remote concurrently edited the same memo since `last_synced_seq`.
 SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
                                 const json& delta,
                                 int64_t last_synced_local_seq = 0);

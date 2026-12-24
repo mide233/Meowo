@@ -683,6 +683,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
               onLongPressSelectText: (pageIndex, pageId, pagePoint) =>
                   unawaited(_onLongPressSelectText(pageIndex, pageId, pagePoint)),
               onLongPressMoveText: _onLongPressMoveText,
+              onLongPressEndText: _onLongPressEndText,
               onTextHandleDragStart: _onTextHandleDragStart,
               onTextHandleDragUpdate: _onTextHandleDragUpdate,
               onTextHandleDragEnd: _onTextHandleDragEnd,

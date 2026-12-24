@@ -66,7 +66,6 @@ class PageModel {
     required this.isNotePage,
     required this.sourceIndex,
     required this.sourceAssetId,
-    required this.body,
     this.textContent = '',
     this.margins = PageMargins.zero,
     this.title = '',
@@ -81,7 +80,6 @@ class PageModel {
   final bool isNotePage;
   final int? sourceIndex;
   final String? sourceAssetId;
-  final BodyText? body;
 
   /// Extracted source text stored alongside the page. Read-only metadata that
   /// is never written back by [toPageWriteJson].
@@ -117,7 +115,6 @@ class PageModel {
     isNotePage: isNotePage,
     sourceIndex: sourceIndex,
     sourceAssetId: sourceAssetId,
-    hasBody: body != null,
     annotationCount: annotationCount,
     margins: margins,
     title: title,
@@ -132,7 +129,6 @@ class PageModel {
     isNotePage: readBool(json['isNotePage']),
     sourceIndex: readNullableInt(json['sourceIndex']),
     sourceAssetId: readNullableString(json['sourceAssetId']),
-    body: json['body'] is Map ? BodyText.fromJson(asMap(json['body'])) : null,
     textContent: readString(json['textContent']),
     margins: PageMargins.fromJson(json['margins']),
     title: readString(json['title']),
@@ -151,7 +147,6 @@ class PageModel {
     'isNotePage': isNotePage,
     'sourceIndex': sourceIndex,
     'sourceAssetId': sourceAssetId,
-    'body': body?.toJson(),
     'title': title,
     if (!margins.isZero) 'margins': margins.toJson(),
   };
@@ -164,7 +159,6 @@ class PageModel {
     bool? isNotePage,
     Object? sourceIndex = _unset,
     Object? sourceAssetId = _unset,
-    Object? body = _unset,
     String? textContent,
     PageMargins? margins,
     String? title,
@@ -180,7 +174,6 @@ class PageModel {
     sourceAssetId: identical(sourceAssetId, _unset)
         ? this.sourceAssetId
         : sourceAssetId as String?,
-    body: identical(body, _unset) ? this.body : body as BodyText?,
     textContent: textContent ?? this.textContent,
     margins: margins ?? this.margins,
     title: title ?? this.title,

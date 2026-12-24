@@ -21,8 +21,7 @@ class DocumentTextHit {
   final int pageIndex;
   final String pageId;
 
-  /// Element ID of the matched [TextElement], or `null` when matched inside
-  /// the paged [BodyText] block.
+  /// Element ID of the matched [TextElement].
   final String? elementId;
   final String snippet;
   final Offset worldCenter;
@@ -40,8 +39,8 @@ String _makeSnippet(String raw, int matchStart, int matchLen) {
   return '$prefix${clean.substring(start, end)}$suffix';
 }
 
-/// Searches [page] (both its [BodyText] and all visible [TextElement] cards)
-/// case-insensitively for [query]. Pure and read-only safe!
+/// Searches [page]'s visible [TextElement] cards case-insensitively for
+/// [query]. Pure and read-only safe!
 List<DocumentTextHit> searchPageTextHits(
   PageModel page,
   String query, {
@@ -52,23 +51,6 @@ List<DocumentTextHit> searchPageTextHits(
   if (needle.isEmpty) return const [];
   final pIdx = pageIndexOverride ?? page.index;
   final hits = <DocumentTextHit>[];
-
-  final body = page.body;
-  if (body != null && body.markdown.trim().isNotEmpty) {
-    final normalized = body.markdown.replaceAll(RegExp(r'\s+'), ' ');
-    final idx = normalized.toLowerCase().indexOf(needle);
-    if (idx >= 0) {
-      hits.add(
-        DocumentTextHit(
-          pageIndex: pIdx,
-          pageId: page.id,
-          elementId: null,
-          snippet: _makeSnippet(normalized, idx, needle.length),
-          worldCenter: Offset(body.x + body.w * 0.5, body.y + body.h * 0.5),
-        ),
-      );
-    }
-  }
 
   for (final layer in page.layers) {
     if (!layer.visible) continue;

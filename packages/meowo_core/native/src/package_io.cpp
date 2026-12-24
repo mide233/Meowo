@@ -121,13 +121,11 @@ PackageExportResult export_document_package(
         db,
         has_page_title
             ? "SELECT id, sort_key, page_index, width, height, background, "
-              "is_note_page, source_index, margin_json, body_markdown, "
-              "body_style_json, title FROM pages "
+              "is_note_page, source_index, margin_json, title FROM pages "
               "WHERE document_id = ? AND deleted_at IS NULL "
               "ORDER BY page_index, sort_key, id;"
             : "SELECT id, sort_key, page_index, width, height, background, "
-              "is_note_page, source_index, margin_json, body_markdown, "
-              "body_style_json, '' FROM pages "
+              "is_note_page, source_index, margin_json, '' FROM pages "
               "WHERE document_id = ? AND deleted_at IS NULL "
               "ORDER BY page_index, sort_key, id;");
     p_stmt.bind_text_static(1, document_id);
@@ -161,11 +159,9 @@ PackageExportResult export_document_package(
           {"sourceIndex",
            p_stmt.is_null(7) ? json(nullptr) : json(p_stmt.column_int(7))},
           {"margins", json::parse(p_stmt.column_text(8), nullptr, false)},
-          {"bodyMarkdown", p_stmt.column_text(9)},
-          {"bodyStyleJson", p_stmt.column_text(10)},
       };
-      if (!p_stmt.is_null(11)) {
-        const std::string title = p_stmt.column_text(11);
+      if (!p_stmt.is_null(9)) {
+        const std::string title = p_stmt.column_text(9);
         if (!title.empty()) page_obj["title"] = title;
       }
 
@@ -675,8 +671,6 @@ json import_document_package(
     const json& p = pages[pi];
     const std::string old_pid = p.value("id", "");
     const std::string new_pid = page_id_map[old_pid];
-    const std::string body_md = p.value("bodyMarkdown", "");
-    const std::string body_style = p.value("bodyStyleJson", "");
 
     json page_req{
         {"id", new_pid},
@@ -696,15 +690,6 @@ json import_document_package(
     if (p.contains("margins") && p["margins"].is_object() &&
         !p["margins"].empty()) {
       page_req["margins"] = p["margins"];
-    }
-    if (!body_md.empty() || !body_style.empty()) {
-      json body = json::object();
-      if (!body_style.empty() && body_style != "{}") {
-        const json parsed = json::parse(body_style, nullptr, false);
-        if (parsed.is_object()) body = parsed;
-      }
-      body["markdown"] = body_md;
-      page_req["body"] = std::move(body);
     }
     insert_page_in_tx(db, new_doc_id, page_req, stamp, now);
 

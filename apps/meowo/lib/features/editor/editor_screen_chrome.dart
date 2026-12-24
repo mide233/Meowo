@@ -140,8 +140,6 @@ extension _EditorScreenChrome on EditorScreenState {
       onRenameCurrentSheet: _renameCurrentSheet,
       onResetInfiniteOrigin: _resetInfiniteOrigin,
       onFitInfiniteContent: _fitInfiniteContent,
-      onRelayoutMindmap: _relayoutMindmapTree,
-      onStartMindmapPresentation: _startMindmapPresentation,
       onToggleMinimap: () => _canvasState?.toggleMinimap(),
       minimapVisible: _minimapVisible,
       onFitPage: () => _canvasState?.animateResetToFit(),
@@ -366,14 +364,6 @@ extension _EditorScreenChrome on EditorScreenState {
                 widget.workspace.openSourceRef(SourceRef(memoId: memoId)),
               ),
               onOpenDocument: (docId) => unawaited(_openBacklinkDocument(docId)),
-              onSynthesizeMindmap:
-                  ({
-                    required List<MindmapExcerptInput> excerpts,
-                    required bool populatedChaptersOnly,
-                  }) => _synthesizeBookMindmap(
-                    excerpts: excerpts,
-                    populatedChaptersOnly: populatedChaptersOnly,
-                  ),
               onClose: () => _setState(() {
                 _navPanelUserToggled = true;
                 _navPanelOpen = false;
@@ -424,8 +414,7 @@ extension _EditorScreenChrome on EditorScreenState {
       }
       _hadTextSelection = hasTextSelectionNow;
       final useScroll = _readerScrollActive;
-      final presenting = _mindmapPresentation != null;
-      final hideEditorChrome = _focusMode || presenting;
+      final hideEditorChrome = _focusMode;
       final topBarVisible = isReader ? readerVisible : !hideEditorChrome;
       final topChromeHeight =
           kMeowoWorkspaceTopBarHeight + MediaQuery.paddingOf(context).top;
@@ -520,7 +509,6 @@ extension _EditorScreenChrome on EditorScreenState {
                     _setState(() => _minimapVisible = visible);
                   }
                 },
-                presentation: _mindmapPresentation,
                 onAudioSeekElementTap: (elementId) {
                   final audio = _audioNotes;
                   if (audio == null || audio.isRecording) return false;
@@ -706,7 +694,7 @@ extension _EditorScreenChrome on EditorScreenState {
                             child: ZoomWindowPanel(controller: controller),
                           ),
                         ),
-                      if (_audioNotes != null && !presenting)
+                      if (_audioNotes != null)
                         ListenableBuilder(
                           listenable: _audioNotes!,
                           builder: (context, _) {
@@ -1007,7 +995,7 @@ extension _EditorScreenChrome on EditorScreenState {
                         top: 12,
                         end: 14,
                         child: MeowoReveal(
-                          visible: !isReader && _focusMode && !presenting,
+                          visible: !isReader && _focusMode,
                           animateSize: false,
                           slideOffset: const Offset(0, -0.18),
                           alignment: AlignmentDirectional.topEnd,
@@ -1089,22 +1077,6 @@ extension _EditorScreenChrome on EditorScreenState {
                           ],
                         ),
                       ),
-                      if (_mindmapPresentation != null)
-                        Positioned.fill(
-                          child: ListenableBuilder(
-                            listenable: _mindmapPresentation!,
-                            builder: (context, _) => MindmapPresentationHud(
-                              presentation: _mindmapPresentation!,
-                              onPrev: _presentationPrev,
-                              onRevealOrNext: _presentationRevealOrNext,
-                              onToggleVeil: () {
-                                _mindmapPresentation?.toggleRecallVeil();
-                                _canvasFocusNode.requestFocus();
-                              },
-                              onExit: _exitMindmapPresentation,
-                            ),
-                          ),
-                        ),
                       Positioned(
                         top: annotateContentTopInset + 10,
                         left: 12,
@@ -1112,8 +1084,7 @@ extension _EditorScreenChrome on EditorScreenState {
                         child: MeowoReveal(
                           visible:
                               _noteSearchOpen &&
-                              !controller.meta.isBook &&
-                              _mindmapPresentation == null,
+                              !controller.meta.isBook,
                           animateSize: false,
                           slideOffset: const Offset(0, -0.18),
                           alignment: Alignment.topCenter,

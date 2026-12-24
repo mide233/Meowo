@@ -43,7 +43,6 @@ PageModel _pageModel(
     isNotePage: note,
     sourceIndex: sourceIndex,
     sourceAssetId: null,
-    body: null,
     textContent: textContent,
     layers: layers ??
         [
