@@ -3097,6 +3097,18 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get outlineTableRemoveRow => 'Remove row';
+
+  @override
+  String get outlineTableRemoveColumn => 'Remove column';
+
+  @override
+  String get outlineTableCycleAlign => 'Change column alignment';
+
+  @override
+  String get outlineDragHandle => 'Drag to reorder block';
+
+  @override
   String get outlineInlineTocTitle => 'Table of Contents';
 
   @override

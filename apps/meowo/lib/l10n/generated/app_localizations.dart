@@ -5768,6 +5768,30 @@ abstract class AppLocalizations {
   /// **'Column {index}'**
   String outlineTableColDefault(int index);
 
+  /// No description provided for @outlineTableRemoveRow.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove row'**
+  String get outlineTableRemoveRow;
+
+  /// No description provided for @outlineTableRemoveColumn.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove column'**
+  String get outlineTableRemoveColumn;
+
+  /// No description provided for @outlineTableCycleAlign.
+  ///
+  /// In en, this message translates to:
+  /// **'Change column alignment'**
+  String get outlineTableCycleAlign;
+
+  /// No description provided for @outlineDragHandle.
+  ///
+  /// In en, this message translates to:
+  /// **'Drag to reorder block'**
+  String get outlineDragHandle;
+
   /// No description provided for @outlineInlineTocTitle.
   ///
   /// In en, this message translates to:

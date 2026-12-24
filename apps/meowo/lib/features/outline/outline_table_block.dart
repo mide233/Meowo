@@ -232,43 +232,63 @@ class _TableCellEditorState extends State<_TableCellEditor> {
                   ),
           ),
           if (!widget.readOnly && widget.isHeader) ...[
-            InkWell(
+            _TableIconAction(
+              label: context.l10n.outlineTableCycleAlign,
               onTap: widget.onCycleAlign,
-              child: Padding(
-                padding: const EdgeInsets.all(2),
-                child: Icon(
-                  widget.alignIcon,
-                  size: 13,
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
+              icon: widget.alignIcon,
+              color: scheme.onSurfaceVariant,
             ),
             if (widget.canRemoveCol)
-              InkWell(
+              _TableIconAction(
+                label: context.l10n.outlineTableRemoveColumn,
                 onTap: widget.onRemoveCol,
-                child: Padding(
-                  padding: const EdgeInsets.all(2),
-                  child: Icon(
-                    Icons.close_rounded,
-                    size: 13,
-                    color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
-                  ),
-                ),
+                icon: Icons.close_rounded,
+                color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
               ),
           ],
           if (!widget.readOnly && widget.canRemoveRow)
-            InkWell(
+            _TableIconAction(
+              label: context.l10n.outlineTableRemoveRow,
               onTap: widget.onRemoveRow,
-              child: Padding(
-                padding: const EdgeInsets.all(2),
-                child: Icon(
-                  Icons.delete_outline_rounded,
-                  size: 13,
-                  color: scheme.error.withValues(alpha: 0.7),
-                ),
-              ),
+              icon: Icons.delete_outline_rounded,
+              color: scheme.error.withValues(alpha: 0.7),
             ),
         ],
+      ),
+    );
+  }
+}
+
+
+class _TableIconAction extends StatelessWidget {
+  const _TableIconAction({
+    required this.label,
+    required this.onTap,
+    required this.icon,
+    required this.color,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+  final IconData icon;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: label,
+      child: Semantics(
+        button: true,
+        label: label,
+        child: InkWell(
+          onTap: onTap,
+          customBorder: const CircleBorder(),
+          child: SizedBox(
+            width: 36,
+            height: 36,
+            child: Icon(icon, size: 15, color: color),
+          ),
+        ),
       ),
     );
   }

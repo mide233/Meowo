@@ -3025,6 +3025,18 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get outlineTableRemoveRow => '删除行';
+
+  @override
+  String get outlineTableRemoveColumn => '删除列';
+
+  @override
+  String get outlineTableCycleAlign => '切换列对齐';
+
+  @override
+  String get outlineDragHandle => '拖动排序';
+
+  @override
   String get outlineInlineTocTitle => '目录';
 
   @override

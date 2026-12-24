@@ -349,12 +349,19 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
           ),
           ReorderableDragStartListener(
             index: widget.index,
-            child: Padding(
-              padding: const EdgeInsets.only(top: 4, left: 2),
-              child: Icon(
-                Icons.drag_indicator_rounded,
-                size: MeowoIconSize.xs,
-                color: scheme.onSurfaceVariant.withValues(alpha: 0.35),
+            child: Tooltip(
+              message: l10n.outlineDragHandle,
+              child: Semantics(
+                button: true,
+                label: l10n.outlineDragHandle,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 4, left: 2),
+                  child: Icon(
+                    Icons.drag_indicator_rounded,
+                    size: MeowoIconSize.xs,
+                    color: scheme.onSurfaceVariant.withValues(alpha: 0.35),
+                  ),
+                ),
               ),
             ),
           ),
@@ -722,18 +729,29 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
         children: [
           Row(
             children: [
-              InkWell(
-                borderRadius: BorderRadius.circular(MeowoRadius.xs),
-                onTap: () => widget.controller.toggleCollapseBlock(widget.index),
-                child: Padding(
-                  padding: const EdgeInsets.all(4),
-                  child: AnimatedRotation(
-                    turns: b.collapsed ? 0.0 : 0.25,
-                    duration: MeowoMotion.enterFast,
-                    child: Icon(
-                      Icons.arrow_right_rounded,
-                      size: MeowoIconSize.lg - 2,
-                      color: scheme.onSurfaceVariant,
+              Tooltip(
+                message: b.collapsed ? l10n.outlineExpand : l10n.outlineCollapse,
+                child: Semantics(
+                  button: true,
+                  label: b.collapsed
+                      ? l10n.outlineExpand
+                      : l10n.outlineCollapse,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(MeowoRadius.xs),
+                    onTap: () =>
+                        widget.controller.toggleCollapseBlock(widget.index),
+                    child: SizedBox(
+                      width: 36,
+                      height: 36,
+                      child: AnimatedRotation(
+                        turns: b.collapsed ? 0.0 : 0.25,
+                        duration: MeowoMotion.enterFast,
+                        child: Icon(
+                          Icons.arrow_right_rounded,
+                          size: MeowoIconSize.lg - 2,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
                     ),
                   ),
                 ),

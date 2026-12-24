@@ -1281,6 +1281,10 @@
       }
     }
   },
+  "outlineTableRemoveRow": "Remove row",
+  "outlineTableRemoveColumn": "Remove column",
+  "outlineTableCycleAlign": "Change column alignment",
+  "outlineDragHandle": "Drag to reorder block",
   "outlineInlineTocTitle": "Table of Contents",
   "outlineInlineTocEmpty": "No headings yet.",
   "outlineQuoteHint": "Quote...",

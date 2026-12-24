@@ -1281,6 +1281,10 @@
       }
     }
   },
+  "outlineTableRemoveRow": "删除行",
+  "outlineTableRemoveColumn": "删除列",
+  "outlineTableCycleAlign": "切换列对齐",
+  "outlineDragHandle": "拖动排序",
   "outlineInlineTocTitle": "目录",
   "outlineInlineTocEmpty": "暂无标题",
   "outlineQuoteHint": "引用内容...",
