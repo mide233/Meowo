@@ -5,10 +5,10 @@ import 'dart:ui' show lerpDouble;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import 'motion.dart';
+import 'spring_thumb.dart';
 import 'surfaces.dart';
 import 'tokens.dart';
 
@@ -57,180 +57,64 @@ class MeowoSegmentedControl<T> extends StatefulWidget {
       _MeowoSegmentedControlState<T>();
 }
 
-class _SegRepaint extends ChangeNotifier {
-  void notify() => notifyListeners();
-}
-
 class _MeowoSegmentedControlState<T> extends State<MeowoSegmentedControl<T>>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, SpringThumbMixin {
   static const double _inset = 3.0;
-  static const double _slideK = 280.0;
-  static const double _slideC = 28.0;
-  static const double _followK = 540.0;
-  static const double _followC = 42.0;
-  static const double _stretchK = 165.0;
-  static const double _stretchC = 10.5;
-  static const double _stretchGain = 1.0e-4;
-  static const double _reach = 8.0;
+  static const SpringThumbConfig _springConfig = SpringThumbConfig(
+    inset: _inset,
+    slideK: 280.0,
+    slideC: 28.0,
+    followK: 540.0,
+    followC: 42.0,
+    stretchK: 165.0,
+    stretchC: 10.5,
+    stretchGain: 1.0e-4,
+    reach: 8.0,
+  );
 
-  final _repaint = _SegRepaint();
-  late final Ticker _ticker = createTicker(_tick);
-  Duration _lastElapsed = Duration.zero;
+  @override
+  SpringThumbConfig get springConfig => _springConfig;
 
-  double _x = 0;
-  double _vx = 0;
-  double _stretch = 1.0;
-  double _vstretch = 0;
-  double _width = 0;
-  double _segmentWidth = 1;
-  bool _rtl = false;
-  bool _reduced = false;
-  bool _dragging = false;
-  double _grabOffset = 0;
-  double _fingerX = 0;
-  late int _targetIndex;
-  int _lastHoverIndex = -1;
+  @override
+  int get springItemCount => widget.segments.length;
 
   @override
   void initState() {
     super.initState();
-    _targetIndex = _indexOf(widget.value);
-    _lastHoverIndex = _targetIndex;
+    initSpringThumb(_indexOf(widget.value));
   }
 
   int _indexOf(T value) =>
       widget.segments.indexWhere((segment) => segment.value == value);
 
-  double _centerOf(int index) {
-    final center = _inset + (index + 0.5) * _segmentWidth;
-    return _rtl ? _width - center : center;
-  }
-
-  double get _leftmost => _centerOf(_rtl ? widget.segments.length - 1 : 0);
-  double get _rightmost => _centerOf(_rtl ? 0 : widget.segments.length - 1);
-
-  int _indexAt(double x) {
-    final fromStart = _rtl ? _width - x : x;
-    return ((fromStart - _inset) / _segmentWidth).floor().clamp(
-      0,
-      widget.segments.length - 1,
-    );
-  }
-
-  double get _goalX =>
-      _dragging ? _fingerX : _centerOf(math.max(_targetIndex, 0));
-
   @override
   void didUpdateWidget(covariant MeowoSegmentedControl<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_dragging) return;
+    if (isSpringDragging) return;
     final next = _indexOf(widget.value);
-    if (next >= 0 && next != _targetIndex) {
-      _targetIndex = next;
-      _wake();
-    } else {
-      _targetIndex = next;
-    }
+    setSpringTarget(next, animate: next >= 0);
   }
 
   @override
   void dispose() {
-    _ticker.dispose();
-    _repaint.dispose();
+    disposeSpringThumb();
     super.dispose();
   }
 
-  void _wake() {
-    if (_reduced) {
-      _snapToGoal();
-      _repaint.notify();
-    } else if (!_ticker.isActive) {
-      _lastElapsed = Duration.zero;
-      _ticker.start();
-    }
-  }
-
-  void _snapToGoal() {
-    _x = _goalX;
-    _vx = 0;
-    _stretch = 1.0;
-    _vstretch = 0;
-  }
-
-  void _tick(Duration elapsed) {
-    final dt = ((elapsed - _lastElapsed).inMicroseconds / 1e6).clamp(0.0, 0.05);
-    _lastElapsed = elapsed;
-    if (dt > 0) {
-      final steps = (dt / 0.004).ceil();
-      final h = dt / steps;
-      final k = _dragging ? _followK : _slideK;
-      final c = _dragging ? _followC : _slideC;
-      for (var i = 0; i < steps; i++) {
-        _vx += (k * (_goalX - _x) - c * _vx) * h;
-        _x += _vx * h;
-        final targetStretch = 1.0 + _stretchGain * _vx.abs();
-        _vstretch +=
-            (_stretchK * (targetStretch - _stretch) - _stretchC * _vstretch) *
-            h;
-        _stretch += _vstretch * h;
-      }
-    }
-    if ((_goalX - _x).abs() < 0.05 &&
-        _vx.abs() < 0.1 &&
-        (_stretch - 1.0).abs() < 0.003 &&
-        _vstretch.abs() < 0.05) {
-      _snapToGoal();
-      _ticker.stop();
-    }
-    _repaint.notify();
-  }
-
   Rect get _thumbRect {
-    final stretch = _stretch.clamp(0.88, 1.18);
+    final stretch = springStretch.clamp(0.88, 1.18);
     final thumbHeight = math.max(12.0, widget.height - _inset * 2);
-    final width = math.max(8.0, _segmentWidth * stretch);
+    final width = math.max(8.0, springSlotWidth * stretch);
     final height = thumbHeight / math.sqrt(stretch);
     return Rect.fromCenter(
-      center: Offset(_x, widget.height / 2),
+      center: Offset(springX, widget.height / 2),
       width: width,
       height: height,
     );
   }
 
-  void _onDragStart(DragStartDetails details) {
-    if (widget.segments.length < 2) return;
-    _dragging = true;
-    _grabOffset = details.localPosition.dx - _x;
-    _fingerX = _x;
-    _lastHoverIndex = _indexAt(_x);
-    _wake();
-  }
-
-  void _onDragUpdate(DragUpdateDetails details) {
-    if (!_dragging) return;
-    final raw = details.localPosition.dx - _grabOffset;
-    if (raw < _leftmost) {
-      final over = _leftmost - raw;
-      _fingerX = _leftmost - _reach * (1 - 1 / (over * 0.05 + 1));
-    } else if (raw > _rightmost) {
-      final over = raw - _rightmost;
-      _fingerX = _rightmost + _reach * (1 - 1 / (over * 0.05 + 1));
-    } else {
-      _fingerX = raw;
-    }
-    final hovered = _indexAt(_fingerX);
-    if (hovered != _lastHoverIndex) {
-      _lastHoverIndex = hovered;
-      unawaited(HapticFeedback.selectionClick());
-    }
-    _wake();
-  }
-
-  void _finishDrag(int index) {
-    _dragging = false;
-    final clamped = index.clamp(0, widget.segments.length - 1);
-    _targetIndex = clamped;
-    _wake();
+  void _finishDrag([int? index]) {
+    final clamped = finishSpringDrag(index);
     final chosen = widget.segments[clamped].value;
     if (chosen != widget.value) {
       widget.onChanged(chosen);
@@ -241,7 +125,7 @@ class _MeowoSegmentedControlState<T> extends State<MeowoSegmentedControl<T>>
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final isLight = scheme.brightness == Brightness.light;
-    _reduced = MeowoMotion.reduce(context);
+    springReduced = MeowoMotion.reduce(context);
     final rtl = Directionality.of(context) == TextDirection.rtl;
     final count = widget.segments.length;
     if (count == 0) return const SizedBox.shrink();
@@ -266,20 +150,13 @@ class _MeowoSegmentedControlState<T> extends State<MeowoSegmentedControl<T>>
         builder: (context, constraints) {
           final width = constraints.maxWidth;
           final segWidth = math.max(1.0, (width - _inset * 2) / count);
-          if (width != _width || segWidth != _segmentWidth || rtl != _rtl) {
-            _width = width;
-            _segmentWidth = segWidth;
-            _rtl = rtl;
-            if (!_ticker.isActive && !_dragging) {
-              _x = _goalX;
-            }
-          }
+          syncSpringGeometry(width: width, slotWidth: segWidth, rtl: rtl);
           return GestureDetector(
             behavior: HitTestBehavior.translucent,
             dragStartBehavior: DragStartBehavior.down,
-            onHorizontalDragStart: _onDragStart,
-            onHorizontalDragUpdate: _onDragUpdate,
-            onHorizontalDragEnd: (_) => _finishDrag(_indexAt(_fingerX)),
+            onHorizontalDragStart: onSpringDragStart,
+            onHorizontalDragUpdate: onSpringDragUpdate,
+            onHorizontalDragEnd: (_) => _finishDrag(),
             onHorizontalDragCancel: () =>
                 _finishDrag(_indexOf(widget.value)),
             child: DecoratedBox(
@@ -290,9 +167,9 @@ class _MeowoSegmentedControlState<T> extends State<MeowoSegmentedControl<T>>
               child: Stack(
                 clipBehavior: Clip.none,
                 children: [
-                  if (_targetIndex >= 0)
+                  if (springTargetIndex >= 0)
                     ListenableBuilder(
-                      listenable: _repaint,
+                      listenable: springRepaint,
                       builder: (context, child) {
                         final rect = _thumbRect;
                         return Positioned.fromRect(
