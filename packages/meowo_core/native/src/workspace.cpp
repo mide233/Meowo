@@ -2177,6 +2177,7 @@ json Workspace::set_setting(const json& request) {
     }
     json parsed_bookmarks;
     const json* list_ptr = nullptr;
+    bool legacy_noop = false;
     if (val && !val->empty()) {
       parsed_bookmarks = json::parse(*val, nullptr, false);
       if (parsed_bookmarks.is_array()) {
@@ -2185,9 +2186,21 @@ json Workspace::set_setting(const json& request) {
                  parsed_bookmarks.contains("marks") &&
                  parsed_bookmarks["marks"].is_array()) {
         list_ptr = &parsed_bookmarks["marks"];
+      } else if (parsed_bookmarks.is_discarded()) {
+        // Legacy/coarse bookmark payloads may be plain opaque strings. Treat
+        // non-JSON scalars as a no-op instead of rejecting or wiping marks.
+        const auto first = val->find_first_not_of(" \t\r\n");
+        if (first != std::string::npos &&
+            ((*val)[first] == '{' || (*val)[first] == '[')) {
+          throw CoreError("bad_request", "Invalid bookmarks setting value");
+        }
+        legacy_noop = true;
       } else {
         throw CoreError("bad_request", "Invalid bookmarks setting value");
       }
+    }
+    if (legacy_noop) {
+      return json{{"key", key}, {"value", val ? json(*val) : json(nullptr)}};
     }
     Transaction tx(*db_);
     const int64_t now = now_ms();
