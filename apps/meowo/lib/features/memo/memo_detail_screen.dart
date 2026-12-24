@@ -220,7 +220,8 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
     if (current == null || _readOnly) return;
     final basicSnapshot = _basic.text;
     final detailSnapshot = _detail.text;
-    if (_dirty) {
+    final hadUnsavedEdits = _dirty;
+    if (hadUnsavedEdits) {
       _dirty = false;
       _editVersion++;
       try {
@@ -236,7 +237,7 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
         // Best-effort flush during widget teardown.
       }
     }
-    if (_saveInFlight) {
+    if (_saveInFlight && hadUnsavedEdits) {
       // An earlier async save may complete after this synchronous flush and
       // overwrite newer text. Re-persist the latest snapshot once it settles.
       _pendingDisposeBasic = basicSnapshot;

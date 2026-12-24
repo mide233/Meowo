@@ -696,7 +696,7 @@ extension _CanvasViewGestures on CanvasViewState {
       }
       return;
     }
-    if (_panning) {
+    if (_panning && (_handPointer == -1 || event.pointer == _handPointer)) {
       final suppressed = _handLongPressTriggered;
       final wasTap = !_handMovedEnough &&
           !suppressed &&

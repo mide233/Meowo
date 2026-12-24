@@ -55,6 +55,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
   Timer? _autoScrollTimer;
   double _autoScrollVelocity = 0;
   bool _scrolledToCurrent = false;
+  bool _scrollScheduled = false;
   bool _disposed = false;
 
   ScrollController get _scrollController =>
@@ -68,7 +69,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
     super.initState();
     _listView = widget.controller.meta.isInfinite;
     _scheduleReaderInfoLoad();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToCurrent());
+    _scheduleScrollToCurrent();
   }
 
   @override
@@ -82,7 +83,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
       _scrolledToCurrent = false;
       _tileKeys.clear();
       _scheduleReaderInfoLoad();
-      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToCurrent());
+      _scheduleScrollToCurrent();
     }
   }
 
@@ -103,10 +104,25 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
     });
   }
 
+  void _scheduleScrollToCurrent() {
+    if (!mounted || _disposed || _scrolledToCurrent || _scrollScheduled) {
+      return;
+    }
+    _scrollScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scrollScheduled = false;
+      if (!mounted || _disposed) return;
+      _scrollToCurrent();
+    });
+  }
+
   void _scrollToCurrent([int attempt = 0]) {
     if (!mounted || _scrolledToCurrent) return;
     final currentId = controller.page?.id;
-    if (currentId == null) return;
+    if (currentId == null) {
+      _scrolledToCurrent = true;
+      return;
+    }
     final pages = controller.pages;
     var filteredIndex = -1;
     var filteredCount = 0;
@@ -115,7 +131,10 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
       if (pages[i].id == currentId) filteredIndex = filteredCount;
       filteredCount++;
     }
-    if (filteredIndex < 0) return;
+    if (filteredIndex < 0) {
+      _scrolledToCurrent = true;
+      return;
+    }
     if (filteredIndex == 0) {
       if (_scrollController.hasClients && _scrollController.offset > 0) {
         _scrollController.jumpTo(0.0);
@@ -568,9 +587,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
           }
         }
         if (!_scrolledToCurrent) {
-          WidgetsBinding.instance.addPostFrameCallback(
-            (_) => _scrollToCurrent(),
-          );
+          _scheduleScrollToCurrent();
         }
         final header = _buildHeader(context, l10n, scheme, pages);
         return Column(
@@ -1135,9 +1152,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                       _listView = !_listView;
                       _scrolledToCurrent = false;
                     });
-                    WidgetsBinding.instance.addPostFrameCallback(
-                      (_) => _scrollToCurrent(),
-                    );
+                    _scheduleScrollToCurrent();
                   },
                   icon: MeowoIconSwap(
                     child: Icon(
@@ -1210,6 +1225,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                     selected: _filter == item.$1,
                     onSelected: (_) => setState(() {
                       _filter = item.$1;
+                      _scrolledToCurrent = false;
                       _errorText = null;
                     }),
                   ),
@@ -1338,6 +1354,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                       selected: _filter == item.$1,
                       onSelected: (_) => setState(() {
                         _filter = item.$1;
+                        _scrolledToCurrent = false;
                         _errorText = null;
                       }),
                     ),
@@ -1372,9 +1389,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                     _listView = !_listView;
                     _scrolledToCurrent = false;
                   });
-                  WidgetsBinding.instance.addPostFrameCallback(
-                    (_) => _scrollToCurrent(),
-                  );
+                  _scheduleScrollToCurrent();
                 },
                 icon: MeowoIconSwap(
                   child: Icon(
