@@ -466,6 +466,10 @@ extension _EditorControllerPages on EditorController {
       page.index == index ? page : page.copyWith(index: index);
 
   PageModel _cachePage(PageModel page) {
+    final previous = _pageCache[page.id];
+    if (previous == null || !identical(previous, page)) {
+      _pageModelRevisions[page.id] = ++_pageModelRevisionCounter;
+    }
     _pageCache.remove(page.id);
     _pageCache[page.id] = page;
     while (_pageCache.length > EditorController._maxCachedPages) {

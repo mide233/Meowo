@@ -635,11 +635,17 @@ extension _EditorControllerSelection on EditorController {
       align: TextAlignment.left,
     );
     final cardHeight = (metrics.height + 16.0).clamp(64.0, 380.0).toDouble();
+    final columns = _meta.isInfinite
+        ? 3
+        : ((page.width - 48.0 - 24.0) / (cardWidth + 28.0)).floor().clamp(
+            1,
+            3,
+          );
     final origin = computeNextStudyBoardCardOrigin(
       page,
       cardWidth: cardWidth,
       cardHeight: cardHeight,
-      columns: _meta.isInfinite ? 3 : 2,
+      columns: columns,
     );
     final x = _meta.isInfinite
         ? origin.dx

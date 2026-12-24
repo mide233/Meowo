@@ -499,6 +499,7 @@ extension _EditorControllerContent on EditorController {
     try {
       final fresh = repository.getPage(documentId, pageIndex: _pageIndex);
       _pageCache.clear();
+      _pageModelRevisions.clear();
       _pageCache[fresh.id] = fresh;
       _page = fresh;
       _updateSummaryForPage(fresh);

@@ -248,6 +248,9 @@ class EditorController extends ChangeNotifier {
   static const int _maxHistoryBytes = 48 * 1024 * 1024;
 
   final LinkedHashMap<String, PageModel> _pageCache = LinkedHashMap();
+  final Map<String, int> _pageModelRevisions = <String, int>{};
+  int _pageModelRevisionCounter = 0;
+  int pageModelRevision(String pageId) => _pageModelRevisions[pageId] ?? 0;
   static const int _maxCachedPages = 16;
   final PageThumbnailCache _thumbnails = PageThumbnailCache();
   PageModel? _assetIdsPage;
