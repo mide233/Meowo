@@ -231,6 +231,7 @@ class DocumentCoverCache extends ChangeNotifier {
       _active = math.max(0, _active - 1);
       if (_disposed || epoch != _epoch) {
         image?.dispose();
+        if (!_disposed) _pump();
       } else {
         _inFlight.remove(key);
         if (image != null) {

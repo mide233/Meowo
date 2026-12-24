@@ -139,6 +139,15 @@ class NativeDbWorker {
     _sendPort = null;
     _receivePort?.close();
     _receivePort = null;
+    final pending = _inflight.values.toList();
+    _inflight.clear();
+    for (final c in pending) {
+      if (!c.isCompleted) {
+        c.completeError(
+          MeowoException('invalid_handle', 'DB worker was reset.'),
+        );
+      }
+    }
     if (port != null) {
       try {
         port.send(const {'cmd': 'close'});

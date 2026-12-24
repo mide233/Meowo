@@ -59,6 +59,7 @@ class NativeRenderWorker {
   bool _disposed = false;
   bool _busy = false;
   int _nextId = 1;
+  int _workerGeneration = 0;
   final Map<int, Completer<Map<String, dynamic>>> _inflight = {};
   final Queue<_QueuedRenderRequest> _highQueue = Queue();
   final Queue<_QueuedRenderRequest> _lowQueue = Queue();
@@ -74,9 +75,22 @@ class NativeRenderWorker {
     final completer = Completer<void>();
     completer.future.ignore();
     _starting = completer.future;
+    ReceivePort? errorPort;
+    ReceivePort? exitPort;
     try {
       final readyPort = ReceivePort();
       final responsePort = ReceivePort();
+      final generation = ++_workerGeneration;
+      errorPort = ReceivePort();
+      exitPort = ReceivePort();
+      void onControlPortEvent(dynamic _) {
+        errorPort?.close();
+        exitPort?.close();
+        _handleWorkerExit(generation);
+      }
+
+      errorPort.listen(onControlPortEvent);
+      exitPort.listen(onControlPortEvent);
       _receivePort = responsePort;
       responsePort.listen(_onMessage);
       await Isolate.spawn(
@@ -87,6 +101,8 @@ class NativeRenderWorker {
           responsePort: responsePort.sendPort,
         ),
         debugName: 'meowo_render_worker',
+        onError: errorPort.sendPort,
+        onExit: exitPort.sendPort,
       );
       final handshake = await readyPort.first;
       readyPort.close();
@@ -109,12 +125,36 @@ class NativeRenderWorker {
         );
       }
     } catch (e, st) {
+      errorPort?.close();
+      exitPort?.close();
       _cleanupLocal();
       completer.completeError(e, st);
       rethrow;
     } finally {
       _starting = null;
     }
+  }
+
+  void _handleWorkerExit(int generation) {
+    if (generation != _workerGeneration || _disposed) return;
+    if (_sendPort == null) return;
+    _sendPort = null;
+    _busy = false;
+    final receive = _receivePort;
+    _receivePort = null;
+    receive?.close();
+    final error = MeowoException(
+      'invalid_handle',
+      'Render worker exited unexpectedly.',
+    );
+    final pending = _inflight.values.toList();
+    _inflight.clear();
+    for (final completer in pending) {
+      if (!completer.isCompleted) {
+        completer.completeError(error);
+      }
+    }
+    _failAllQueued(error);
   }
 
   void _onMessage(dynamic message) {
