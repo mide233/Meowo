@@ -583,6 +583,89 @@ TEST(StorageVNext, SyncEngineTwoDeviceOfflineConvergenceAndE2EE) {
   EXPECT_EQ(dev_b.call({{"op", "list_memos"}})["memos"].size(), 2u);
 }
 
+TEST(StorageVNext, SyncEnginePacksAndAppliesBookmarksProgressAnnotationsListsSettings) {
+  TempDir dir_a;
+  TempDir dir_b;
+  Core dev_a(dir_a.path);
+  Core dev_b(dir_b.path);
+
+  const json doc = dev_a.call({{"op", "create_document"},
+                               {"title", "Synced Reader"},
+                               {"kind", "paged"}});
+  const std::string doc_id = doc["document"]["id"];
+  const std::string page_id = doc["pages"][0]["id"];
+  const json init_delta =
+      dev_a.call({{"op", "sync_pack_delta"}, {"sinceLocalSeq", 0}});
+  const int64_t synced_seq = init_delta["toSeq"].get<int64_t>();
+  dev_b.call({{"op", "sync_apply_delta"}, {"delta", init_delta}});
+
+  dev_a.call({{"op", "upsert_bookmark"},
+              {"documentId", doc_id},
+              {"pageId", page_id},
+              {"anchorJson", R"({"block":"p2"})"},
+              {"label", "Key passage"}});
+  dev_a.call({{"op", "set_reading_progress"},
+              {"documentId", doc_id},
+              {"pageIndex", 3},
+              {"anchorJson", R"({"pageIndex":3})"},
+              {"scrollOffset", 42.5},
+              {"zoom", 1.25}});
+  dev_a.call({{"op", "upsert_epub_annotation"},
+              {"documentId", doc_id},
+              {"chapterIndex", 2},
+              {"startOffset", 10},
+              {"endOffset", 25},
+              {"quoteExact", "highlighted quote"},
+              {"color", "#FFCC00"},
+              {"style", "underline"},
+              {"noteMarkdown", "annotation note"}});
+  dev_a.call({{"op", "create_todo_list"},
+              {"name", "Reading queue"},
+              {"color", 4294198070},
+              {"icon", "book"},
+              {"sortOrder", 4}});
+  dev_a.call({{"op", "set_setting"},
+              {"key", "reader.fontSize"},
+              {"value", "18"}});
+
+  const json delta =
+      dev_a.call({{"op", "sync_pack_delta"}, {"sinceLocalSeq", synced_seq}});
+  EXPECT_EQ(delta["bookmarks"].size(), 1u);
+  EXPECT_EQ(delta["readingProgress"].size(), 1u);
+  EXPECT_EQ(delta["epubAnnotations"].size(), 1u);
+  EXPECT_EQ(delta["todoLists"].size(), 1u);
+  EXPECT_FALSE(delta["settings"].empty());
+  dev_b.call({{"op", "sync_apply_delta"}, {"delta", delta}});
+
+  const json marks =
+      dev_b.call({{"op", "list_bookmarks"}, {"documentId", doc_id}});
+  ASSERT_EQ(marks["items"].size(), 1u);
+  EXPECT_EQ(marks["items"][0]["label"], "Key passage");
+  EXPECT_EQ(marks["items"][0]["pageId"], page_id);
+
+  const json progress =
+      dev_b.call({{"op", "get_reading_progress"}, {"documentId", doc_id}});
+  EXPECT_EQ(progress["progress"]["pageIndex"], 3);
+  EXPECT_DOUBLE_EQ(progress["progress"]["scrollOffset"].get<double>(), 42.5);
+  EXPECT_DOUBLE_EQ(progress["progress"]["zoom"].get<double>(), 1.25);
+
+  const json anns =
+      dev_b.call({{"op", "list_epub_annotations"}, {"documentId", doc_id}});
+  ASSERT_EQ(anns["items"].size(), 1u);
+  EXPECT_EQ(anns["items"][0]["quoteExact"], "highlighted quote");
+  EXPECT_EQ(anns["items"][0]["style"], "underline");
+  EXPECT_EQ(anns["items"][0]["noteMarkdown"], "annotation note");
+
+  const json lists = dev_b.call({{"op", "list_todo_lists"}});
+  ASSERT_EQ(lists["lists"].size(), 1u);
+  EXPECT_EQ(lists["lists"][0]["name"], "Reading queue");
+  EXPECT_EQ(lists["lists"][0]["sortOrder"], 4);
+
+  const json setting =
+      dev_b.call({{"op", "get_setting"}, {"key", "reader.fontSize"}});
+  EXPECT_EQ(setting["value"], "18");
+}
+
 TEST(StorageVNextTest, AudioNoteBlobsProtectedFromGcAndDeleteAsset) {
   TempDir dir;
   Core core(dir.path);

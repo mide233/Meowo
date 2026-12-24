@@ -452,6 +452,126 @@ json pack_sync_delta(Database& db, const SyncMetaState& sync,
     }
   }
 
+  json bookmarks = json::array();
+  {
+    Statement s(
+        db,
+        "SELECT id, document_id, page_id, anchor_json, label, created_at, "
+        "updated_at, hlc, local_seq, deleted_at FROM bookmarks "
+        "WHERE local_seq > ? ORDER BY local_seq ASC;");
+    s.bind_int64(1, since_local_seq);
+    while (s.step_row()) {
+      track(s.column_int64(8));
+      bookmarks.push_back(json{
+          {"id", s.column_text(0)},
+          {"documentId", s.column_text(1)},
+          {"pageId", s.is_null(2) ? json(nullptr) : json(s.column_text(2))},
+          {"anchorJson", s.is_null(3) ? json(nullptr) : json(s.column_text(3))},
+          {"label", s.column_text(4)},
+          {"createdAt", s.column_int64(5)},
+          {"updatedAt", s.column_int64(6)},
+          {"hlc", s.column_text(7)},
+          {"deletedAt", s.is_null(9) ? json(nullptr) : json(s.column_int64(9))},
+      });
+    }
+  }
+
+  json reading_progress = json::array();
+  {
+    Statement s(
+        db,
+        "SELECT document_id, page_index, anchor_json, scroll_offset, zoom, "
+        "updated_at, hlc, local_seq FROM reading_progress "
+        "WHERE local_seq > ? ORDER BY local_seq ASC;");
+    s.bind_int64(1, since_local_seq);
+    while (s.step_row()) {
+      track(s.column_int64(7));
+      reading_progress.push_back(json{
+          {"documentId", s.column_text(0)},
+          {"pageIndex", s.column_int(1)},
+          {"anchorJson", s.is_null(2) ? json(nullptr) : json(s.column_text(2))},
+          {"scrollOffset", s.column_double(3)},
+          {"zoom", s.column_double(4)},
+          {"updatedAt", s.column_int64(5)},
+          {"hlc", s.column_text(6)},
+      });
+    }
+  }
+
+  json epub_annotations = json::array();
+  {
+    Statement s(
+        db,
+        "SELECT id, document_id, chapter_index, start_offset, end_offset, "
+        "quote_prefix, quote_exact, quote_suffix, color, style, "
+        "note_markdown, created_at, updated_at, hlc, local_seq, deleted_at "
+        "FROM epub_annotations WHERE local_seq > ? ORDER BY local_seq ASC;");
+    s.bind_int64(1, since_local_seq);
+    while (s.step_row()) {
+      track(s.column_int64(14));
+      epub_annotations.push_back(json{
+          {"id", s.column_text(0)},
+          {"documentId", s.column_text(1)},
+          {"chapterIndex", s.column_int(2)},
+          {"startOffset", s.column_int(3)},
+          {"endOffset", s.column_int(4)},
+          {"quotePrefix", s.column_text(5)},
+          {"quoteExact", s.column_text(6)},
+          {"quoteSuffix", s.column_text(7)},
+          {"color", s.column_int(8)},
+          {"style", s.column_text(9)},
+          {"noteMarkdown", s.column_text(10)},
+          {"createdAt", s.column_int64(11)},
+          {"updatedAt", s.column_int64(12)},
+          {"hlc", s.column_text(13)},
+          {"deletedAt", s.is_null(15) ? json(nullptr) : json(s.column_int64(15))},
+      });
+    }
+  }
+
+  json todo_lists = json::array();
+  {
+    Statement s(
+        db,
+        "SELECT id, name, color, icon, sort_key, sort_order, created_at, "
+        "updated_at, hlc, local_seq, deleted_at FROM todo_lists "
+        "WHERE local_seq > ? ORDER BY local_seq ASC;");
+    s.bind_int64(1, since_local_seq);
+    while (s.step_row()) {
+      track(s.column_int64(9));
+      todo_lists.push_back(json{
+          {"id", s.column_text(0)},
+          {"name", s.column_text(1)},
+          {"color", s.is_null(2) ? json(nullptr) : json(s.column_int(2))},
+          {"icon", s.is_null(3) ? json(nullptr) : json(s.column_text(3))},
+          {"sortKey", s.column_text(4)},
+          {"sortOrder", s.column_int64(5)},
+          {"createdAt", s.column_int64(6)},
+          {"updatedAt", s.column_int64(7)},
+          {"hlc", s.column_text(8)},
+          {"deletedAt", s.is_null(10) ? json(nullptr) : json(s.column_int64(10))},
+      });
+    }
+  }
+
+  json settings = json::array();
+  {
+    Statement s(
+        db,
+        "SELECT key, value, updated_at, hlc, local_seq FROM settings "
+        "WHERE syncable = 1 AND local_seq > ? ORDER BY local_seq ASC;");
+    s.bind_int64(1, since_local_seq);
+    while (s.step_row()) {
+      track(s.column_int64(4));
+      settings.push_back(json{
+          {"key", s.column_text(0)},
+          {"value", s.column_text(1)},
+          {"updatedAt", s.column_int64(2)},
+          {"hlc", s.column_text(3)},
+      });
+    }
+  }
+
   return json{
       {"deviceId", sync.device_id},
       {"fromSeq", since_local_seq},
@@ -463,7 +583,12 @@ json pack_sync_delta(Database& db, const SyncMetaState& sync,
       {"layers", std::move(layers)},
       {"elements", std::move(elements)},
       {"memos", std::move(memos)},
+      {"todoLists", std::move(todo_lists)},
       {"todoItems", std::move(todo_items)},
+      {"bookmarks", std::move(bookmarks)},
+      {"readingProgress", std::move(reading_progress)},
+      {"epubAnnotations", std::move(epub_annotations)},
+      {"settings", std::move(settings)},
       {"outlinePages", std::move(outline_pages)},
   };
 }
@@ -748,6 +873,186 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
     }
   }
 
+  // 3b. Reading progress
+  if (delta.contains("readingProgress") &&
+      delta["readingProgress"].is_array()) {
+    Statement doc_chk(db, "SELECT 1 FROM documents WHERE id = ? LIMIT 1;");
+    Statement sel(
+        db, "SELECT hlc FROM reading_progress WHERE document_id = ? LIMIT 1;");
+    Statement ups(
+        db,
+        "INSERT INTO reading_progress(document_id, page_index, anchor_json, "
+        "scroll_offset, zoom, updated_at, hlc, local_seq) "
+        "VALUES(?, ?, ?, ?, ?, ?, ?, 0) "
+        "ON CONFLICT(document_id) DO UPDATE SET "
+        "page_index=excluded.page_index, anchor_json=excluded.anchor_json, "
+        "scroll_offset=excluded.scroll_offset, zoom=excluded.zoom, "
+        "updated_at=excluded.updated_at, hlc=excluded.hlc, local_seq=0;");
+    for (const auto& rp : delta["readingProgress"]) {
+      const std::string doc_id = rp.at("documentId").get<std::string>();
+      const std::string rhlc = rp.at("hlc").get<std::string>();
+      doc_chk.reset();
+      doc_chk.bind_text_static(1, doc_id);
+      if (!doc_chk.step_row()) {
+        ++stats.skipped_stale;
+        continue;
+      }
+      sel.reset();
+      sel.bind_text_static(1, doc_id);
+      if (sel.step_row() && sel.column_text(0) >= rhlc) {
+        ++stats.skipped_stale;
+        continue;
+      }
+      ups.reset();
+      ups.bind_text_static(1, doc_id);
+      ups.bind_int(2, rp.value("pageIndex", 0));
+      if (rp.contains("anchorJson") && rp["anchorJson"].is_string())
+        ups.bind_text(3, rp["anchorJson"].get<std::string>());
+      else
+        ups.bind_null(3);
+      ups.bind_double(4, rp.value("scrollOffset", 0.0));
+      ups.bind_double(5, rp.value("zoom", 1.0));
+      ups.bind_int64(6, rp.value("updatedAt", int64_t{0}));
+      ups.bind_text_static(7, rhlc);
+      ups.step_done();
+      ++stats.applied_rows;
+    }
+  }
+
+  // 3c. Bookmarks
+  if (delta.contains("bookmarks") && delta["bookmarks"].is_array()) {
+    Statement doc_chk(db, "SELECT 1 FROM documents WHERE id = ? LIMIT 1;");
+    Statement page_chk(
+        db, "SELECT 1 FROM pages WHERE id = ? AND document_id = ? LIMIT 1;");
+    Statement sel(
+        db, "SELECT hlc, document_id FROM bookmarks WHERE id = ? LIMIT 1;");
+    Statement ups(
+        db,
+        "INSERT INTO bookmarks(id, document_id, page_id, anchor_json, label, "
+        "created_at, updated_at, hlc, local_seq, deleted_at) "
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, 0, ?) "
+        "ON CONFLICT(id) DO UPDATE SET document_id=excluded.document_id, "
+        "page_id=excluded.page_id, anchor_json=excluded.anchor_json, "
+        "label=excluded.label, created_at=excluded.created_at, "
+        "updated_at=excluded.updated_at, hlc=excluded.hlc, local_seq=0, "
+        "deleted_at=excluded.deleted_at;");
+    for (const auto& b : delta["bookmarks"]) {
+      const std::string id = b.at("id").get<std::string>();
+      const std::string doc_id = b.at("documentId").get<std::string>();
+      const std::string rhlc = b.at("hlc").get<std::string>();
+      doc_chk.reset();
+      doc_chk.bind_text_static(1, doc_id);
+      if (!doc_chk.step_row()) {
+        ++stats.skipped_stale;
+        continue;
+      }
+      sel.reset();
+      sel.bind_text_static(1, id);
+      if (sel.step_row() &&
+          (sel.column_text(0) >= rhlc || sel.column_text(1) != doc_id)) {
+        ++stats.skipped_stale;
+        continue;
+      }
+      std::optional<std::string> page_id;
+      if (b.contains("pageId") && b["pageId"].is_string()) {
+        const std::string pid = b["pageId"].get<std::string>();
+        page_chk.reset();
+        page_chk.bind_text_static(1, pid);
+        page_chk.bind_text_static(2, doc_id);
+        if (page_chk.step_row()) page_id = pid;
+      }
+      const bool has_anchor =
+          b.contains("anchorJson") && b["anchorJson"].is_string();
+      if (!page_id && !has_anchor) {
+        ++stats.skipped_stale;
+        continue;
+      }
+      ups.reset();
+      ups.bind_text_static(1, id);
+      ups.bind_text_static(2, doc_id);
+      ups.bind_text_optional(3, page_id);
+      if (has_anchor)
+        ups.bind_text(4, b["anchorJson"].get<std::string>());
+      else
+        ups.bind_null(4);
+      ups.bind_text(5, b.value("label", ""));
+      ups.bind_int64(6, b.value("createdAt", int64_t{0}));
+      ups.bind_int64(7, b.value("updatedAt", int64_t{0}));
+      ups.bind_text_static(8, rhlc);
+      if (b.contains("deletedAt") && b["deletedAt"].is_number_integer())
+        ups.bind_int64(9, b["deletedAt"].get<int64_t>());
+      else
+        ups.bind_null(9);
+      ups.step_done();
+      ++stats.applied_rows;
+    }
+  }
+
+  // 3d. EPUB annotations
+  if (delta.contains("epubAnnotations") &&
+      delta["epubAnnotations"].is_array()) {
+    Statement doc_chk(db, "SELECT 1 FROM documents WHERE id = ? LIMIT 1;");
+    Statement sel(
+        db,
+        "SELECT hlc, document_id FROM epub_annotations WHERE id = ? LIMIT 1;");
+    Statement ups(
+        db,
+        "INSERT INTO epub_annotations(id, document_id, chapter_index, "
+        "start_offset, end_offset, quote_prefix, quote_exact, quote_suffix, "
+        "color, style, note_markdown, created_at, updated_at, hlc, local_seq, "
+        "deleted_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?) "
+        "ON CONFLICT(id) DO UPDATE SET document_id=excluded.document_id, "
+        "chapter_index=excluded.chapter_index, start_offset=excluded.start_offset, "
+        "end_offset=excluded.end_offset, quote_prefix=excluded.quote_prefix, "
+        "quote_exact=excluded.quote_exact, quote_suffix=excluded.quote_suffix, "
+        "color=excluded.color, style=excluded.style, "
+        "note_markdown=excluded.note_markdown, created_at=excluded.created_at, "
+        "updated_at=excluded.updated_at, hlc=excluded.hlc, local_seq=0, "
+        "deleted_at=excluded.deleted_at;");
+    for (const auto& a : delta["epubAnnotations"]) {
+      const std::string id = a.at("id").get<std::string>();
+      const std::string doc_id = a.at("documentId").get<std::string>();
+      const std::string rhlc = a.at("hlc").get<std::string>();
+      doc_chk.reset();
+      doc_chk.bind_text_static(1, doc_id);
+      if (!doc_chk.step_row()) {
+        ++stats.skipped_stale;
+        continue;
+      }
+      sel.reset();
+      sel.bind_text_static(1, id);
+      if (sel.step_row() &&
+          (sel.column_text(0) >= rhlc || sel.column_text(1) != doc_id)) {
+        ++stats.skipped_stale;
+        continue;
+      }
+      const std::string style = a.value("style", "highlight") == "underline"
+                                    ? "underline"
+                                    : "highlight";
+      ups.reset();
+      ups.bind_text_static(1, id);
+      ups.bind_text_static(2, doc_id);
+      ups.bind_int(3, a.value("chapterIndex", 0));
+      ups.bind_int(4, a.value("startOffset", 0));
+      ups.bind_int(5, a.value("endOffset", 0));
+      ups.bind_text(6, a.value("quotePrefix", ""));
+      ups.bind_text(7, a.value("quoteExact", ""));
+      ups.bind_text(8, a.value("quoteSuffix", ""));
+      ups.bind_int(9, a.value("color", 0));
+      ups.bind_text_static(10, style);
+      ups.bind_text(11, a.value("noteMarkdown", ""));
+      ups.bind_int64(12, a.value("createdAt", int64_t{0}));
+      ups.bind_int64(13, a.value("updatedAt", int64_t{0}));
+      ups.bind_text_static(14, rhlc);
+      if (a.contains("deletedAt") && a["deletedAt"].is_number_integer())
+        ups.bind_int64(15, a["deletedAt"].get<int64_t>());
+      else
+        ups.bind_null(15);
+      ups.step_done();
+      ++stats.applied_rows;
+    }
+  }
+
   // 4. Layers
   if (delta.contains("layers") && delta["layers"].is_array()) {
     Statement sel(
@@ -968,9 +1273,58 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
     }
   }
 
-  // 7. Todo items
+  // 7. Todo lists
+  if (delta.contains("todoLists") && delta["todoLists"].is_array()) {
+    Statement sel(db, "SELECT hlc FROM todo_lists WHERE id = ? LIMIT 1;");
+    Statement ups(
+        db,
+        "INSERT INTO todo_lists(id, name, color, icon, sort_key, sort_order, "
+        "created_at, updated_at, hlc, local_seq, deleted_at) "
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?) "
+        "ON CONFLICT(id) DO UPDATE SET name=excluded.name, "
+        "color=excluded.color, icon=excluded.icon, sort_key=excluded.sort_key, "
+        "sort_order=excluded.sort_order, created_at=excluded.created_at, "
+        "updated_at=excluded.updated_at, hlc=excluded.hlc, local_seq=0, "
+        "deleted_at=excluded.deleted_at;");
+    for (const auto& l : delta["todoLists"]) {
+      const std::string id = l.at("id").get<std::string>();
+      const std::string rhlc = l.at("hlc").get<std::string>();
+      sel.reset();
+      sel.bind_text_static(1, id);
+      if (sel.step_row() && sel.column_text(0) >= rhlc) {
+        ++stats.skipped_stale;
+        continue;
+      }
+      ups.reset();
+      ups.bind_text_static(1, id);
+      ups.bind_text(2, l.value("name", ""));
+      if (l.contains("color") && l["color"].is_number_integer())
+        ups.bind_int(3, l["color"].get<int>());
+      else
+        ups.bind_null(3);
+      if (l.contains("icon") && l["icon"].is_string())
+        ups.bind_text(4, l["icon"].get<std::string>());
+      else
+        ups.bind_null(4);
+      ups.bind_text(5, l.value("sortKey", "a00000"));
+      ups.bind_int64(6, l.value("sortOrder", int64_t{0}));
+      ups.bind_int64(7, l.value("createdAt", int64_t{0}));
+      ups.bind_int64(8, l.value("updatedAt", int64_t{0}));
+      ups.bind_text_static(9, rhlc);
+      if (l.contains("deletedAt") && l["deletedAt"].is_number_integer())
+        ups.bind_int64(10, l["deletedAt"].get<int64_t>());
+      else
+        ups.bind_null(10);
+      ups.step_done();
+      ++stats.applied_rows;
+    }
+  }
+
+  // 7b. Todo items
   if (delta.contains("todoItems") && delta["todoItems"].is_array()) {
     Statement sel(db, "SELECT hlc FROM todo_items WHERE id = ? LIMIT 1;");
+    Statement list_chk(
+        db, "SELECT 1 FROM todo_lists WHERE id = ? LIMIT 1;");
     Statement ups(
         db,
         "INSERT INTO todo_items(id, list_id, title, completed, completed_at, "
@@ -1000,10 +1354,17 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
       }
       ups.reset();
       ups.bind_text_static(1, id);
-      if (t.contains("listId") && t["listId"].is_string())
-        ups.bind_text(2, t["listId"].get<std::string>());
-      else
+      if (t.contains("listId") && t["listId"].is_string()) {
+        const std::string list_id = t["listId"].get<std::string>();
+        list_chk.reset();
+        list_chk.bind_text_static(1, list_id);
+        if (list_chk.step_row())
+          ups.bind_text_static(2, list_id);
+        else
+          ups.bind_null(2);
+      } else {
         ups.bind_null(2);
+      }
       ups.bind_text(3, t.value("title", ""));
       ups.bind_int(4, t.value("completed", 0));
       if (t.contains("completedAt") && t["completedAt"].is_number_integer())
@@ -1309,6 +1670,35 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
     }
     for (const auto& doc_id : touched_outline_docs) {
       recompute_outline_doc_page_count(db, doc_id);
+    }
+  }
+
+  // 8b. Syncable settings
+  if (delta.contains("settings") && delta["settings"].is_array()) {
+    Statement sel(db, "SELECT hlc FROM settings WHERE key = ? LIMIT 1;");
+    Statement ups(
+        db,
+        "INSERT INTO settings(key, value, syncable, updated_at, hlc, local_seq) "
+        "VALUES(?, ?, 1, ?, ?, 0) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value, "
+        "syncable=1, updated_at=excluded.updated_at, hlc=excluded.hlc, "
+        "local_seq=0;");
+    for (const auto& st : delta["settings"]) {
+      const std::string key = st.at("key").get<std::string>();
+      const std::string rhlc = st.at("hlc").get<std::string>();
+      sel.reset();
+      sel.bind_text_static(1, key);
+      if (sel.step_row() && sel.column_text(0) >= rhlc) {
+        ++stats.skipped_stale;
+        continue;
+      }
+      ups.reset();
+      ups.bind_text_static(1, key);
+      ups.bind_text(2, st.value("value", ""));
+      ups.bind_int64(3, st.value("updatedAt", int64_t{0}));
+      ups.bind_text_static(4, rhlc);
+      ups.step_done();
+      ++stats.applied_rows;
     }
   }
 
