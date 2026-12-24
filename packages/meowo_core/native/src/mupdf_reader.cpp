@@ -1381,7 +1381,10 @@ MuPdfBookSearchResult search_book_text_doc(
     }
   }
 
-  if (!result.failure_code.empty()) return result;
+  if (!result.failure_code.empty()) {
+    result.failed = true;
+    return result;
+  }
   if (state.cancelled || cancel_file_exists(cancelPath)) {
     result.cancelled = true;
     result.matches.clear();

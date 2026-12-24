@@ -52,6 +52,7 @@ extension OutlineControllerEditing on OutlineController {
     final now = DateTime.now().millisecondsSinceEpoch;
     if (coalesceKey != null &&
         _undoStack.isNotEmpty &&
+        _redoStack.isEmpty &&
         _undoStack.last.coalesceKey == coalesceKey &&
         now - _undoStack.last.timestamp < 900) {
       return;

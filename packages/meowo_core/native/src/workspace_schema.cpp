@@ -890,17 +890,26 @@ std::vector<std::string> extract_wikilink_targets(std::string_view markdown) {
   std::vector<std::string> out;
   std::unordered_set<std::string> seen;
   bool in_fenced = false;
+  char fence_char = 0;
+  size_t fence_len = 0;
   size_t inline_ticks = 0;
   size_t math_dollars = 0;
   const size_t n = markdown.size();
   size_t i = 0;
   while (i < n) {
     if (inline_ticks == 0 && math_dollars == 0 &&
-        (i == 0 || markdown[i - 1] == '\n') && i + 2 < n &&
-        markdown[i] == '`' && markdown[i + 1] == '`' && markdown[i + 2] == '`') {
-      in_fenced = !in_fenced;
-      while (i < n && markdown[i] != '\n') ++i;
-      continue;
+        (i == 0 || markdown[i - 1] == '\n') &&
+        (markdown[i] == '`' || markdown[i] == '~')) {
+      size_t run = 0;
+      while (i + run < n && markdown[i + run] == markdown[i]) ++run;
+      if (run >= 3 &&
+          (!in_fenced || (markdown[i] == fence_char && run >= fence_len))) {
+        in_fenced = !in_fenced;
+        fence_char = in_fenced ? markdown[i] : 0;
+        fence_len = in_fenced ? run : 0;
+        while (i < n && markdown[i] != '\n') ++i;
+        continue;
+      }
     }
     if (in_fenced) {
       ++i;

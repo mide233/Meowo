@@ -2124,3 +2124,34 @@ TEST(Workspace, ConnectorElementEndpointValidationRejectsInvalidAndPreservesVali
                                                       {"data", bad_text}}})}}),
       "bad_request");
 }
+
+
+TEST(Workspace, TildeFencesKeepWikiLinksLiteralOnRename) {
+  TempDir dir;
+  Core core(dir.path);
+  const json target = core.call(
+      {{"op", "create_document"}, {"title", "Old Target"}, {"kind", "paged"}});
+  const std::string target_id = target["document"]["id"];
+  const json note = core.call(
+      {{"op", "create_document"}, {"title", "Fence Note"}, {"kind", "paged"}});
+  const std::string note_id = note["document"]["id"];
+  const std::string page_id = note["pages"][0]["id"];
+  const json page = core.call(
+      {{"op", "get_page"}, {"documentId", note_id}, {"pageId", page_id}});
+  const std::string layer_id = page["layers"][0]["id"];
+  const std::string md = "~~~\n[[Old Target]]\n~~~";
+  core.call({{"op", "save_document"}, {"documentId", note_id},
+             {"upsertElements", json::array({json{
+                  {"id", "fence-text"}, {"layerId", layer_id}, {"index", 0},
+                  {"data", {{"id", "fence-text"}, {"type", "text"},
+                            {"x", 10.0}, {"y", 10.0}, {"w", 200.0}, {"h", 80.0},
+                            {"markdown", md}}}}})}});
+  const json before = core.call(
+      {{"op", "list_document_backlinks"}, {"documentId", target_id}});
+  EXPECT_EQ(before["mentioningDocuments"].size(), 0u);
+  core.call({{"op", "rename_document"}, {"id", target_id},
+             {"title", "New Target"}});
+  const json after_page = core.call(
+      {{"op", "get_page"}, {"documentId", note_id}, {"pageId", page_id}});
+  EXPECT_EQ(after_page["layers"][0]["elements"][0]["markdown"], md);
+}

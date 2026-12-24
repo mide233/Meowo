@@ -837,3 +837,50 @@ TEST(DocumentStore, RejectsCrossDocumentPageLayerAndElementIds) {
   EXPECT_EQ(after_b["layers"][0]["id"], layer_b);
   EXPECT_EQ(after_b["layers"][0]["elements"].size(), 0u);
 }
+
+TEST(DocumentStore, RejectsLayerPageMoveAndRefreshesPageOrderIndexes) {
+  TempDir temp;
+  Core core(temp.path);
+  const json created = create_paged(core, "Reorder");
+  const std::string id = created["document"]["id"];
+  const std::string page1 = created["pages"][0]["id"];
+  const json page_a = core.call(
+      {{"op", "get_page"}, {"documentId", id}, {"pageId", page1}});
+  const std::string layer1 = page_a["layers"][0]["id"];
+  core.call({{"op", "save_document"}, {"documentId", id},
+             {"upsertPages", json::array({json{
+                  {"id", "second"}, {"index", 1}, {"width", 595.0},
+                  {"height", 842.0}, {"background", "grid"},
+                  {"isNotePage", false}}})},
+             {"upsertLayers", json::array({json{
+                  {"id", "second-layer"}, {"pageId", "second"}, {"index", 0},
+                  {"name", ""}, {"visible", true}, {"locked", false},
+                  {"opacity", 1.0}}})}});
+  core.call({{"op", "save_document"}, {"documentId", id},
+             {"upsertElements", json::array({json{
+                  {"id", "task-text"}, {"layerId", layer1}, {"index", 0},
+                  {"data", {{"id", "task-text"}, {"type", "text"},
+                            {"x", 10.0}, {"y", 10.0}, {"w", 200.0},
+                            {"h", 80.0}, {"markdown", "- [ ] Reorder me"}}}}})}});
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "save_document"}, {"documentId", id},
+                 {"upsertLayers", json::array({json{
+                      {"id", layer1}, {"pageId", "second"}, {"index", 0}}})}}),
+      "bad_request");
+  core.call({{"op", "save_document"}, {"documentId", id},
+             {"pageOrder", json::array({"second", page1})}});
+  sqlite3* db = nullptr;
+  ASSERT_EQ(sqlite3_open_v2((temp.path / "workspace.sqlite").string().c_str(),
+                            &db, SQLITE_OPEN_READONLY, nullptr), SQLITE_OK);
+  auto scalar = [&](const char* sql) -> int {
+    sqlite3_stmt* st = nullptr;
+    EXPECT_EQ(sqlite3_prepare_v2(db, sql, -1, &st, nullptr), SQLITE_OK);
+    EXPECT_EQ(sqlite3_step(st), SQLITE_ROW);
+    const int v = sqlite3_column_int(st, 0);
+    sqlite3_finalize(st);
+    return v;
+  };
+  EXPECT_EQ(scalar("SELECT COUNT(*) FROM embedded_tasks WHERE page_index=1;"), 1);
+  EXPECT_EQ(scalar("SELECT COUNT(*) FROM search_fts WHERE entity_kind='element_text' AND entity_id='task-text' AND page_index=1;"), 1);
+  sqlite3_close(db);
+}

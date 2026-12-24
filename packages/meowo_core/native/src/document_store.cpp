@@ -907,10 +907,17 @@ void insert_layer_in_tx(Database& db, const std::string& document_id,
     }
   }
   {
-    Statement existing(db, "SELECT document_id FROM layers WHERE id = ? LIMIT 1;");
+    Statement existing(db,
+                       "SELECT document_id, page_id FROM layers WHERE id = ? "
+                       "LIMIT 1;");
     existing.bind_text_static(1, id);
-    if (existing.step_row() && existing.column_text(0) != document_id) {
-      throw CoreError("bad_request", "Layer belongs to another document");
+    if (existing.step_row()) {
+      if (existing.column_text(0) != document_id) {
+        throw CoreError("bad_request", "Layer belongs to another document");
+      }
+      if (existing.column_text(1) != page_id) {
+        throw CoreError("bad_request", "Layer cannot move across pages");
+      }
     }
   }
   Statement stmt(
@@ -2136,6 +2143,41 @@ SaveDocumentResult save_document_in_db(
       upd.bind_text_static(6, ids[i]);
       upd.bind_text_static(7, document_id);
       upd.step_done();
+    }
+    {
+      Statement updTasks(
+          db,
+          "UPDATE embedded_tasks SET page_index = ("
+          "SELECT p.page_index FROM elements e JOIN pages p ON p.id = e.page_id "
+          "WHERE e.id = embedded_tasks.source_id AND e.document_id = embedded_tasks.document_id"
+          ") WHERE document_id = ? AND source_kind = 'element_text' AND EXISTS ("
+          "SELECT 1 FROM elements e JOIN pages p ON p.id = e.page_id "
+          "WHERE e.id = embedded_tasks.source_id AND e.document_id = ?);");
+      updTasks.bind_text_static(1, document_id);
+      updTasks.bind_text_static(2, document_id);
+      updTasks.step_done();
+      Statement updElementFts(
+          db,
+          "UPDATE search_fts SET page_index = ("
+          "SELECT p.page_index FROM elements e JOIN pages p ON p.id = e.page_id "
+          "WHERE e.id = search_fts.entity_id AND e.document_id = search_fts.document_id"
+          ") WHERE document_id = ? AND entity_kind = 'element_text' AND EXISTS ("
+          "SELECT 1 FROM elements e JOIN pages p ON p.id = e.page_id "
+          "WHERE e.id = search_fts.entity_id AND e.document_id = ?);");
+      updElementFts.bind_text_static(1, document_id);
+      updElementFts.bind_text_static(2, document_id);
+      updElementFts.step_done();
+      Statement updPageFts(
+          db,
+          "UPDATE search_fts SET page_index = ("
+          "SELECT p.page_index FROM pages p WHERE p.id = search_fts.entity_id "
+          "AND p.document_id = search_fts.document_id"
+          ") WHERE document_id = ? AND entity_kind = 'page_title' AND EXISTS ("
+          "SELECT 1 FROM pages p WHERE p.id = search_fts.entity_id "
+          "AND p.document_id = ?);");
+      updPageFts.bind_text_static(1, document_id);
+      updPageFts.bind_text_static(2, document_id);
+      updPageFts.step_done();
     }
   }
 

@@ -1195,5 +1195,27 @@ final greeting = 'hello';
         targetB.id,
       );
     });
+
+    test('rapid edit after undo clears redo instead of coalescing', () async {
+      final created = repo.createDocument(
+        title: 'Undo Redo Coalesce',
+        kind: DocumentKind.outline,
+      );
+      final ctrl = OutlineController(
+        repository: repo,
+        meta: created.document,
+        readOnly: false,
+      );
+      await ctrl.initialize();
+      ctrl.updateBlockText(0, 'First edit', cursorOffset: 10);
+      expect(ctrl.canUndo, isTrue);
+      ctrl.undo();
+      expect(ctrl.canRedo, isTrue);
+      ctrl.updateBlockText(0, 'Second edit', cursorOffset: 11);
+      expect(ctrl.canRedo, isFalse);
+      ctrl.undo();
+      expect(ctrl.blocks[0].text, isNot('Second edit'));
+      ctrl.dispose();
+    });
   });
 }

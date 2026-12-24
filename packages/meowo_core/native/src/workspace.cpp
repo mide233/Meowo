@@ -1028,17 +1028,26 @@ json Workspace::rename_document(const json& request) {
     std::string out;
     out.reserve(md.size());
     bool in_fenced = false;
+    char fence_char = 0;
+    size_t fence_len = 0;
     size_t inline_ticks = 0;
     size_t math_dollars = 0;
     const size_t n = md.size();
     size_t i = 0;
     while (i < n) {
       if (inline_ticks == 0 && math_dollars == 0 &&
-          (i == 0 || md[i - 1] == '\n') && i + 2 < n &&
-          md[i] == '`' && md[i + 1] == '`' && md[i + 2] == '`') {
-        in_fenced = !in_fenced;
-        while (i < n && md[i] != '\n') out.push_back(md[i++]);
-        continue;
+          (i == 0 || md[i - 1] == '\n') &&
+          (md[i] == '`' || md[i] == '~')) {
+        size_t run = 0;
+        while (i + run < n && md[i + run] == md[i]) ++run;
+        if (run >= 3 &&
+            (!in_fenced || (md[i] == fence_char && run >= fence_len))) {
+          in_fenced = !in_fenced;
+          fence_char = in_fenced ? md[i] : 0;
+          fence_len = in_fenced ? run : 0;
+          while (i < n && md[i] != '\n') out.push_back(md[i++]);
+          continue;
+        }
       }
       if (in_fenced) {
         out.push_back(md[i++]);
@@ -2280,6 +2289,9 @@ json Workspace::set_setting(const json& request) {
         Statement chk_page(
             *db_,
             "SELECT 1 FROM pages WHERE id = ? AND document_id = ? LIMIT 1;");
+        Statement chk_owner(
+            *db_,
+            "SELECT document_id FROM bookmarks WHERE id = ? LIMIT 1;");
         Statement ins(
             *db_,
             "INSERT INTO bookmarks(id, document_id, page_id, anchor_json, "
@@ -2297,6 +2309,12 @@ json Workspace::set_setting(const json& request) {
                safe_id(bm["id"].get<std::string>()))
                   ? bm["id"].get<std::string>()
                   : new_uuidv7();
+          chk_owner.reset();
+          chk_owner.bind_text_static(1, bid);
+          if (chk_owner.step_row() && chk_owner.column_text(0) != doc_id) {
+            throw CoreError("bad_request",
+                            "Bookmark belongs to another document");
+          }
           std::string raw_pid;
           if (bm.contains("p") && bm["p"].is_string()) {
             raw_pid = bm["p"].get<std::string>();

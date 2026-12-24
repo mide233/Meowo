@@ -1413,4 +1413,30 @@ TEST(StorageVNext, PackageImportRepairsCorruptExistingBlob) {
   EXPECT_EQ(read_all_bytes(target), img_bytes);
 }
 
-
+TEST(StorageVNext, LegacyBookmarksSettingRejectsCrossDocumentIds) {
+  TempDir dir;
+  Core core(dir.path);
+  const json a = core.call(
+      {{"op", "create_document"}, {"title", "Bookmark A"}, {"kind", "paged"}});
+  const json b = core.call(
+      {{"op", "create_document"}, {"title", "Bookmark B"}, {"kind", "paged"}});
+  const std::string a_id = a["document"]["id"];
+  const std::string a_page = a["pages"][0]["id"];
+  const std::string b_id = b["document"]["id"];
+  const std::string b_page = b["pages"][0]["id"];
+  const std::string key_b = "bookmarks." + b_id;
+  const json seed = {{"v", 1},
+                     {"marks", json::array({json{
+                          {"id", "bm-owner"}, {"p", b_page}, {"label", "B"}}})}};
+  core.call({{"op", "set_setting"}, {"key", key_b}, {"value", seed.dump()}});
+  const json steal = json::array({json{
+      {"id", "bm-owner"}, {"p", a_page}, {"label", "steal"}}});
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "set_setting"}, {"key", "bookmarks." + a_id},
+                 {"value", steal.dump()}}),
+      "bad_request");
+  const json kept = core.call({{"op", "get_setting"}, {"key", key_b}});
+  EXPECT_NE(kept["value"].get<std::string>().find("\"B\""),
+            std::string::npos);
+  EXPECT_EQ(kept["value"].get<std::string>().find("steal"), std::string::npos);
+}
