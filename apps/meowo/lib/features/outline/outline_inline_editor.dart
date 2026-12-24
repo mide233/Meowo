@@ -25,9 +25,9 @@ class OutlineTextEditingController extends TextEditingController {
 
   static final RegExp _kTokenRe = RegExp(
     r'(`[^`\n]+`)'
-    r'|(\$\$[^$\n]+\$\$|\$[^$\n]+\$)'
+    r'|(\$\$[^$\n]+\$\$|(?<!\\)\$(?!\s)(?:[^$\n]*?[^\s\\])\$(?!\d))'
     r'|(\*\*[^*\n]+\*\*|__[^_\n]+__)'
-    r'|(\*[^*\n]+\*|_[^_\n]+_)'
+    r'|(\*[^*\n]+\*|(?<![A-Za-z0-9_])_[^_\n]+_(?![A-Za-z0-9_]))'
     r'|(~~[^~\n]+~~)'
     r'|(==[^=\n]+==)'
     r'|(\[\[[^\]\n]+\]\])'

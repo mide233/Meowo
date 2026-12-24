@@ -96,6 +96,24 @@ extension _WorkspaceControllerStudy on WorkspaceController {
     }
   }
 
+  Future<void> _openOutlinePageImpl(
+    String documentId,
+    String outlinePageId,
+  ) async {
+    await openDocument(documentId);
+    final tab = activeTab;
+    if (_disposed ||
+        tab == null ||
+        tab.isDisposed ||
+        tab.documentId != documentId) {
+      return;
+    }
+    final outline = tab.outlineController;
+    if (outline != null && !outline.isDisposed) {
+      await outline.selectPage(outlinePageId);
+    }
+  }
+
   Future<void> _openDocumentInSplitAtPageImpl(
     String id, {
     int? pageIndex,

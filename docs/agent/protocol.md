@@ -1,11 +1,6 @@
 # Meowo 协议与 C ABI 规范（vNext / Schema v5）
 
 > 版本：`1.0.0-alpha.27`（`kCoreVersion`）。仅记录当前代码已实现的边界契约；源码：`packages/meowo_core/native/include/meowo_core.h`、`src/core.cpp`、`src/workspace.cpp`、`src/outline_ops.cpp`、`apps/meowo/lib/core/meowo_core.dart`、`apps/meowo/lib/data/repository.dart`。
->
-> **Outline 大纲笔记本 op**（`outline_ops.cpp`）：
-> - 只读允许：`list_outline_pages`、`get_outline_page`、`search_outline_pages`、`export_outline_markdown_tree`
-> - 可写：`create_outline_page`、`update_outline_page`、`move_outline_page`、`duplicate_outline_page`、`trash_outline_page`、`restore_outline_page`、`purge_outline_page`、`archive_outline_page`、`import_outline_markdown_tree`
-> - `list_document_backlinks` 新增可选 `pageTitle`，并在 `mentioningDocuments` 项中对大纲页来源附带 `outlinePageId`、`outlinePageTitle`。
 
 ## 1. C ABI 导出函数
 
@@ -41,9 +36,9 @@
 
 **Dart 边界补充错误码**：`core_library_missing`, `workspace_open_failed`, `core_call_failed`, `bad_core`。
 
-## 3. 全量 JSON 操作（85 个 op）
+## 3. 全量 JSON 操作（98 个 op）
 
-按 `Workspace::invoke` 分发核实；**RO** = 位于 `kAllowedWhenReadOnly`（40 个），**无全局锁** = 在 `catalog_mutex_` 外执行（9 个，内部自行加锁以避免阻塞笔画保存）。
+按 `Workspace::invoke` 分发核实；**RO** = 位于 `kAllowedWhenReadOnly`（44 个），**无全局锁** = 在 `catalog_mutex_` 外执行（9 个，内部自行加锁以避免阻塞笔画保存）。
 
 ### 3.1 工作区、目录与健康（6）
 | op | 属性 | 说明 |
@@ -110,7 +105,7 @@
 | `create_todo_item` / `update_todo_item` / `delete_todo_item` / `reorder_todo_items` | 写 | 待办条目增改删与重排 |
 | `list_memos` / `list_memo_tags` / `get_memo` | RO | 闪念时间线、标签与详情 |
 | `create_memo` / `update_memo` / `delete_memo` / `promote_memo_to_note` | 写 | 闪念增改删与提升为笔记 |
-| `list_document_backlinks` / `harvest_embedded_tasks` | RO | 基于 `wikilinks` 查反链 / 基于 `embedded_tasks` 汇总内嵌复选框任务 |
+| `list_document_backlinks` / `harvest_embedded_tasks` | RO | 基于 `wikilinks` 查反链（支持可选 `pageTitle`、`excludeOutlinePageId`；大纲页来源附带 `outlinePageId`/`outlinePageTitle`）/ 基于 `embedded_tasks` 汇总内嵌复选框任务 |
 
 ### 3.7 维护、整库备份与同步（7）
 | op | 属性 | 说明 |
@@ -120,16 +115,29 @@
 | `restore_workspace_backup` | 写 | `tmp/` 全量校验 → 自动快照至 `backups/`（保留 3 份）→ 原子切换（失败回滚） |
 | `sync_pack_delta` / `sync_apply_delta` / `sync_status` | RO / 写 / RO | 增量打包 / HLC LWW 应用并重建派生索引 / 查询同步状态 |
 
-### 3.8 `get_workspace_health` 与 FTS5 自动修复
+### 3.8 Outline 大纲笔记本（13）
+| op | 属性 | 说明 |
+|---|---|---|
+| `list_outline_pages` | RO | 列出大纲页摘要（优先读缓存 `word_count`/`excerpt`；支持 `includeTrashed`/`includeArchived`/`includeTemplates`） |
+| `get_outline_page` | RO | 读取单页完整 Markdown 与 `blobs` 列表 |
+| `search_outline_pages` | RO | 笔记本内全文检索与片段高亮 |
+| `export_outline_markdown_tree` | RO | 流式导出整棵 Markdown 目录树（原子发布，拒绝符号链接/工作区内目录） |
+| `create_outline_page` / `update_outline_page` | 写 | 新建/更新大纲页（强类型校验、拒绝模板父节点、按脏字段更新派生索引） |
+| `move_outline_page` / `duplicate_outline_page` | 写 | 树节点重排/嵌套（防环、拒绝模板父节点与回收站移入活跃父节点）/ 复制页面或子树 |
+| `trash_outline_page` / `restore_outline_page` / `purge_outline_page` | 写 | 移入回收站（仅转换活跃行）/ 还原（幂等，悬空升根重算 `sort_key`）/ 永久软删并回收无引用 blob |
+| `archive_outline_page` | 写 | 归档/取消归档（归档时自动取消置顶） |
+| `import_outline_markdown_tree` | 写 | 从本地目录流式导入 Markdown 树与相对路径附件（≤16 层、≤2,000 文件、单文件 ≤2 MiB） |
+
+### 3.9 `get_workspace_health` 与 FTS5 自动修复
 1. 运行 `PRAGMA quick_check(10)` 并检查所有 `local_state='local'` blob 文件是否存在。
 2. 若 `quick_check` 失败、工作区**可写**且全部错误消息均含 `"FTS5 table"`，在事务内执行 `recreate_search_index` 重建 `search_fts`，设置响应字段 `repairedSearchIndex: true` 并复测 `quick_check(10)`。
 3. 响应含 `ok`, `integrityMessages`, `repairedSearchIndex`, `schemaVersion`, `orphanDocumentFiles`（缺失本地 blob 数）, `counts`, `bytes`。
 
 ## 4. 只读白名单与 Dart 路由集合
 
-- **C++ `kAllowedWhenReadOnly`（40 个）**：即 §3 中全部标 **RO** 的 op；其余 op 在只读库抛 `workspace_read_only`。只读连接启用 `PRAGMA query_only = ON`，不写旁文件、不清理 `tmp/`。
-- **Dart `_workerWriteOps`（15 个）**（`repository.dart` 调度 worker 前先检查 `readOnly`，只读直接抛 `workspace_read_only`）：`add_asset_file`, `delete_asset`, `touch_document_opened`, `update_memo`, `import_book`, `import_document`, `import_markdown`, `index_book_pages_step`, `upsert_epub_annotation`, `delete_epub_annotation`, `bake_epub_to_pdf`, `gc_blobs`, `evict_blobs_lru`, `optimize_workspace`, `sync_apply_delta`。
-- **Dart `_backgroundWorkerOps`（14 个）**（路由至 `_bgDbWorker` 避免阻塞交互查询）：`index_book_pages_step`, `import_book`, `import_document`, `import_markdown`, `export_document`, `export_markdown`, `export_original_book`, `export_pdf`, `bake_epub_to_pdf`, `gc_blobs`, `evict_blobs_lru`, `optimize_workspace`, `export_workspace_backup`, `inspect_workspace_backup`。
+- **C++ `kAllowedWhenReadOnly`（44 个）**：即 §3 中全部标 **RO** 的 op；其余 op 在只读库抛 `workspace_read_only`。只读连接启用 `PRAGMA query_only = ON`，不写旁文件、不清理 `tmp/`。
+- **Dart `_workerWriteOps`（19 个）**（`repository.dart` 调度 worker 前先检查 `readOnly`，只读直接抛 `workspace_read_only`）：`add_asset_file`, `delete_asset`, `touch_document_opened`, `update_memo`, `import_book`, `import_document`, `import_markdown`, `index_book_pages_step`, `upsert_epub_annotation`, `delete_epub_annotation`, `update_outline_page`, `duplicate_outline_page`, `purge_outline_page`, `import_outline_markdown_tree`, `bake_epub_to_pdf`, `gc_blobs`, `evict_blobs_lru`, `optimize_workspace`, `sync_apply_delta`。
+- **Dart `_backgroundWorkerOps`（16 个）**（路由至 `_bgDbWorker` 避免阻塞交互查询）：`index_book_pages_step`, `import_book`, `import_document`, `import_markdown`, `export_document`, `export_markdown`, `export_outline_markdown_tree`, `import_outline_markdown_tree`, `export_original_book`, `export_pdf`, `bake_epub_to_pdf`, `gc_blobs`, `evict_blobs_lru`, `optimize_workspace`, `export_workspace_backup`, `inspect_workspace_backup`。
 
 ## 5. Worker / Isolate 并发模型
 

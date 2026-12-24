@@ -223,6 +223,13 @@ class OutlineBlock {
       imageAlign: imageAlign ?? this.imageAlign,
     );
   }
+
+  /// Deep-copies this block with a newly generated unique [id].
+  OutlineBlock cloneWithNewId() => copyWith(
+    id: IdGenerator.next(),
+    rows: [for (final r in rows) List<String>.of(r)],
+    alignments: List<TableColumnAlign>.of(alignments),
+  );
 }
 
 /// Computes the displayed 1-based ordinal for ordered-list blocks across

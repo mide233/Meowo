@@ -8,7 +8,7 @@
 |---|---|
 | 存储 | Storage vNext：单 `workspace.sqlite`（schema v5，自动无损迁移 v4）+ `blobs/` + ZIP vault；新增 `outline_pages` 与 `outline_page_blobs` |
 | 平台 | Android arm64（主力）、Linux x64；Windows 工程就绪但未在真实 Windows 验证 |
-| 门禁 | C++ GTest **155/155**；`flutter analyze` 无问题；Flutter **723/723**；arm64 Release APK **33.2 MB** |
+| 门禁 | C++ GTest **164/164**；`flutter analyze` 无问题；Flutter **733/733**；arm64 Release APK **34.7 MB** (`34,688,918 bytes`) |
 | 设备 | Pixel 3 XL（Android 15）为自动化调试设备；用户平板/手机仅人工查看 |
 | 同步 | 仅数据层就绪（HLC、`local_seq`、墓碑、blob 状态），无传输层/UI |
 
@@ -27,6 +27,11 @@
 - **第三种笔记本类型：Outline 大纲笔记（`kind='outline'`）**：Collection + 无限层级嵌套文档树（置顶、拖拽重排/嵌套、Emoji 图标、封面、模板、归档、回收站），原生 Flutter 19 种块级 WYSIWYG Markdown 编辑器（标题 H1–H4、嵌套无序/有序/待办清单、引用、4 种 Callout 提示块、可折叠 Toggle + `<details>` 兼容导入、语法高亮代码块 + 复制、交互式表格 + 列对齐、分割线、2D LaTeX 公式块、流式图片 + 缩放灯箱、文件附件、页内 `[TOC]`、嵌入子页面卡片）。
 - **编辑与知识库体验**：实时 Markdown 输入规则、`/` 斜杠命令面板（中英搜索）、`[[双链]]` 自动补全与反链、移动端键盘上方格式化工具栏、页内查找与替换、可读宽/全宽切换、单文件及整棵 Markdown 目录树原子导入/导出；左侧边栏统一复用书页/无极的 `DocumentNavPanel` 与窄屏 `showDocumentNavigationSideSheet`（页面树 / 目录 TOC / 反链三页签）。
 - **Schema v5 自动无损迁移**：扩展 `documents.kind`、`wikilinks`、`embedded_tasks`，新增 `outline_pages` 与 `outline_page_blobs`（纳入 blob GC 保护、`.meowo` ZIP64 与同步 delta 冲突副本）；已有 v4 资料库可写打开时自动事务升级，只读打开同时兼容 v4 与 v5。
+- **4 批次全分支审计修复**：
+  - Batch 1（安全/IME/同步）：修复 `PRAGMA foreign_key_check` 提交前校验、`SQLITE_STATIC` 悬垂引用、导出目录越界/符号链接/覆盖保护、树环与孤儿导出；异步加载代次串行化、保存失败保留、CJK IME composing/焦点/软键盘拆块、内嵌任务实时采集与双向同步。
+  - Batch 2（UI/动效/本地化统一）：补齐 134 个 ARB 键（中英同步）、合并 48dp 顶栏标签槽位、`EditorSaveIndicator`、只读横幅与锁标、`MeowoAnchoredMenuButton`、自适应底部弹窗与 `MeowoPillSearchField`、深色对比度修复与统一图标/动效。
+  - Batch 3（性能）：新增 `word_count`/`excerpt` 缓存列与 `outline_pages_doc_parent_idx` 索引、按脏字段门控索引重建、流式导出与批量删除；Flutter 侧粒度通知器、`TextSpan`/正则缓存、异步 Worker FFI、`ResizeImage` 流式路径缓存与稳定表格键。
+  - Batch 4（集成/编解码/文档）：`bulk_document_action`/`rename_document`/`list_assets` 接入 Outline、`save_document` 拒绝 Outline、只读 v4 库上报真实 `user_version=4`、`frac_index` 边界保护、重排同步 HLC/local_seq、模板/回收站树不变量、自反链排除与跨文档 `openOutlinePage` 跳转、行内 `_`/货币/代码语言感知高亮/GFM 单短横表格与 CommonMark 围栏修正、死代码清理及 `format.md`/`protocol.md` 同步。
 
 ### alpha.26 → alpha.27
 

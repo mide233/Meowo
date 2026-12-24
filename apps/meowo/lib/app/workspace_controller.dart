@@ -579,6 +579,10 @@ class WorkspaceController extends ChangeNotifier {
 
   Future<void> openDocument(String id) => _openDocumentImpl(id);
 
+  /// Opens an Outline notebook document [documentId] and selects [outlinePageId].
+  Future<void> openOutlinePage(String documentId, String outlinePageId) =>
+      _openOutlinePageImpl(documentId, outlinePageId);
+
   /// Opens [id] and jumps immediately to [pageIndex] when valid (used by
   /// cross-feature Reader ↔ Memo ↔ Todo deep-link chips), optionally pulsing a
   /// focus halo over [focusNormalizedRegion].

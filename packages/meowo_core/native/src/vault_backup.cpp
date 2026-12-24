@@ -126,6 +126,7 @@ VaultBackupExportStats write_vault_backup_file(
 
   // Clean journal mode on standalone snapshot and query consistent metadata.
   int64_t doc_count = 0;
+  int64_t schema_version = kWorkspaceSchemaVNext;
   struct BlobToPack {
     std::string sha256;
     std::string mime;
@@ -135,6 +136,8 @@ VaultBackupExportStats write_vault_backup_file(
   {
     Database snap_db(snapshot_path);
     snap_db.exec("PRAGMA journal_mode=DELETE;");
+    const int64_t ver = pragma_int(snap_db, "user_version");
+    if (ver > 0) schema_version = ver;
     {
       Statement cnt(snap_db,
                     "SELECT COUNT(*) FROM documents WHERE deleted_at IS NULL;");
@@ -205,7 +208,7 @@ VaultBackupExportStats write_vault_backup_file(
   const json manifest{
       {"format", kVaultFormat},
       {"version", kVaultFormatVersion},
-      {"schemaVersion", kWorkspaceSchemaVNext},
+      {"schemaVersion", schema_version},
       {"createdAt", now_ms()},
       {"documentCount", doc_count},
       {"blobCount", static_cast<int64_t>(local_blobs.size())},

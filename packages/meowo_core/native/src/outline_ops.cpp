@@ -164,6 +164,16 @@ std::string validate_outline_markdown(const std::string& raw) {
   return raw;
 }
 
+bool is_hex64_lower(std::string_view sv) {
+  if (sv.size() != 64) return false;
+  for (char c : sv) {
+    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+  }
+  return true;
+}
+
+}  // namespace
+
 int count_outline_words(std::string_view md) {
   int words = 0;
   bool in_word = false;
@@ -215,16 +225,6 @@ std::string make_outline_excerpt(std::string_view md) {
   }
   return trim(truncate_utf8(out, 140));
 }
-
-bool is_hex64_lower(std::string_view sv) {
-  if (sv.size() != 64) return false;
-  for (char c : sv) {
-    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
-  }
-  return true;
-}
-
-}  // namespace
 
 void sync_outline_page_blobs(Database& db, const std::string& page_id,
                              const std::string& doc_id,
@@ -424,19 +424,27 @@ json load_outline_page_full(Database& db, const std::string& doc_id,
 }
 
 std::string rebalance_outline_siblings(
-    Database& db, const std::string& doc_id,
+    Database& db, SyncMetaState& sync, const std::string& doc_id,
     const std::optional<std::string>& parent_id,
     const std::vector<std::string>& ordered_ids,
-    const std::string& target_id) {
-  Statement upd(db, "UPDATE outline_pages SET sort_key = ? WHERE id = ?;");
+    const std::string& target_id, int64_t now) {
+  Statement upd(
+      db,
+      "UPDATE outline_pages SET sort_key = ?, updated_at = ?, hlc = ?, "
+      "local_seq = ? WHERE id = ?;");
   std::string result_key;
   for (size_t i = 0; i < ordered_ids.size(); ++i) {
     const std::string k = frac_index::key_for_index(static_cast<int64_t>(i));
+    if (ordered_ids[i] == target_id) result_key = k;
+    if (ordered_ids[i] == "__new__") continue;
+    const SyncStamp stamp = next_sync_stamp(db, sync, now);
     upd.reset();
     upd.bind_text_static(1, k);
-    upd.bind_text_static(2, ordered_ids[i]);
+    upd.bind_int64(2, now);
+    upd.bind_text_static(3, stamp.hlc);
+    upd.bind_int64(4, stamp.local_seq);
+    upd.bind_text_static(5, ordered_ids[i]);
     upd.step_done();
-    if (ordered_ids[i] == target_id) result_key = k;
   }
   (void)doc_id;
   (void)parent_id;
@@ -444,11 +452,11 @@ std::string rebalance_outline_siblings(
 }
 
 std::string compute_outline_sibling_sort_key(
-    Database& db, const std::string& doc_id,
+    Database& db, SyncMetaState& sync, const std::string& doc_id,
     const std::optional<std::string>& parent_id,
     const std::string& exclude_page_id,
     const std::optional<std::string>& after_id,
-    const std::optional<std::string>& before_id) {
+    const std::optional<std::string>& before_id, int64_t now) {
   std::vector<std::pair<std::string, std::string>> siblings;  // (id, sort_key)
   Statement stmt(
       db,
@@ -509,8 +517,8 @@ std::string compute_outline_sibling_sort_key(
     for (size_t i = static_cast<size_t>(insert_pos); i < siblings.size(); ++i) {
       ordered.push_back(siblings[i].first);
     }
-    return rebalance_outline_siblings(db, doc_id, parent_id, ordered,
-                                      placeholder);
+    return rebalance_outline_siblings(db, sync, doc_id, parent_id, ordered,
+                                      placeholder, now);
   }
   return key;
 }
@@ -777,13 +785,17 @@ json Workspace::create_outline_page(const json& request) {
     if (!safe_id(*p)) throw CoreError("bad_request", "Invalid parentId");
     Statement chk(
         *db_,
-        "SELECT 1 FROM outline_pages "
+        "SELECT is_template FROM outline_pages "
         "WHERE id = ? AND document_id = ? AND deleted_at IS NULL "
         "  AND trashed_at IS NULL LIMIT 1;");
     chk.bind_text_static(1, *p);
     chk.bind_text_static(2, doc_id);
     if (!chk.step_row()) {
       throw CoreError("page_not_found", "Parent outline page not found");
+    }
+    if (chk.column_int(0) != 0) {
+      throw CoreError("bad_request",
+                      "Cannot create outline page under a template");
     }
     parent_id = *p;
   }
@@ -802,9 +814,9 @@ json Workspace::create_outline_page(const json& request) {
 
   Transaction tx(*db_);
   const std::string page_id = new_uuidv7();
-  const std::string sort_key = compute_outline_sibling_sort_key(
-      *db_, doc_id, parent_id, "", after_id, std::nullopt);
   const int64_t now = now_ms();
+  const std::string sort_key = compute_outline_sibling_sort_key(
+      *db_, sync_, doc_id, parent_id, "", after_id, std::nullopt, now);
   const SyncStamp stamp = next_sync_stamp(*db_, sync_, now);
   const int wc = count_outline_words(content);
   const std::string ex = make_outline_excerpt(content);
@@ -881,10 +893,16 @@ json Workspace::update_outline_page(const json& request) {
   const std::string old_content = content;
   const bool was_active = (!trashed && !was_template);
 
-  if (request.contains("title") && request["title"].is_string()) {
+  if (request.contains("title")) {
+    if (!request["title"].is_string()) {
+      throw CoreError("bad_request", "title must be a string");
+    }
     title = validate_outline_title(request["title"].get<std::string>());
   }
-  if (request.contains("icon") && request["icon"].is_string()) {
+  if (request.contains("icon")) {
+    if (!request["icon"].is_string()) {
+      throw CoreError("bad_request", "icon must be a string");
+    }
     icon = validate_outline_icon(request["icon"].get<std::string>());
   }
   if (request.contains("coverJson")) {
@@ -897,15 +915,23 @@ json Workspace::update_outline_page(const json& request) {
       throw CoreError("bad_request", "coverJson must be string or null");
     }
   }
-  if (request.contains("contentMarkdown") &&
-      request["contentMarkdown"].is_string()) {
+  if (request.contains("contentMarkdown")) {
+    if (!request["contentMarkdown"].is_string()) {
+      throw CoreError("bad_request", "contentMarkdown must be a string");
+    }
     content = validate_outline_markdown(
         request["contentMarkdown"].get<std::string>());
   }
-  if (request.contains("pinned") && request["pinned"].is_boolean()) {
+  if (request.contains("pinned")) {
+    if (!request["pinned"].is_boolean()) {
+      throw CoreError("bad_request", "pinned must be a boolean");
+    }
     pinned = request["pinned"].get<bool>();
   }
-  if (request.contains("isTemplate") && request["isTemplate"].is_boolean()) {
+  if (request.contains("isTemplate")) {
+    if (!request["isTemplate"].is_boolean()) {
+      throw CoreError("bad_request", "isTemplate must be a boolean");
+    }
     is_template = request["isTemplate"].get<bool>();
   }
   if (request.contains("archivedAt")) {
@@ -1027,12 +1053,16 @@ json Workspace::move_outline_page(const json& request) {
   Transaction tx(*db_);
   Statement cur(
       *db_,
-      "SELECT 1 FROM outline_pages "
+      "SELECT trashed_at FROM outline_pages "
       "WHERE id = ? AND document_id = ? AND deleted_at IS NULL LIMIT 1;");
   cur.bind_text_static(1, page_id);
   cur.bind_text_static(2, doc_id);
   if (!cur.step_row()) {
     throw CoreError("page_not_found", "Outline page not found");
+  }
+  if (!cur.is_null(0) && new_parent_id) {
+    throw CoreError("bad_request",
+                    "Cannot move a trashed outline page under an active parent");
   }
 
   // Prevent cycles: walk ancestors of new_parent_id.
@@ -1041,7 +1071,7 @@ json Workspace::move_outline_page(const json& request) {
     std::unordered_set<std::string> seen;
     Statement anc(
         *db_,
-        "SELECT parent_id, trashed_at FROM outline_pages "
+        "SELECT parent_id, trashed_at, is_template FROM outline_pages "
         "WHERE id = ? AND document_id = ? AND deleted_at IS NULL LIMIT 1;");
     while (!walk.empty()) {
       if (walk == page_id) {
@@ -1057,14 +1087,18 @@ json Workspace::move_outline_page(const json& request) {
       if (!anc.step_row() || !anc.is_null(1)) {
         throw CoreError("page_not_found", "Target parent outline page not found");
       }
+      if (anc.column_int(2) != 0) {
+        throw CoreError("bad_request",
+                        "Cannot move outline page under a template");
+      }
       if (anc.is_null(0)) break;
       walk = anc.column_text(0);
     }
   }
 
-  const std::string new_sort = compute_outline_sibling_sort_key(
-      *db_, doc_id, new_parent_id, page_id, after_id, before_id);
   const int64_t now = now_ms();
+  const std::string new_sort = compute_outline_sibling_sort_key(
+      *db_, sync_, doc_id, new_parent_id, page_id, after_id, before_id, now);
   const SyncStamp stamp = next_sync_stamp(*db_, sync_, now);
   Statement upd(
       *db_,
@@ -1133,9 +1167,9 @@ json Workspace::duplicate_outline_page(const json& request) {
 
     const std::string new_id = new_uuidv7();
     const std::string sort_key = compute_outline_sibling_sort_key(
-        *db_, doc_id, actual_parent, "",
+        *db_, sync_, doc_id, actual_parent, "",
         is_root ? std::optional<std::string>(src_id) : std::nullopt,
-        std::nullopt);
+        std::nullopt, now);
     const SyncStamp stamp = next_sync_stamp(*db_, sync_, now);
     Statement ins(
         *db_,
@@ -1207,11 +1241,19 @@ json Workspace::trash_outline_page(const json& request) {
   std::vector<std::string> ids;
   collect_outline_descendants(*db_, doc_id, page_id, ids);
   const int64_t now = now_ms();
+  int64_t affected = 0;
+  Statement is_active(
+      *db_,
+      "SELECT 1 FROM outline_pages "
+      "WHERE id = ? AND deleted_at IS NULL AND trashed_at IS NULL LIMIT 1;");
   Statement upd(
       *db_,
       "UPDATE outline_pages SET trashed_at = ?, pinned = 0, updated_at = ?, "
       "hlc = ?, local_seq = ? WHERE id = ? AND trashed_at IS NULL;");
   for (const auto& id : ids) {
+    is_active.reset();
+    is_active.bind_text_static(1, id);
+    if (!is_active.step_row()) continue;
     const SyncStamp stamp = next_sync_stamp(*db_, sync_, now);
     upd.reset();
     upd.bind_int64(1, now);
@@ -1220,11 +1262,16 @@ json Workspace::trash_outline_page(const json& request) {
     upd.bind_int64(4, stamp.local_seq);
     upd.bind_text_static(5, id);
     upd.step_done();
-    sync_outline_page_indexes(*db_, id, doc_id, "", "", false, now);
+    if (sqlite3_changes(db_->get()) > 0) {
+      ++affected;
+      sync_outline_page_indexes(*db_, id, doc_id, "", "", false, now);
+    }
   }
-  refresh_outline_doc_stats(*db_, sync_, doc_id, now);
+  if (affected > 0) {
+    refresh_outline_doc_stats(*db_, sync_, doc_id, now);
+  }
   tx.commit();
-  return json{{"id", page_id}, {"trashedAt", now}, {"affected", ids.size()}};
+  return json{{"id", page_id}, {"trashedAt", now}, {"affected", affected}};
 }
 
 json Workspace::restore_outline_page(const json& request) {
@@ -1252,6 +1299,9 @@ json Workspace::restore_outline_page(const json& request) {
   const std::optional<int64_t> trashed_ts =
       cur.is_null(1) ? std::nullopt
                      : std::optional<int64_t>(cur.column_int64(1));
+  if (!trashed_ts) {
+    return json{{"id", page_id}, {"restored", false}, {"affected", 0}};
+  }
 
   // If parent is gone/trashed, lift restored root to top level.
   bool clear_parent = false;
@@ -1285,9 +1335,14 @@ json Workspace::restore_outline_page(const json& request) {
     upd.bind_text_static(4, ids[i]);
     upd.step_done();
     if (i == 0 && clear_parent) {
+      const std::string root_sort = compute_outline_sibling_sort_key(
+          *db_, sync_, doc_id, std::nullopt, ids[0], std::nullopt, std::nullopt,
+          now);
       Statement cp(*db_,
-                   "UPDATE outline_pages SET parent_id = NULL WHERE id = ?;");
-      cp.bind_text_static(1, ids[0]);
+                   "UPDATE outline_pages SET parent_id = NULL, sort_key = ? "
+                   "WHERE id = ?;");
+      cp.bind_text_static(1, root_sort);
+      cp.bind_text_static(2, ids[0]);
       cp.step_done();
     }
     load_row.reset();
@@ -1802,14 +1857,14 @@ json Workspace::import_outline_markdown_tree(const json& request) {
     const std::string pkey = parent_id.value_or("");
     std::string sk;
     auto sk_it = last_sort_key_by_parent.find(pkey);
+    const int64_t now = now_ms();
     if (sk_it == last_sort_key_by_parent.end()) {
       sk = compute_outline_sibling_sort_key(
-          *db_, doc_id, parent_id, "", std::nullopt, std::nullopt);
+          *db_, sync_, doc_id, parent_id, "", std::nullopt, std::nullopt, now);
     } else {
       sk = frac_index::after(sk_it->second);
     }
     last_sort_key_by_parent[pkey] = sk;
-    const int64_t now = now_ms();
     const SyncStamp stamp = next_sync_stamp(*db_, sync_, now);
     const std::string clean_title = validate_outline_title(title);
     if (md.size() > kMaxOutlineMarkdownBytes) {

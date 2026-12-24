@@ -2126,6 +2126,10 @@ json Workspace::list_document_backlinks(const json& request) {
     std::string title_norm;
     if (auto override_title = optional_string_field(request, "pageTitle");
         override_title && !override_title->empty()) {
+      if (override_title->find('\0') != std::string::npos ||
+          !is_valid_utf8(*override_title)) {
+        throw CoreError("bad_request", "Invalid UTF-8 in pageTitle");
+      }
       title_norm = normalize_wikilink_target(*override_title);
     } else {
       Statement t(*db_,
@@ -2138,31 +2142,50 @@ json Workspace::list_document_backlinks(const json& request) {
         }
       }
     }
+    std::optional<std::string> exclude_outline_page_id;
+    if (auto excl = optional_string_field(request, "excludeOutlinePageId");
+        excl && !excl->empty()) {
+      if (!safe_id(*excl)) {
+        throw CoreError("bad_request", "Invalid excludeOutlinePageId");
+      }
+      exclude_outline_page_id = *excl;
+    }
     if (!title_norm.empty()) {
       const bool has_outline_pages = table_exists(*db_, "outline_pages");
-      Statement dstmt(
-          *db_,
-          has_outline_pages
-              ? "SELECT DISTINCT d.id, d.title, d.kind, d.updated_at, "
-                "CASE WHEN w.source_kind = 'outline_page' THEN w.source_id ELSE NULL END, "
-                "CASE WHEN w.source_kind = 'outline_page' THEN COALESCE(op.title, '') ELSE '' END "
-                "FROM wikilinks w "
-                "JOIN documents d ON d.id = w.source_doc_id "
-                "LEFT JOIN outline_pages op ON w.source_kind = 'outline_page' AND op.id = w.source_id "
-                "WHERE w.target_title_norm = ? AND w.source_doc_id IS NOT NULL "
-                "  AND (w.source_doc_id != ? OR w.source_kind = 'outline_page') "
-                "  AND d.deleted_at IS NULL AND d.trashed_at IS NULL "
-                "  AND (w.source_kind != 'outline_page' OR (op.deleted_at IS NULL AND op.trashed_at IS NULL AND op.is_template = 0)) "
-                "ORDER BY d.updated_at DESC LIMIT ?;"
-              : "SELECT DISTINCT d.id, d.title, d.kind, d.updated_at, NULL, '' "
-                "FROM wikilinks w JOIN documents d ON d.id = w.source_doc_id "
-                "WHERE w.target_title_norm = ? AND w.source_doc_id IS NOT NULL "
-                "  AND w.source_doc_id != ? AND d.deleted_at IS NULL "
-                "  AND d.trashed_at IS NULL "
-                "ORDER BY d.updated_at DESC LIMIT ?;");
-      dstmt.bind_text_static(1, title_norm);
-      dstmt.bind_text_static(2, doc_id);
-      dstmt.bind_int64(3, limit);
+      std::string dsql;
+      if (has_outline_pages) {
+        dsql =
+            "SELECT DISTINCT d.id, d.title, d.kind, d.updated_at, "
+            "CASE WHEN w.source_kind = 'outline_page' THEN w.source_id ELSE NULL END, "
+            "CASE WHEN w.source_kind = 'outline_page' THEN COALESCE(op.title, '') ELSE '' END "
+            "FROM wikilinks w "
+            "JOIN documents d ON d.id = w.source_doc_id "
+            "LEFT JOIN outline_pages op ON w.source_kind = 'outline_page' AND op.id = w.source_id "
+            "WHERE w.target_title_norm = ? AND w.source_doc_id IS NOT NULL "
+            "  AND (w.source_doc_id != ? OR w.source_kind = 'outline_page') "
+            "  AND d.deleted_at IS NULL AND d.trashed_at IS NULL "
+            "  AND (w.source_kind != 'outline_page' OR (op.deleted_at IS NULL AND op.trashed_at IS NULL AND op.is_template = 0)) ";
+        if (exclude_outline_page_id) {
+          dsql += "  AND NOT (w.source_kind = 'outline_page' AND w.source_id = ?) ";
+        }
+        dsql += "ORDER BY d.updated_at DESC LIMIT ?;";
+      } else {
+        dsql =
+            "SELECT DISTINCT d.id, d.title, d.kind, d.updated_at, NULL, '' "
+            "FROM wikilinks w JOIN documents d ON d.id = w.source_doc_id "
+            "WHERE w.target_title_norm = ? AND w.source_doc_id IS NOT NULL "
+            "  AND w.source_doc_id != ? AND d.deleted_at IS NULL "
+            "  AND d.trashed_at IS NULL "
+            "ORDER BY d.updated_at DESC LIMIT ?;";
+      }
+      Statement dstmt(*db_, dsql.c_str());
+      int bind_idx = 1;
+      dstmt.bind_text_static(bind_idx++, title_norm);
+      dstmt.bind_text_static(bind_idx++, doc_id);
+      if (has_outline_pages && exclude_outline_page_id) {
+        dstmt.bind_text_static(bind_idx++, *exclude_outline_page_id);
+      }
+      dstmt.bind_int64(bind_idx++, limit);
       while (dstmt.step_row()) {
         json entry{
             {"id", dstmt.column_text(0)},

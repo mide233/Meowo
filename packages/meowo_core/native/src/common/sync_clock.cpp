@@ -41,12 +41,14 @@ int digit_value(char c) {
 std::string midpoint_string(std::string_view a, std::string_view b) {
   // Finds a lexicographically strictly-between base-62 string (a < out < b).
   // Empty |b| means +infinity; empty |a| means -infinity (all zeros).
+  if (!b.empty() && a >= b) return "";
   size_t i = 0;
   std::string out;
   const size_t max_len = std::max(a.size(), b.size()) + 4;
+  const size_t limit = max_len + 32;
   out.reserve(max_len);
 
-  while (true) {
+  while (out.size() < limit) {
     const int da = (i < a.size()) ? digit_value(a[i]) : 0;
     const int db = b.empty() ? kBase : ((i < b.size()) ? digit_value(b[i]) : 0);
     const int safe_a = std::clamp(da, 0, kBase - 1);
@@ -66,7 +68,7 @@ std::string midpoint_string(std::string_view a, std::string_view b) {
     // (since b starts with safe_b > safe_a at index i, any suffix > a[i+1..]).
     out.push_back(kBase62[static_cast<size_t>(safe_a)]);
     ++i;
-    while (true) {
+    while (out.size() < limit) {
       const int next_a = (i < a.size()) ? std::clamp(digit_value(a[i]), 0, kBase - 1) : 0;
       if (next_a < kBase - 1) {
         const int mid = next_a + (kBase - next_a) / 2;
@@ -77,6 +79,7 @@ std::string midpoint_string(std::string_view a, std::string_view b) {
       ++i;
     }
   }
+  return "";
 }
 
 }  // namespace

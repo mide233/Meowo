@@ -129,6 +129,10 @@ void sync_outline_page_blobs(Database& db, const std::string& page_id,
 // Updates `documents.page_count` to match active non-template outline pages.
 void recompute_outline_doc_page_count(Database& db, const std::string& doc_id);
 
+// Counts words / CJK units and produces a plain-text excerpt for outline pages.
+int count_outline_words(std::string_view markdown);
+std::string make_outline_excerpt(std::string_view markdown);
+
 // Escapes a user query into a safe FTS5 trigram MATCH expression, or returns
 // std::nullopt if the query is too short (< 3 UTF-8 codepoints) for trigram
 // indexing (callers fall back to LIKE/substring match).

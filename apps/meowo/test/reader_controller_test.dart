@@ -806,6 +806,7 @@ class _FakeRepository implements MeowoRepository {
     String documentId, {
     int? pageIndex,
     String? pageTitle,
+    String? excludeOutlinePageId,
     int limit = 50,
     int? nowMs,
   }) =>
@@ -816,6 +817,7 @@ class _FakeRepository implements MeowoRepository {
     String documentId, {
     int? pageIndex,
     String? pageTitle,
+    String? excludeOutlinePageId,
     int limit = 50,
     int? nowMs,
   }) async =>

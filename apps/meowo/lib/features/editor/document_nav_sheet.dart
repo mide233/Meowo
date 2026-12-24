@@ -144,6 +144,7 @@ class DocumentNavPanel extends StatelessWidget {
         onSelectPage: docked ? onSelectPage : null,
         onOpenMemo: onOpenMemo,
         onOpenDocument: onOpenDocument,
+        onOpenOutlineBacklink: onOpenOutlineBacklink,
         keepOpenOnNavigate: docked,
       ),
     );

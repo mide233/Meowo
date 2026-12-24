@@ -7,6 +7,7 @@ import 'package:meowo/core/models.dart';
 import 'package:meowo/data/repository.dart';
 import 'package:meowo/features/editor/editor_controller.dart';
 import 'package:meowo/features/outline/outline_block_model.dart';
+import 'package:meowo/features/outline/outline_code_syntax.dart';
 import 'package:meowo/features/outline/outline_controller.dart';
 import 'package:meowo/features/outline/outline_inline_editor.dart';
 import 'package:meowo/features/outline/outline_markdown_codec.dart';
@@ -718,6 +719,167 @@ final greeting = 'hello';
       );
       expect(reloaded.contentMarkdown, contains('ABCDEF'));
       ctrl.dispose();
+    });
+
+    testWidgets(
+      'inline editor preserves snake_case and currency while styling italic and math',
+      (tester) async {
+        final ctrl = OutlineTextEditingController(
+          text: 'foo_bar_baz and _ital_ with \$5 and \$10 plus \$5+\$10 and \$x^2\$',
+        );
+        addTearDown(ctrl.dispose);
+        TextSpan? built;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: MeowoTheme.light(),
+            home: Scaffold(
+              body: Builder(
+                builder: (context) {
+                  built = ctrl.buildTextSpan(
+                    context: context,
+                    style: const TextStyle(fontSize: 15),
+                    withComposing: false,
+                  );
+                  return const SizedBox.shrink();
+                },
+              ),
+            ),
+          ),
+        );
+
+        final flat = <TextSpan>[];
+        void collect(InlineSpan span) {
+          if (span is TextSpan) {
+            if (span.text != null && span.text!.isNotEmpty) flat.add(span);
+            if (span.children != null) {
+              for (final c in span.children!) {
+                collect(c);
+              }
+            }
+          }
+        }
+        collect(built!);
+
+        final snake = flat.firstWhere((s) => s.text!.contains('foo_bar_baz'));
+        expect(snake.style?.fontStyle, isNot(FontStyle.italic));
+        final ital = flat.firstWhere((s) => s.text == 'ital');
+        expect(ital.style?.fontStyle, FontStyle.italic);
+        final combined = flat.map((s) => s.text).join();
+        expect(combined, contains('\$5 and \$10'));
+        expect(combined, contains('\$5+\$10'));
+        final mathSpan = flat.firstWhere((s) => s.text == 'x^2');
+        expect(mathSpan.style?.fontFamily, 'monospace');
+      },
+    );
+
+    test('code syntax highlighter respects language-specific comments', () {
+      const base = TextStyle(fontSize: 13, color: Colors.black);
+      const commentColor = Color(0xFF6B7280);
+      const keywordColor = Color(0xFF1D4ED8);
+
+      List<TextSpan> spansOf(String code, String lang) {
+        final root = OutlineCodeSyntax.highlight(
+          code,
+          lang,
+          dark: false,
+          baseStyle: base,
+        );
+        return (root.children ?? const []).whereType<TextSpan>().toList();
+      }
+
+      // In cpp: `#include` and `i--` must NOT swallow rest of line as comment.
+      final cpp = spansOf('#include <stdio.h>\nint x = i--; return x;', 'cpp');
+      expect(
+        cpp.any((s) => s.text == 'return' && s.style?.color == keywordColor),
+        isTrue,
+      );
+      expect(cpp.any((s) => s.style?.color == commentColor), isFalse);
+
+      // In css: `#FF00AA` is not a comment.
+      final css = spansOf('color: #FF00AA; return;', 'css');
+      expect(css.any((s) => s.style?.color == commentColor), isFalse);
+
+      // In python: `# note` IS a comment.
+      final py = spansOf('def f(): # note', 'python');
+      expect(
+        py.any((s) => s.text == '# note' && s.style?.color == commentColor),
+        isTrue,
+      );
+
+      // In sql: `-- note` IS a comment.
+      final sql = spansOf('SELECT 1 -- note', 'sql');
+      expect(
+        sql.any((s) => s.text == '-- note' && s.style?.color == commentColor),
+        isTrue,
+      );
+    });
+
+    test('codec accepts single-dash GFM table and enforces CommonMark fence rules', () {
+      // Single-dash GFM separator parses as a table.
+      final tblBlocks = parseOutlineMarkdown('| A | B |\n| - | - |\n| 1 | 2 |');
+      expect(tblBlocks.length, 1);
+      expect(tblBlocks.first.kind, OutlineBlockKind.table);
+      expect(tblBlocks.first.rows.length, 2);
+
+      // 4-space indented backticks do NOT open a fenced code block.
+      final indented = parseOutlineMarkdown('    ```dart\n    int x = 1;');
+      expect(indented.every((b) => b.kind != OutlineBlockKind.code), isTrue);
+
+      // Backtick in info string does NOT open a fenced code block.
+      final badInfo = parseOutlineMarkdown('```foo`bar\nplain line');
+      expect(badInfo.every((b) => b.kind != OutlineBlockKind.code), isTrue);
+    });
+
+    test('refreshBacklinks excludes self and openOutlinePage jumps across docs', () async {
+      final docA = repo.createDocument(
+        title: 'Wiki A',
+        kind: DocumentKind.outline,
+      );
+      final docB = repo.createDocument(
+        title: 'Wiki B',
+        kind: DocumentKind.outline,
+      );
+      final pagesA = repo.listOutlinePages(docA.document.id);
+      final pageAId = pagesA.first.id;
+      repo.updateOutlinePage(
+        docA.document.id,
+        pageAId,
+        title: 'SelfPage',
+        contentMarkdown: 'Self link [[SelfPage]]',
+      );
+      final targetB = repo.createOutlinePage(
+        docB.document.id,
+        title: 'Deep Target',
+        contentMarkdown: 'Cross ref [[SelfPage]]',
+      );
+
+      // Self-backlink must NOT appear on active page in docA.
+      final ctrlA = OutlineController(
+        repository: repo,
+        meta: docA.document,
+        readOnly: false,
+      );
+      await ctrlA.initialize();
+      await ctrlA.refreshBacklinks();
+      expect(
+        ctrlA.backlinks.mentioningDocuments
+            .any((m) => m.outlinePageId == pageAId),
+        isFalse,
+      );
+      expect(
+        ctrlA.backlinks.mentioningDocuments
+            .any((m) => m.id == docB.document.id && m.outlinePageId == targetB.id),
+        isTrue,
+      );
+      ctrlA.dispose();
+
+      // WorkspaceController.openOutlinePage opens docB and selects targetB.
+      await workspace.openOutlinePage(docB.document.id, targetB.id);
+      expect(workspace.activeTab?.documentId, docB.document.id);
+      expect(
+        workspace.activeTab?.outlineController?.activePage?.id,
+        targetB.id,
+      );
     });
   });
 }

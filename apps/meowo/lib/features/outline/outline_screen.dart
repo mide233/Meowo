@@ -207,6 +207,8 @@ class OutlineScreenState extends State<OutlineScreen> {
       onOpenOutlineBacklink: (docId, outlinePageId) {
         if (docId == ctrl.documentId && outlinePageId != null) {
           unawaited(ctrl.selectPage(outlinePageId));
+        } else if (outlinePageId != null) {
+          unawaited(widget.workspace.openOutlinePage(docId, outlinePageId));
         } else {
           unawaited(widget.workspace.openDocument(docId));
         }
@@ -664,6 +666,13 @@ class OutlineScreenState extends State<OutlineScreen> {
                             if (docId == ctrl.documentId &&
                                 outlinePageId != null) {
                               unawaited(ctrl.selectPage(outlinePageId));
+                            } else if (outlinePageId != null) {
+                              unawaited(
+                                widget.workspace.openOutlinePage(
+                                  docId,
+                                  outlinePageId,
+                                ),
+                              );
                             } else {
                               unawaited(widget.workspace.openDocument(docId));
                             }

@@ -96,6 +96,7 @@ extension OutlineControllerEditing on OutlineController {
   }
 
   void focusBlock(String? blockId, {int offset = -1}) {
+    if (_focusedBlockId == blockId && _pendingFocusOffset == offset) return;
     _focusedBlockId = blockId;
     _pendingFocusOffset = offset;
     if (blockId == null) {
@@ -361,7 +362,7 @@ extension OutlineControllerEditing on OutlineController {
         kind: kind,
         text: cleaned,
         calloutVariant: calloutVariant ?? cur.calloutVariant,
-        secondaryText: kind == OutlineBlockKind.toggle ? '' : '',
+        secondaryText: '',
         collapsed: false,
       );
       _blocks[idx] = converted;

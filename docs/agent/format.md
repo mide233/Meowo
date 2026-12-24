@@ -6,7 +6,7 @@
 
 ```text
 <workspace_root>/
-├── workspace.sqlite          # 单一 ACID SQLite 数据库（Schema v4）
+├── workspace.sqlite          # 单一 ACID SQLite 数据库（Schema v5）
 ├── workspace.sqlite-wal/shm  # WAL 日志与共享内存索引（运行时）
 ├── .meowo.lock               # 进程级排他建议锁（AdvisoryFileLock）
 ├── blobs/<sha256[0..1]>/<sha256>  # 内容寻址不可变文件（64 位小写 hex）
@@ -61,8 +61,8 @@
 
 | 表名 | 列（主键加粗） | 约束与关键索引 |
 |---|---|---|
-| `outline_pages` | **`id`**, `document_id` FK(CASCADE), `parent_id` FK(SET NULL), `sort_key`, `title`, `icon`, `cover_json`, `content_markdown`, `pinned`, `is_template`, `archived_at`, `trashed_at`, `created_at`, `updated_at`, `hlc`, `local_seq`, `deleted_at` | `outline_pages_doc_tree_idx`, `outline_pages_sync_idx` |
-| `outline_page_blobs` | (**`page_id`** FK→outline_pages(CASCADE), **`blob_sha256`** FK→blobs(RESTRICT), **`kind`**) | `kind IN ('image','attachment','cover')`; `outline_page_blobs_doc_idx`, `outline_page_blobs_blob_idx` |
+| `outline_pages` | **`id`**, `document_id` FK(CASCADE), `parent_id` FK(SET NULL), `sort_key`, `title`, `icon`, `cover_json`, `content_markdown`, `pinned`, `is_template`, `archived_at`, `trashed_at`, `created_at`, `updated_at`, `hlc`, `local_seq`, `deleted_at`, `word_count` (加性列，默认 `-1`), `excerpt` (加性列，默认 `''`) | `outline_pages_doc_tree_idx`, `outline_pages_doc_parent_idx`, `outline_pages_sync_idx` |
+| `outline_page_blobs` | (**`page_id`** FK→outline_pages(CASCADE), **`blob_sha256`** FK→blobs(RESTRICT), **`kind`**), `document_id` | `kind IN ('image','attachment','cover')`; `outline_page_blobs_doc_idx`, `outline_page_blobs_blob_idx` |
 
 ### 2.5 本地可重建派生索引（5，不同步）
 
@@ -106,14 +106,14 @@
 两者均为标准 **ZIP64** 流式归档（`zip_stream.cpp`），已压缩媒体自动 `STORE`，文本/JSON/DB 使用 `Deflate`，附全量条目 SHA-256 清单。
 
 - **`.meowo` 单文档便携包**（`meowo-doc-zip` v1）：
-  - `document.json`（Deflate）：`format`, `schemaVersion: 4`, `document`, `pages`, `bookmarks`, `epubAnnotations`, `blobs` 元数据。
+  - `document.json`（Deflate）：`format`, `schemaVersion: 5`, `document`, `pages`, `outlinePages`, `bookmarks`, `epubAnnotations`, `blobs` 元数据。
   - `strokes.mpt1`（Deflate）：`MSP1` 打包的笔画。
   - `blobs/<sha256>`（智能压缩）：文档引用的全部本地 blob（缺本地文件抛 `blob_not_downloaded`）。
-  - `manifest.json`（Deflate）：`format: "meowo-doc-zip"`, `version: 1`, `schemaVersion: 4`, `createdAt`, `entries: [{name, size, sha256}]`。
+  - `manifest.json`（Deflate）：`format: "meowo-doc-zip"`, `version: 1`, `schemaVersion: 5`, `createdAt`, `entries: [{name, size, sha256}]`。
 - **`.meowo-vault` 整库备份**（`meowo-vault-zip` v2）：
   - `workspace.sqlite`（Deflate）：SQLite Online Backup API 快照（转 `journal_mode=DELETE`）。
   - `blobs/<sha256>`（智能压缩）：全部 `local_state='local'` blob 并复核 SHA-256。
-  - `manifest.json`（Deflate）：`format: "meowo-vault-zip"`, `version: 2`, `schemaVersion: 4`, `createdAt`, `documentCount`, `blobCount`, `entries: [{name, kind("database"|"blob"), size, sha256}]`。
+  - `manifest.json`（Deflate）：`format: "meowo-vault-zip"`, `version: 2`, `schemaVersion: 5`（只读 v4 库时反映实际 `user_version`）, `createdAt`, `documentCount`, `blobCount`, `entries: [{name, kind("database"|"blob"), size, sha256}]`。
   - 恢复先在 `tmp/restore-<uuid>` 全量校验（SHA-256 + `PRAGMA quick_check(10)` + 本地 blob 完备性），再备份当前库至 `backups/` 并原子切换。
 
 ## 7. 已验证上限与约束
@@ -130,4 +130,5 @@
 | `.meowo` `document.json` / `strokes.mpt1` | 64 MiB / 256 MiB | `package_io.cpp` |
 | ZIP 中央目录 / 最大条目数 | 64 MiB / 200,000 | `zip_stream.cpp` |
 | 整库快照 DB 体积 / JSON 嵌套深度 | 4 GiB / 256 层 | `vault_backup.cpp` / `core.cpp` |
+| Outline 标题 / 图标 / 正文 / 封面 JSON / 树深 / 目录导入 | 300 B / 64 B / 2 MiB / 4 KiB / 256 层 / 16 层 · 2,000 文件 | `outline_ops.cpp` |
 | MuPDF 大纲节点 / 深度 / 单页检索字符 | 5,000 / 32 / 20,000 | `mupdf_reader.cpp` |

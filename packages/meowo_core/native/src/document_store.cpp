@@ -1626,6 +1626,10 @@ SaveDocumentResult save_document_in_db(
     current_author = doc_stmt.column_text(2);
     current_orig_title = doc_stmt.column_text(3);
   }
+  if (kind == "outline") {
+    throw CoreError("bad_request",
+                    "Outline documents must use outline_page ops");
+  }
 
   const int64_t now = now_ms();
   const SyncStamp stamp = next_sync_stamp(db, sync, now);

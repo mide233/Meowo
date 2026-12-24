@@ -20,6 +20,7 @@ class BacklinksInspectorTab extends StatefulWidget {
     this.onSelectPage,
     this.onOpenMemo,
     this.onOpenDocument,
+    this.onOpenOutlineBacklink,
     this.keepOpenOnNavigate = false,
   });
 
@@ -27,6 +28,8 @@ class BacklinksInspectorTab extends StatefulWidget {
   final ValueChanged<int>? onSelectPage;
   final ValueChanged<String>? onOpenMemo;
   final ValueChanged<String>? onOpenDocument;
+  final void Function(String docId, String? outlinePageId)?
+      onOpenOutlineBacklink;
   final bool keepOpenOnNavigate;
 
   @override
@@ -273,15 +276,32 @@ class _BacklinksInspectorTabState extends State<BacklinksInspectorTab> {
                     ),
                     for (final doc in _links.mentioningDocuments)
                       _BacklinkTile(
-                        key: ValueKey('backlink-mention-${doc.id}'),
+                        key: ValueKey(
+                          'backlink-mention-${doc.id}-${doc.outlinePageId ?? ''}',
+                        ),
                         icon: switch (doc.kind) {
                           DocumentKind.book => Icons.menu_book_outlined,
                           DocumentKind.infinite => Icons.open_with,
                           DocumentKind.outline => Icons.account_tree_outlined,
                           DocumentKind.paged => Icons.description_outlined,
                         },
-                        title: doc.title,
-                        onTap: () => widget.onOpenDocument?.call(doc.id),
+                        title: doc.outlinePageTitle?.isNotEmpty == true
+                            ? doc.outlinePageTitle!
+                            : doc.title,
+                        subtitle: doc.outlinePageTitle?.isNotEmpty == true
+                            ? doc.title
+                            : null,
+                        onTap: () {
+                          if (doc.outlinePageId != null &&
+                              widget.onOpenOutlineBacklink != null) {
+                            widget.onOpenOutlineBacklink!(
+                              doc.id,
+                              doc.outlinePageId,
+                            );
+                          } else {
+                            widget.onOpenDocument?.call(doc.id);
+                          }
+                        },
                       ),
                     const SizedBox(height: 12),
                   ],

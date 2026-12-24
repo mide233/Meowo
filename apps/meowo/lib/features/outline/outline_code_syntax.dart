@@ -44,12 +44,34 @@ class OutlineCodeSyntax {
     'DELETE', 'JOIN', 'ON', 'AND', 'OR', 'NOT', 'NULL', 'PRIMARY', 'KEY',
   };
 
-  static final RegExp _tokenRe = RegExp(
-    r'(//[^\n]*|#[^\n]*|--[^\n]*)'
-    r'|("(?:\\.|[^"\\])*"|' "'" r"(?:\\.|[^'\\])*'" r'|`(?:\\.|[^`\\])*`)'
-    r'|(\b\d+(?:\.\d+)?\b)'
-    r'|(\b[A-Za-z_][A-Za-z0-9_]*\b)',
-  );
+  static const Set<String> _hashCommentLangs = {
+    'python', 'py', 'bash', 'sh', 'shell', 'zsh', 'yaml', 'yml', 'ruby', 'rb',
+    'toml', 'perl', 'r',
+  };
+
+  static const Set<String> _dashCommentLangs = {
+    'sql', 'lua', 'haskell', 'hs',
+  };
+
+  static final Map<int, RegExp> _tokenReCache = {};
+
+  static RegExp _tokenReFor(String language) {
+    final norm = language.trim().toLowerCase();
+    final useHash = _hashCommentLangs.contains(norm);
+    final useDash = _dashCommentLangs.contains(norm);
+    final key = (useHash ? 1 : 0) | (useDash ? 2 : 0);
+    return _tokenReCache.putIfAbsent(key, () {
+      final comments = <String>[r'//[^\n]*'];
+      if (useHash) comments.add(r'#[^\n]*');
+      if (useDash) comments.add(r'--[^\n]*');
+      return RegExp(
+        '(${comments.join('|')})'
+        r'|("(?:\\.|[^"\\])*"|' "'" r"(?:\\.|[^'\\])*'" r'|`(?:\\.|[^`\\])*`)'
+        r'|(\b\d+(?:\.\d+)?\b)'
+        r'|(\b[A-Za-z_][A-Za-z0-9_]*\b)',
+      );
+    });
+  }
 
   static TextSpan highlight(
     String code,
@@ -66,9 +88,10 @@ class OutlineCodeSyntax {
     final keywordColor =
         dark ? const Color(0xFFFF7B72) : const Color(0xFF1D4ED8);
 
+    final re = _tokenReFor(language);
     final spans = <InlineSpan>[];
     var cursor = 0;
-    for (final m in _tokenRe.allMatches(code)) {
+    for (final m in re.allMatches(code)) {
       if (m.start > cursor) {
         spans.add(
           TextSpan(text: code.substring(cursor, m.start), style: baseStyle),
@@ -76,26 +99,15 @@ class OutlineCodeSyntax {
       }
       final tok = m.group(0)!;
       if (m.group(1) != null) {
-        // Only treat `#` as comment in scripting languages.
-        if (tok.startsWith('#') &&
-            language != 'python' &&
-            language != 'bash' &&
-            language != 'yaml' &&
-            language != '') {
-          spans.add(TextSpan(text: tok, style: baseStyle));
-        } else if (tok.startsWith('--') && language != 'sql') {
-          spans.add(TextSpan(text: tok, style: baseStyle));
-        } else {
-          spans.add(
-            TextSpan(
-              text: tok,
-              style: baseStyle.copyWith(
-                color: commentColor,
-                fontStyle: FontStyle.italic,
-              ),
+        spans.add(
+          TextSpan(
+            text: tok,
+            style: baseStyle.copyWith(
+              color: commentColor,
+              fontStyle: FontStyle.italic,
             ),
-          );
-        }
+          ),
+        );
       } else if (m.group(2) != null) {
         spans.add(
           TextSpan(text: tok, style: baseStyle.copyWith(color: stringColor)),
@@ -170,7 +182,14 @@ class _OutlineCodeBlockWidgetState extends State<OutlineCodeBlockWidget> {
     _controller.language = widget.language;
     if (oldWidget.bufferVersion != widget.bufferVersion &&
         _controller.text != widget.code) {
-      _controller.text = widget.code;
+      final prevOffset = _controller.selection.extentOffset;
+      final clamped = prevOffset < 0
+          ? widget.code.length
+          : prevOffset.clamp(0, widget.code.length);
+      _controller.value = TextEditingValue(
+        text: widget.code,
+        selection: TextSelection.collapsed(offset: clamped),
+      );
     }
   }
 

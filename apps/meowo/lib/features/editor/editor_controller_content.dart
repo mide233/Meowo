@@ -486,7 +486,15 @@ extension _EditorControllerContent on EditorController {
   }
 
   void _reloadCurrentPageFromDiskImpl() {
-    if (_disposed || _pending.isNotEmpty || _page == null) return;
+    if (_disposed) return;
+    final outline = outlineController;
+    if (outline != null && !outline.isDisposed) {
+      if (!outline.hasUnsavedChanges) {
+        unawaited(outline.reloadActivePageFromDisk());
+      }
+      return;
+    }
+    if (_pending.isNotEmpty || _page == null) return;
     try {
       final fresh = repository.getPage(documentId, pageIndex: _pageIndex);
       _pageCache.clear();

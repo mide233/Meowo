@@ -4,7 +4,7 @@ import '../../core/outline_models.dart';
 import 'outline_block_model.dart';
 
 final RegExp _kHeadingRe = RegExp(r'^(#{1,4})\s+(.*)$');
-final RegExp _kFenceOpenRe = RegExp(r'^(`{3,}|~{3,})\s*(.*)$');
+final RegExp _kFenceOpenRe = RegExp(r'^ {0,3}(`{3,}|~{3,})[ \t]*(.*)$');
 final RegExp _kDividerRe = RegExp(r'^\s*(?:---+|\*\*\*+|___+)\s*$');
 final RegExp _kTodoRe = RegExp(r'^([ \t]*)[-*+]\s+\[([ xX])\]\s?(.*)$');
 final RegExp _kBulletRe = RegExp(r'^([ \t]*)[-*+]\s+(.*)$');
@@ -25,7 +25,7 @@ final RegExp _kSummaryRe = RegExp(
   r'^\s*<summary>(.*?)</summary>\s*$',
   caseSensitive: false,
 );
-final RegExp _kTableSeparatorCellRe = RegExp(r'^:?-{2,}:?$');
+final RegExp _kTableSeparatorCellRe = RegExp(r'^:?-{1,}:?$');
 final RegExp _kCjkCharRe = RegExp(
   r'[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]',
 );
@@ -114,9 +114,11 @@ List<OutlineBlock> parseOutlineMarkdown(String markdown) {
       continue;
     }
 
-    // 1. Fenced code block
-    final fenceMatch = _kFenceOpenRe.firstMatch(trimmed);
-    if (fenceMatch != null) {
+    // 1. Fenced code block (CommonMark: <=3 leading spaces, no backticks in backtick info string)
+    final fenceMatch = _kFenceOpenRe.firstMatch(line);
+    if (fenceMatch != null &&
+        !(fenceMatch.group(1)!.startsWith('`') &&
+            (fenceMatch.group(2) ?? '').contains('`'))) {
       final marker = fenceMatch.group(1)!;
       final lang = (fenceMatch.group(2) ?? '').trim();
       final body = <String>[];

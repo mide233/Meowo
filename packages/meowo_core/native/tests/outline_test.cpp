@@ -1,12 +1,16 @@
+#include "common/sync_clock.h"
 #include "helpers.h"
 #include "meowo_core.h"
 
 #include <gtest/gtest.h>
 #include <sqlite3.h>
 
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <sys/file.h>
+#include <unistd.h>
 
 namespace fs = std::filesystem;
 using json = nlohmann::json;
@@ -574,4 +578,310 @@ TEST(Outline, PersistsWordCountExcerptAndCleansIndexesOnDelete) {
   for (const auto& t : tasks["items"]) {
     EXPECT_NE(t["title"], "Bench task");
   }
+}
+
+TEST(Outline, BulkDocumentActionClearsAndRestoresOutlineDerivedIndexes) {
+  TempDir dir;
+  Core core(dir.path);
+  const json created = core.call(
+      {{"op", "create_document"}, {"title", "Bulk Wiki"}, {"kind", "outline"}});
+  const std::string doc_id = created["document"]["id"];
+  core.call({{"op", "create_outline_page"},
+             {"documentId", doc_id},
+             {"title", "Bulk Page"},
+             {"contentMarkdown", "UniqueBulkToken\n\n- [ ] Bulk task item"}});
+
+  // Present before trash.
+  EXPECT_EQ(
+      core.call({{"op", "search"}, {"query", "UniqueBulkToken"}})["items"].size(),
+      1);
+  const json tasks_before = core.call({{"op", "harvest_embedded_tasks"}});
+  bool found_task = false;
+  for (const auto& t : tasks_before["items"]) {
+    if (t["title"] == "Bulk task item") found_task = true;
+  }
+  EXPECT_TRUE(found_task);
+
+  // Bulk trash removes derived indexes.
+  core.call({{"op", "bulk_document_action"},
+             {"action", "trash"},
+             {"ids", json::array({doc_id})}});
+  EXPECT_EQ(
+      core.call({{"op", "search"}, {"query", "UniqueBulkToken"}})["items"].size(),
+      0);
+  const json tasks_trashed = core.call({{"op", "harvest_embedded_tasks"}});
+  for (const auto& t : tasks_trashed["items"]) {
+    EXPECT_NE(t["title"], "Bulk task item");
+  }
+
+  // Bulk restore rebuilds derived indexes.
+  core.call({{"op", "bulk_document_action"},
+             {"action", "restore"},
+             {"ids", json::array({doc_id})}});
+  EXPECT_EQ(
+      core.call({{"op", "search"}, {"query", "UniqueBulkToken"}})["items"].size(),
+      1);
+  const json tasks_restored = core.call({{"op", "harvest_embedded_tasks"}});
+  found_task = false;
+  for (const auto& t : tasks_restored["items"]) {
+    if (t["title"] == "Bulk task item") found_task = true;
+  }
+  EXPECT_TRUE(found_task);
+}
+
+TEST(Outline, RenameDocumentRewritesOutlinePageWikilinks) {
+  TempDir dir;
+  Core core(dir.path);
+  const std::string target_id = core.call(
+      {{"op", "create_document"}, {"title", "Old Target"}, {"kind", "paged"}})["document"]["id"];
+  const std::string wiki_id = core.call(
+      {{"op", "create_document"}, {"title", "Links Wiki"}, {"kind", "outline"}})["document"]["id"];
+  const std::string page_id = core.call(
+      {{"op", "create_outline_page"},
+       {"documentId", wiki_id},
+       {"title", "Ref Page"},
+       {"contentMarkdown", "See [[Old Target]] and [[Old Target|alias]].\n\n- [ ] Check [[Old Target]]"}})["id"];
+
+  const json renamed = core.call({{"op", "rename_document"},
+                                  {"id", target_id},
+                                  {"title", "New Target"}});
+  EXPECT_EQ(renamed["updatedWikiLinks"].get<int>(), 3);
+
+  const json page = core.call({{"op", "get_outline_page"},
+                               {"documentId", wiki_id},
+                               {"pageId", page_id}});
+  const std::string md = page["contentMarkdown"].get<std::string>();
+  EXPECT_NE(md.find("[[New Target]]"), std::string::npos);
+  EXPECT_NE(md.find("[[New Target|alias]]"), std::string::npos);
+  EXPECT_EQ(md.find("[[Old Target]]"), std::string::npos);
+
+  // Backlinks on renamed target now point to this outline page.
+  const json bl = core.call({{"op", "list_document_backlinks"},
+                             {"documentId", target_id}});
+  bool found_outline_ref = false;
+  for (const auto& m : bl["mentioningDocuments"]) {
+    if (m["id"] == wiki_id && m.value("outlinePageId", "") == page_id) {
+      found_outline_ref = true;
+    }
+  }
+  EXPECT_TRUE(found_outline_ref);
+}
+
+TEST(Outline, ListAssetsIncludesOutlinePageBlobsAndSaveDocumentRejectsOutline) {
+  TempDir dir;
+  Core core(dir.path);
+  const std::string wiki_id = core.call(
+      {{"op", "create_document"}, {"title", "Assets Wiki"}, {"kind", "outline"}})["document"]["id"];
+
+  // Generic save_document must reject outline documents cleanly.
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "save_document"}, {"documentId", wiki_id}}),
+      "bad_request");
+
+  const fs::path img_path = dir.path / "sample.png";
+  {
+    std::ofstream out(img_path, std::ios::binary);
+    out << "\x89PNG\r\n\x1a\nfake";
+  }
+  const json added = core.call({{"op", "add_asset_file"},
+                                {"sourcePath", img_path.string()},
+                                {"mime", "image/png"},
+                                {"kind", "image"}});
+  const std::string sha = added["id"];
+
+  const std::string page_id = core.call(
+      {{"op", "create_outline_page"},
+       {"documentId", wiki_id},
+       {"title", "Image Page"},
+       {"contentMarkdown", "![pic](meowo-blob://" + sha + ")"}})["id"];
+
+  const json assets = core.call({{"op", "list_assets"},
+                                 {"documentId", wiki_id}});
+  ASSERT_EQ(assets["assets"].size(), 1);
+  EXPECT_EQ(assets["assets"][0]["id"], sha);
+  EXPECT_EQ(assets["assets"][0]["referenceCount"], 1);
+  EXPECT_EQ(assets["assets"][0]["references"][0]["outlinePageId"], page_id);
+}
+
+TEST(Outline, TreeInvariantsRebalanceHlcAndReadOnlyV4Schema) {
+  // 1. frac_index::before("0") must terminate cleanly (return empty for rebalance).
+  EXPECT_TRUE(meowo::frac_index::before("0").empty());
+
+  TempDir dir;
+  Core core(dir.path);
+  const std::string doc_id = core.call(
+      {{"op", "create_document"}, {"title", "Inv Wiki"}, {"kind", "outline"}})["document"]["id"];
+  const std::string tpl_id = core.call({{"op", "create_outline_page"},
+                                        {"documentId", doc_id},
+                                        {"title", "Template"},
+                                        {"isTemplate", true}})["id"];
+  const std::string a_id = core.call({{"op", "create_outline_page"},
+                                      {"documentId", doc_id},
+                                      {"title", "Alpha"},
+                                      {"contentMarkdown", "Link to [[Alpha]]"}})["id"];
+  const std::string b_id = core.call({{"op", "create_outline_page"},
+                                      {"documentId", doc_id},
+                                      {"title", "Beta"}})["id"];
+
+  // Creating or moving under a template must fail.
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "create_outline_page"},
+                 {"documentId", doc_id},
+                 {"parentId", tpl_id},
+                 {"title", "Bad Child"}}),
+      "bad_request");
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "move_outline_page"},
+                 {"documentId", doc_id},
+                 {"pageId", b_id},
+                 {"newParentId", tpl_id}}),
+      "bad_request");
+
+  // Type validation on update_outline_page.
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "update_outline_page"},
+                 {"documentId", doc_id},
+                 {"pageId", a_id},
+                 {"title", 123}}),
+      "bad_request");
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "update_outline_page"},
+                 {"documentId", doc_id},
+                 {"pageId", a_id},
+                 {"pinned", "yes"}}),
+      "bad_request");
+
+  // Self-backlink excluded when excludeOutlinePageId is provided.
+  const json bl_excl = core.call({{"op", "list_document_backlinks"},
+                                  {"documentId", doc_id},
+                                  {"pageTitle", "Alpha"},
+                                  {"excludeOutlinePageId", a_id}});
+  for (const auto& m : bl_excl["mentioningDocuments"]) {
+    EXPECT_NE(m.value("outlinePageId", ""), a_id);
+  }
+
+  // Restore on already-active page is a no-op.
+  const json noop_restore = core.call({{"op", "restore_outline_page"},
+                                       {"documentId", doc_id},
+                                       {"pageId", a_id}});
+  EXPECT_EQ(noop_restore["restored"], false);
+  EXPECT_EQ(noop_restore["affected"], 0);
+
+  // Moving a trashed page under an active parent must fail.
+  core.call({{"op", "trash_outline_page"},
+             {"documentId", doc_id},
+             {"pageId", b_id}});
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "move_outline_page"},
+                 {"documentId", doc_id},
+                 {"pageId", b_id},
+                 {"newParentId", a_id}}),
+      "bad_request");
+
+  // Rebalance bumps local_seq & hlc on existing siblings (inject sort_key = "0").
+  int64_t seq_before = 0;
+  {
+    sqlite3* db = nullptr;
+    ASSERT_EQ(sqlite3_open((dir.path / "workspace.sqlite").c_str(), &db),
+              SQLITE_OK);
+    std::string sql = "UPDATE outline_pages SET sort_key='0' WHERE id='" + a_id + "';";
+    exec_sql(db, sql.c_str());
+    sqlite3_stmt* st = nullptr;
+    ASSERT_EQ(sqlite3_prepare_v2(
+                  db, "SELECT local_seq FROM outline_pages WHERE id=?;", -1,
+                  &st, nullptr),
+              SQLITE_OK);
+    sqlite3_bind_text(st, 1, a_id.c_str(), -1, SQLITE_TRANSIENT);
+    ASSERT_EQ(sqlite3_step(st), SQLITE_ROW);
+    seq_before = sqlite3_column_int64(st, 0);
+    sqlite3_finalize(st);
+    sqlite3_close(db);
+  }
+  const json moved_before_zero = core.call({{"op", "create_outline_page"},
+                                            {"documentId", doc_id},
+                                            {"title", "Before Zero"}});
+  const std::string bz_id = moved_before_zero["id"];
+  core.call({{"op", "move_outline_page"},
+             {"documentId", doc_id},
+             {"pageId", bz_id},
+             {"beforePageId", a_id}});
+  {
+    sqlite3* db = nullptr;
+    ASSERT_EQ(sqlite3_open((dir.path / "workspace.sqlite").c_str(), &db),
+              SQLITE_OK);
+    sqlite3_stmt* st = nullptr;
+    ASSERT_EQ(sqlite3_prepare_v2(
+                  db, "SELECT local_seq FROM outline_pages WHERE id=?;", -1,
+                  &st, nullptr),
+              SQLITE_OK);
+    sqlite3_bind_text(st, 1, a_id.c_str(), -1, SQLITE_TRANSIENT);
+    ASSERT_EQ(sqlite3_step(st), SQLITE_ROW);
+    const int64_t seq_after = sqlite3_column_int64(st, 0);
+    sqlite3_finalize(st);
+    sqlite3_close(db);
+    EXPECT_GT(seq_after, seq_before);
+  }
+
+  // Genuine read-only schema v4 DB reports schema == 4 and schemaVersion == 4.
+  TempDir ro_dir;
+  const fs::path ro_db = ro_dir.path / "workspace.sqlite";
+  {
+    sqlite3* db = nullptr;
+    ASSERT_EQ(sqlite3_open(ro_db.c_str(), &db), SQLITE_OK);
+    exec_sql(db, R"SQL(
+CREATE TABLE local_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+INSERT INTO local_meta VALUES('device_id','dev-v4'),('hlc_last','0000000000001-0000-dev-v4'),('next_local_seq','1'),('e2ee_mode','plain'),('schema_created_at','1');
+CREATE TABLE blobs (sha256 TEXT PRIMARY KEY, size INTEGER NOT NULL CHECK(size>=0), mime TEXT NOT NULL, kind TEXT NOT NULL, local_state TEXT NOT NULL, remote_synced INTEGER NOT NULL, pinned INTEGER NOT NULL, last_accessed_at INTEGER NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE folders (id TEXT PRIMARY KEY, name TEXT NOT NULL, parent_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, hlc TEXT NOT NULL, local_seq INTEGER NOT NULL, deleted_at INTEGER);
+CREATE TABLE documents (id TEXT PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('paged','infinite','book')), folder_id TEXT, favorite INTEGER NOT NULL DEFAULT 0, trashed_at INTEGER, last_opened_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, paper_json TEXT NOT NULL DEFAULT '{}', brushes_json TEXT NOT NULL DEFAULT '{}', cover_json TEXT, book_format TEXT, source_blob TEXT, source_name TEXT, author TEXT NOT NULL DEFAULT '', original_title TEXT NOT NULL DEFAULT '', encrypted INTEGER NOT NULL DEFAULT 0, page_count INTEGER NOT NULL DEFAULT 0, outline_json TEXT, page_labels_json TEXT, hlc TEXT NOT NULL, local_seq INTEGER NOT NULL DEFAULT 0, deleted_at INTEGER);
+CREATE TABLE pages (id TEXT PRIMARY KEY, document_id TEXT NOT NULL, sort_key TEXT NOT NULL, page_index INTEGER NOT NULL, width REAL NOT NULL, height REAL NOT NULL, background TEXT NOT NULL, is_note_page INTEGER NOT NULL, source_index INTEGER, margin_json TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL, hlc TEXT NOT NULL, local_seq INTEGER NOT NULL, deleted_at INTEGER);
+CREATE TABLE layers (id TEXT PRIMARY KEY, page_id TEXT NOT NULL, document_id TEXT NOT NULL, sort_key TEXT NOT NULL, layer_index INTEGER NOT NULL, name TEXT NOT NULL, visible INTEGER NOT NULL, locked INTEGER NOT NULL, opacity REAL NOT NULL, updated_at INTEGER NOT NULL, hlc TEXT NOT NULL, local_seq INTEGER NOT NULL, deleted_at INTEGER);
+CREATE TABLE elements (id TEXT PRIMARY KEY, layer_id TEXT NOT NULL, page_id TEXT NOT NULL, document_id TEXT NOT NULL, sort_key TEXT NOT NULL, element_index INTEGER NOT NULL, kind TEXT NOT NULL, data_json TEXT NOT NULL, points_blob BLOB, blob_sha256 TEXT, plain_text TEXT NOT NULL, updated_at INTEGER NOT NULL, hlc TEXT NOT NULL, local_seq INTEGER NOT NULL, deleted_at INTEGER);
+CREATE TABLE bookmarks (id TEXT PRIMARY KEY, document_id TEXT NOT NULL, page_id TEXT, anchor_json TEXT, label TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, hlc TEXT NOT NULL, local_seq INTEGER NOT NULL, deleted_at INTEGER);
+CREATE TABLE reading_progress (document_id TEXT PRIMARY KEY, page_index INTEGER NOT NULL, anchor_json TEXT, scroll_offset REAL NOT NULL, zoom REAL NOT NULL, updated_at INTEGER NOT NULL, hlc TEXT NOT NULL, local_seq INTEGER NOT NULL);
+CREATE TABLE epub_annotations (id TEXT PRIMARY KEY, document_id TEXT NOT NULL, chapter_index INTEGER NOT NULL, start_offset INTEGER NOT NULL, end_offset INTEGER NOT NULL, quote_prefix TEXT NOT NULL, quote_exact TEXT NOT NULL, quote_suffix TEXT NOT NULL, color INTEGER NOT NULL, style TEXT NOT NULL, note_markdown TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, hlc TEXT NOT NULL, local_seq INTEGER NOT NULL, deleted_at INTEGER);
+CREATE TABLE todo_lists (id TEXT PRIMARY KEY, name TEXT NOT NULL, color INTEGER, icon TEXT, sort_key TEXT NOT NULL, sort_order INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, hlc TEXT NOT NULL, local_seq INTEGER NOT NULL, deleted_at INTEGER);
+CREATE TABLE todo_items (id TEXT PRIMARY KEY, list_id TEXT, title TEXT NOT NULL, completed INTEGER NOT NULL, completed_at INTEGER, important INTEGER NOT NULL, my_day_date TEXT, due_date TEXT, note TEXT NOT NULL, steps_json TEXT NOT NULL, source_doc_id TEXT, source_ref_json TEXT, recurrence_json TEXT, sort_key TEXT NOT NULL, sort_order INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, hlc TEXT NOT NULL, local_seq INTEGER NOT NULL, deleted_at INTEGER);
+CREATE TABLE memos (id TEXT PRIMARY KEY, basic_markdown TEXT NOT NULL, detail_markdown TEXT NOT NULL, source_doc_id TEXT, source_ref_json TEXT, pinned INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, hlc TEXT NOT NULL, local_seq INTEGER NOT NULL, deleted_at INTEGER);
+CREATE TABLE memo_attachments (id TEXT PRIMARY KEY, memo_id TEXT NOT NULL, slot TEXT NOT NULL, sort_order INTEGER NOT NULL, blob_sha256 TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, is_image INTEGER NOT NULL);
+CREATE TABLE memo_tags (memo_id TEXT NOT NULL, tag TEXT NOT NULL, PRIMARY KEY(memo_id, tag));
+CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, syncable INTEGER NOT NULL, updated_at INTEGER NOT NULL, hlc TEXT NOT NULL, local_seq INTEGER NOT NULL);
+CREATE TABLE book_page_texts (document_id TEXT NOT NULL, page_index INTEGER NOT NULL, text_content TEXT NOT NULL, PRIMARY KEY(document_id, page_index));
+CREATE TABLE book_index_jobs (document_id TEXT PRIMARY KEY, total_pages INTEGER NOT NULL, indexed_pages INTEGER NOT NULL, status TEXT NOT NULL, updated_at INTEGER NOT NULL);
+CREATE VIRTUAL TABLE search_fts USING fts5(entity_kind UNINDEXED, entity_id UNINDEXED, document_id UNINDEXED, page_index UNINDEXED, content, tokenize='trigram');
+CREATE TABLE wikilinks (source_kind TEXT NOT NULL CHECK(source_kind IN ('element_text','memo','epub_ann')), source_id TEXT NOT NULL, source_doc_id TEXT, target_title_norm TEXT NOT NULL, PRIMARY KEY(source_kind, source_id, target_title_norm));
+CREATE TABLE embedded_tasks (source_kind TEXT NOT NULL CHECK(source_kind IN ('element_text','memo')), source_id TEXT NOT NULL, document_id TEXT, page_index INTEGER, task_index INTEGER NOT NULL, title TEXT NOT NULL, completed INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(source_kind, source_id, task_index));
+PRAGMA application_id = 1296387927;
+PRAGMA user_version = 4;
+)SQL");
+    sqlite3_close(db);
+  }
+  // Hold an external flock on .meowo.lock so meowo_workspace_open_ex opens
+  // the schema v4 database in genuine read-only mode without migrating it.
+  const fs::path lock_path = ro_dir.path / ".meowo.lock";
+  const int lock_fd = ::open(lock_path.c_str(), O_CREAT | O_RDWR, 0600);
+  ASSERT_GE(lock_fd, 0);
+  ASSERT_EQ(::flock(lock_fd, LOCK_EX | LOCK_NB), 0);
+
+  char* err = nullptr;
+  const uint64_t ro_handle = meowo_workspace_open_ex(ro_dir.path.c_str(), 1, &err);
+  ASSERT_NE(ro_handle, 0u) << (err ? err : "");
+  auto call_ro = [&](const json& req) -> json {
+    char* call_err = nullptr;
+    char* raw = meowo_invoke(ro_handle, req.dump().c_str(), &call_err);
+    EXPECT_NE(raw, nullptr) << (call_err ? call_err : "");
+    json parsed = raw ? json::parse(raw) : json::object();
+    if (raw) meowo_free(raw);
+    if (call_err) meowo_free(call_err);
+    return parsed;
+  };
+  const json ro_info = call_ro({{"op", "workspace_info"}});
+  EXPECT_EQ(ro_info["readOnly"], true);
+  EXPECT_EQ(ro_info["schema"], 4);
+  EXPECT_EQ(ro_info["documentSchema"], 4);
+  const json ro_health = call_ro({{"op", "get_workspace_health"}});
+  EXPECT_EQ(ro_health["schemaVersion"], 4);
+  meowo_workspace_close(ro_handle);
+  ::flock(lock_fd, LOCK_UN);
+  ::close(lock_fd);
 }

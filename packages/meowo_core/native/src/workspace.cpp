@@ -394,11 +394,14 @@ json Workspace::info() {
       "SELECT COUNT(*) FROM documents "
       "WHERE deleted_at IS NULL AND trashed_at IS NULL;");
   count.step_row();
+  const int64_t schema_ver = pragma_int(*db_, "user_version");
+  const int64_t effective_ver =
+      (schema_ver > 0) ? schema_ver : kWorkspaceSchemaVNext;
   return json{
       {"root", root_.string()},
       {"version", kCoreVersion},
-      {"schema", kWorkspaceSchemaVNext},
-      {"documentSchema", kWorkspaceSchemaVNext},
+      {"schema", effective_ver},
+      {"documentSchema", effective_ver},
       {"readOnly", read_only_},
       {"documentCount", count.column_int64(0)},
       {"deviceId", sync_.device_id},
@@ -1189,6 +1192,81 @@ json Workspace::rename_document(const json& request) {
         upsert_fts_row(*db_, "element_text", eid, edoc, pidx, rewritten);
         sync_wikilinks_for_source(*db_, "element_text", eid, edoc, rewritten);
       }
+
+      // 2. Refactor wikilinks in outline pages.
+      if (table_exists(*db_, "outline_pages")) {
+        const bool has_summary_cols =
+            table_has_column(*db_, "outline_pages", "word_count") &&
+            table_has_column(*db_, "outline_pages", "excerpt");
+        std::vector<std::tuple<std::string, std::string, std::string,
+                               std::string, bool, bool>>
+            outline_rows;
+        {
+          Statement os(
+              *db_,
+              "SELECT DISTINCT op.id, op.document_id, op.title, "
+              "op.content_markdown, op.trashed_at IS NOT NULL, op.is_template "
+              "FROM outline_pages op "
+              "JOIN wikilinks w ON w.source_kind = 'outline_page' "
+              "  AND w.source_id = op.id "
+              "WHERE w.target_title_norm = ? AND op.deleted_at IS NULL;");
+          os.bind_text_static(1, old_literal_norm);
+          while (os.step_row()) {
+            outline_rows.emplace_back(os.column_text(0), os.column_text(1),
+                                      os.column_text(2), os.column_text(3),
+                                      os.column_int(4) != 0,
+                                      os.column_int(5) != 0);
+          }
+        }
+        for (const auto& [opid, odoc, otitle, omd, otrashed, otemplate] :
+             outline_rows) {
+          int hits = 0;
+          const std::string rewritten = rewrite_wikilinks(omd, hits);
+          if (hits <= 0) continue;
+          updated_wikilinks += hits;
+          updated_doc_ids.insert(odoc);
+          if (has_summary_cols) {
+            const int wc = count_outline_words(rewritten);
+            const std::string ex = make_outline_excerpt(rewritten);
+            Statement upd(
+                *db_,
+                "UPDATE outline_pages SET content_markdown = ?, updated_at = ?, "
+                "hlc = ?, local_seq = ?, word_count = ?, excerpt = ? "
+                "WHERE id = ?;");
+            upd.bind_text_static(1, rewritten);
+            upd.bind_int64(2, now);
+            upd.bind_text_static(3, stamp.hlc);
+            upd.bind_int64(4, stamp.local_seq);
+            upd.bind_int(5, wc);
+            upd.bind_text_static(6, ex);
+            upd.bind_text_static(7, opid);
+            upd.step_done();
+          } else {
+            Statement upd(
+                *db_,
+                "UPDATE outline_pages SET content_markdown = ?, updated_at = ?, "
+                "hlc = ?, local_seq = ? WHERE id = ?;");
+            upd.bind_text_static(1, rewritten);
+            upd.bind_int64(2, now);
+            upd.bind_text_static(3, stamp.hlc);
+            upd.bind_int64(4, stamp.local_seq);
+            upd.bind_text_static(5, opid);
+            upd.step_done();
+          }
+          if (!otrashed && !otemplate) {
+            std::string comb = otitle;
+            if (!rewritten.empty()) {
+              if (!comb.empty()) comb.push_back('\n');
+              comb.append(rewritten);
+            }
+            upsert_fts_row(*db_, "outline_page", opid, odoc, std::nullopt, comb);
+            sync_wikilinks_for_source(*db_, "outline_page", opid, odoc,
+                                      rewritten);
+            sync_embedded_tasks_for_source(*db_, "outline_page", opid, odoc,
+                                           std::nullopt, rewritten, now);
+          }
+        }
+      }
     }
 
     // 3. Refactor wikilinks + source_ref_json in memos.
@@ -1360,6 +1438,61 @@ json Workspace::move_document(const json& request) {
               {"folderId", clean_folder ? json(*clean_folder) : json(nullptr)}};
 }
 
+namespace {
+
+void clear_outline_doc_derived_indexes(Database& db,
+                                       const std::string& doc_id) {
+  if (!table_exists(db, "outline_pages")) return;
+  Statement df(
+      db,
+      "DELETE FROM search_fts WHERE entity_kind = 'outline_page' "
+      "AND document_id = ?;");
+  df.bind_text_static(1, doc_id);
+  df.step_done();
+  Statement dw(
+      db,
+      "DELETE FROM wikilinks WHERE source_kind = 'outline_page' "
+      "AND source_doc_id = ?;");
+  dw.bind_text_static(1, doc_id);
+  dw.step_done();
+  Statement dt(
+      db,
+      "DELETE FROM embedded_tasks WHERE source_kind = 'outline_page' "
+      "AND document_id = ?;");
+  dt.bind_text_static(1, doc_id);
+  dt.step_done();
+}
+
+void reindex_outline_doc_derived_indexes(Database& db,
+                                         const std::string& doc_id) {
+  if (!table_exists(db, "outline_pages")) return;
+  Statement os(
+      db,
+      "SELECT id, title, content_markdown, updated_at FROM outline_pages "
+      "WHERE document_id = ? AND deleted_at IS NULL AND trashed_at IS NULL "
+      "AND is_template = 0;");
+  os.bind_text_static(1, doc_id);
+  while (os.step_row()) {
+    const std::string pid = os.column_text(0);
+    const std::string ptitle = os.column_text(1);
+    const std::string md = os.column_text(2);
+    const int64_t pupd = os.column_int64(3);
+    std::string comb = ptitle;
+    if (!md.empty()) {
+      if (!comb.empty()) comb.push_back('\n');
+      comb.append(md);
+    }
+    upsert_fts_row(db, "outline_page", pid, doc_id, std::nullopt, comb);
+    if (!md.empty()) {
+      sync_wikilinks_for_source(db, "outline_page", pid, doc_id, md);
+      sync_embedded_tasks_for_source(db, "outline_page", pid, doc_id,
+                                     std::nullopt, md, pupd);
+    }
+  }
+}
+
+}  // namespace
+
 json Workspace::delete_document(const json& request) {
   require_writable();
   const std::string id = require_string_field(request, "id");
@@ -1380,27 +1513,7 @@ json Workspace::delete_document(const json& request) {
   upd.bind_int64(4, stamp.local_seq);
   upd.bind_text_static(5, id);
   upd.step_done();
-  // Remove outline pages from derived indexes while document is trashed.
-  if (table_exists(*db_, "outline_pages")) {
-    Statement df(
-        *db_,
-        "DELETE FROM search_fts WHERE entity_kind = 'outline_page' "
-        "AND document_id = ?;");
-    df.bind_text_static(1, id);
-    df.step_done();
-    Statement dw(
-        *db_,
-        "DELETE FROM wikilinks WHERE source_kind = 'outline_page' "
-        "AND source_doc_id = ?;");
-    dw.bind_text_static(1, id);
-    dw.step_done();
-    Statement dt(
-        *db_,
-        "DELETE FROM embedded_tasks WHERE source_kind = 'outline_page' "
-        "AND document_id = ?;");
-    dt.bind_text_static(1, id);
-    dt.step_done();
-  }
+  clear_outline_doc_derived_indexes(*db_, id);
   tx.commit();
   return json{{"id", id}, {"deletedAt", now}};
 }
@@ -1424,31 +1537,7 @@ json Workspace::restore_document(const json& request) {
   upd.bind_int64(3, stamp.local_seq);
   upd.bind_text_static(4, id);
   upd.step_done();
-  if (table_exists(*db_, "outline_pages")) {
-    Statement os(
-        *db_,
-        "SELECT id, title, content_markdown, updated_at FROM outline_pages "
-        "WHERE document_id = ? AND deleted_at IS NULL AND trashed_at IS NULL "
-        "AND is_template = 0;");
-    os.bind_text_static(1, id);
-    while (os.step_row()) {
-      const std::string pid = os.column_text(0);
-      const std::string ptitle = os.column_text(1);
-      const std::string md = os.column_text(2);
-      const int64_t pupd = os.column_int64(3);
-      std::string comb = ptitle;
-      if (!md.empty()) {
-        if (!comb.empty()) comb.push_back('\n');
-        comb.append(md);
-      }
-      upsert_fts_row(*db_, "outline_page", pid, id, std::nullopt, comb);
-      if (!md.empty()) {
-        sync_wikilinks_for_source(*db_, "outline_page", pid, id, md);
-        sync_embedded_tasks_for_source(*db_, "outline_page", pid, id,
-                                       std::nullopt, md, pupd);
-      }
-    }
-  }
+  reindex_outline_doc_derived_indexes(*db_, id);
   tx.commit();
   return json{{"id", id}, {"restored", true}};
 }
@@ -1608,6 +1697,7 @@ json Workspace::bulk_document_action(const json& request) {
       s.bind_int64(4, stamp.local_seq);
       s.bind_text_static(5, id);
       s.step_done();
+      clear_outline_doc_derived_indexes(*db_, id);
     } else if (action == "restore") {
       Statement s(*db_,
                   "UPDATE documents SET trashed_at = NULL, updated_at = ?, "
@@ -1617,6 +1707,7 @@ json Workspace::bulk_document_action(const json& request) {
       s.bind_int64(3, stamp.local_seq);
       s.bind_text_static(4, id);
       s.step_done();
+      reindex_outline_doc_derived_indexes(*db_, id);
     } else if (action == "move") {
       Statement s(*db_,
                   "UPDATE documents SET folder_id = ?, updated_at = ?, "
@@ -2538,6 +2629,37 @@ json Workspace::list_assets(const json& request) {
     });
   }
 
+  if (table_exists(*db_, "outline_page_blobs") &&
+      table_exists(*db_, "outline_pages")) {
+    Statement os(
+        *db_,
+        "SELECT opb.blob_sha256, b.size, b.mime, b.kind, op.id, op.title, "
+        "opb.kind "
+        "FROM outline_page_blobs opb "
+        "JOIN blobs b ON b.sha256 = opb.blob_sha256 "
+        "JOIN outline_pages op ON op.id = opb.page_id "
+        "WHERE opb.document_id = ? AND op.deleted_at IS NULL "
+        "ORDER BY op.created_at ASC, opb.blob_sha256 ASC;");
+    os.bind_text_static(1, doc_id);
+    while (os.step_row()) {
+      const std::string sha = os.column_text(0);
+      auto it = by_sha.find(sha);
+      if (it == by_sha.end()) {
+        order.push_back(sha);
+        it = by_sha
+                 .emplace(sha, AssetAgg{sha, os.column_text(5),
+                                        os.column_text(2), os.column_text(3),
+                                        os.column_int64(1), json::array()})
+                 .first;
+      }
+      it->second.references.push_back(json{
+          {"outlinePageId", os.column_text(4)},
+          {"outlinePageTitle", os.column_text(5)},
+          {"type", os.column_text(6)},
+      });
+    }
+  }
+
   json assets = json::array();
   for (const auto& sha : order) {
     auto& a = by_sha[sha];
@@ -2782,11 +2904,14 @@ json Workspace::get_workspace_health() {
     }
   }
 
+  const int64_t schema_ver = pragma_int(*db_, "user_version");
+  const int64_t effective_ver =
+      (schema_ver > 0) ? schema_ver : kWorkspaceSchemaVNext;
   return json{
       {"ok", ok},
       {"integrityMessages", integrity},
       {"repairedSearchIndex", repaired_search_index},
-      {"schemaVersion", kWorkspaceSchemaVNext},
+      {"schemaVersion", effective_ver},
       {"orphanDocumentFiles", missing_blobs},
       {"counts",
        {{"documents", books + notes},

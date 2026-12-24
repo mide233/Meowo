@@ -1610,6 +1610,7 @@ class MeowoRepository {
     String documentId, {
     int? pageIndex,
     String? pageTitle,
+    String? excludeOutlinePageId,
     int limit = 50,
     int? nowMs,
   }) {
@@ -1618,6 +1619,9 @@ class MeowoRepository {
       'pageIndex': ?pageIndex,
       if (pageTitle != null && pageTitle.trim().isNotEmpty)
         'pageTitle': pageTitle.trim(),
+      if (excludeOutlinePageId != null &&
+          excludeOutlinePageId.trim().isNotEmpty)
+        'excludeOutlinePageId': excludeOutlinePageId.trim(),
       'limit': limit,
       'nowMs': ?nowMs,
     });
@@ -1629,6 +1633,7 @@ class MeowoRepository {
     String documentId, {
     int? pageIndex,
     String? pageTitle,
+    String? excludeOutlinePageId,
     int limit = 50,
     int? nowMs,
   }) async {
@@ -1637,6 +1642,9 @@ class MeowoRepository {
       'pageIndex': ?pageIndex,
       if (pageTitle != null && pageTitle.trim().isNotEmpty)
         'pageTitle': pageTitle.trim(),
+      if (excludeOutlinePageId != null &&
+          excludeOutlinePageId.trim().isNotEmpty)
+        'excludeOutlinePageId': excludeOutlinePageId.trim(),
       'limit': limit,
       'nowMs': ?nowMs,
     });

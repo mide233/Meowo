@@ -569,6 +569,13 @@ extension _EditorScreenReader on EditorScreenState {
       },
       onOpenDocument: (docId) =>
           unawaited(_openBacklinkDocument(docId, popModal: true)),
+      onOpenOutlineBacklink: (docId, outlinePageId) => unawaited(
+        _openBacklinkDocument(
+          docId,
+          outlinePageId: outlinePageId,
+          popModal: true,
+        ),
+      ),
     );
     if (selected == null || !mounted) return;
     await _navigateToPage(selected);

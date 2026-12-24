@@ -267,9 +267,14 @@ extension _EditorScreenChrome on EditorScreenState {
 
   Future<void> _openBacklinkDocument(
     String docId, {
+    String? outlinePageId,
     bool popModal = false,
   }) => _runGuarded(() async {
-    await widget.workspace.openDocument(docId);
+    if (outlinePageId != null) {
+      await widget.workspace.openOutlinePage(docId, outlinePageId);
+    } else {
+      await widget.workspace.openDocument(docId);
+    }
     if (popModal && mounted) {
       Navigator.of(context, rootNavigator: true).maybePop();
     }
@@ -364,6 +369,9 @@ extension _EditorScreenChrome on EditorScreenState {
                 widget.workspace.openSourceRef(SourceRef(memoId: memoId)),
               ),
               onOpenDocument: (docId) => unawaited(_openBacklinkDocument(docId)),
+              onOpenOutlineBacklink: (docId, outlinePageId) => unawaited(
+                _openBacklinkDocument(docId, outlinePageId: outlinePageId),
+              ),
               onClose: () => _setState(() {
                 _navPanelUserToggled = true;
                 _navPanelOpen = false;

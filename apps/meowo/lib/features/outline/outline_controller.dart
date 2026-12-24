@@ -268,10 +268,6 @@ class OutlineController extends ChangeNotifier {
   bool get readMode => _readMode;
   bool _fullWidth = false;
   bool get fullWidth => _fullWidth;
-  bool _sidebarOpen = true;
-  bool get sidebarOpen => _sidebarOpen;
-  int _inspectorTab = 0;
-  int get inspectorTab => _inspectorTab;
 
   // Sidebar search
   String _sidebarSearchQuery = '';
@@ -301,10 +297,6 @@ class OutlineController extends ChangeNotifier {
     try {
       _readMode = repository.getSetting('outline.readMode') == '1';
       _fullWidth = repository.getSetting('outline.fullWidth') == '1';
-      final sb = repository.getSetting('outline.sidebarOpen');
-      if (sb != null) _sidebarOpen = sb != '0';
-      final tab = int.tryParse(repository.getSetting('outline.inspectorTab') ?? '');
-      if (tab != null && tab >= 0 && tab <= 2) _inspectorTab = tab;
     } catch (_) {}
   }
 
@@ -332,30 +324,6 @@ class OutlineController extends ChangeNotifier {
         repository.setSetting('outline.fullWidth', value ? '1' : '0');
       } catch (_) {}
     }
-    _notify();
-  }
-
-  void setSidebarOpen(bool value) {
-    if (_sidebarOpen == value) return;
-    _sidebarOpen = value;
-    if (!readOnly) {
-      try {
-        repository.setSetting('outline.sidebarOpen', value ? '1' : '0');
-      } catch (_) {}
-    }
-    _notify();
-  }
-
-  void setInspectorTab(int tab) {
-    final clamped = tab.clamp(0, 2);
-    if (_inspectorTab == clamped) return;
-    _inspectorTab = clamped;
-    if (!readOnly) {
-      try {
-        repository.setSetting('outline.inspectorTab', '$clamped');
-      } catch (_) {}
-    }
-    if (clamped == 1) unawaited(refreshBacklinks());
     _notify();
   }
 
@@ -484,6 +452,25 @@ class OutlineController extends ChangeNotifier {
     }
   }
 
+  /// Best-effort reload of page tree and active page after external disk edits
+  /// (e.g. wikilink rewrite on rename). No-op when dirty edits are pending.
+  Future<void> reloadActivePageFromDisk() async {
+    final page = _activePage;
+    if (_disposed || _dirty || page == null) return;
+    final gen = ++_loadGen;
+    try {
+      await _reloadPageList();
+      if (_disposed || _dirty || gen != _loadGen) return;
+      final fresh = await repository.getOutlinePageAsync(documentId, page.id);
+      if (_disposed || _dirty || gen != _loadGen) return;
+      _applyLoadedPage(fresh);
+      unawaited(refreshBacklinks());
+      _notify();
+    } catch (_) {
+      // Best-effort refresh; keep existing in-memory page on failure.
+    }
+  }
+
   Future<void> refreshBacklinks() async {
     final page = _activePage;
     if (page == null) return;
@@ -492,6 +479,7 @@ class OutlineController extends ChangeNotifier {
       final result = await repository.listDocumentBacklinksAsync(
         documentId,
         pageTitle: page.title.isEmpty ? meta.title : page.title,
+        excludeOutlinePageId: page.id,
       );
       if (_disposed || gen != _backlinksGen) return;
       _backlinks = result;
