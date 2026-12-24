@@ -8,6 +8,7 @@
 #include "document_store.h"
 
 #include <cstring>
+#include <fstream>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
@@ -23,11 +24,14 @@ constexpr uint32_t kStrokesPackMagic = 0x3150534Du;  // "MSP1" LE
 constexpr size_t kMaxPackageJsonBytes = 64ull * 1024ull * 1024ull;
 constexpr size_t kMaxStrokesPackBytes = 256ull * 1024ull * 1024ull;
 
-inline void push_le32(std::vector<uint8_t>& out, uint32_t v) {
-  out.push_back(static_cast<uint8_t>(v & 0xFFu));
-  out.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
-  out.push_back(static_cast<uint8_t>((v >> 16) & 0xFFu));
-  out.push_back(static_cast<uint8_t>((v >> 24) & 0xFFu));
+inline void write_le32(std::ostream& out, uint32_t v) {
+  const uint8_t bytes[4] = {
+      static_cast<uint8_t>(v & 0xFFu),
+      static_cast<uint8_t>((v >> 8) & 0xFFu),
+      static_cast<uint8_t>((v >> 16) & 0xFFu),
+      static_cast<uint8_t>((v >> 24) & 0xFFu),
+  };
+  out.write(reinterpret_cast<const char*>(bytes), 4);
 }
 
 inline uint32_t read_le32(const uint8_t* p) {
@@ -78,9 +82,12 @@ PackageExportResult export_document_package(
                     "Export destination cannot target workspace internal files");
   }
   validate_target_for_publish(target_path, overwrite);
+  const fs::path parent =
+      target_path.parent_path().empty() ? fs::path(".") : target_path.parent_path();
 
   // Build document.json + strokes.mpt1 + referenced blob list from a single
-  // consistent read of workspace.sqlite.
+  // consistent read of workspace.sqlite. Strokes are spooled to a temp file
+  // instead of accumulating the entire binary pack in memory.
   json doc_obj;
   std::set<std::string> blob_shas;
   {
@@ -127,10 +134,18 @@ PackageExportResult export_document_package(
     }
   }
 
-  // Pages + layers + elements + binary stroke pack.
-  std::vector<uint8_t> strokes_pack;
-  push_le32(strokes_pack, kStrokesPackMagic);
-  push_le32(strokes_pack, 0);  // placeholder stroke count
+  // Pages + layers + elements + streamed binary stroke pack.
+  const fs::path strokes_temp_path =
+      parent / (target_path.filename().string() + ".sp-" + new_uuidv7());
+  TempPath strokes_guard(strokes_temp_path);
+  std::ofstream strokes_out(
+      strokes_temp_path, std::ios::binary | std::ios::trunc);
+  if (!strokes_out) {
+    throw CoreError("storage_export_failed",
+                    "Unable to create temporary stroke pack for export");
+  }
+  write_le32(strokes_out, kStrokesPackMagic);
+  write_le32(strokes_out, 0);  // placeholder stroke count
   uint32_t stroke_count = 0;
 
   json pages_arr = json::array();
@@ -214,11 +229,17 @@ PackageExportResult export_document_package(
           };
           if (kind == "stroke" && !e_stmt.is_null(5)) {
             const auto [ptr, len] = e_stmt.column_blob_view(5);
-            push_le32(strokes_pack, static_cast<uint32_t>(eid.size()));
-            strokes_pack.insert(strokes_pack.end(), eid.begin(), eid.end());
-            push_le32(strokes_pack, static_cast<uint32_t>(len));
+            write_le32(strokes_out, static_cast<uint32_t>(eid.size()));
+            strokes_out.write(eid.data(),
+                              static_cast<std::streamsize>(eid.size()));
+            write_le32(strokes_out, static_cast<uint32_t>(len));
             if (len > 0) {
-              strokes_pack.insert(strokes_pack.end(), ptr, ptr + len);
+              strokes_out.write(reinterpret_cast<const char*>(ptr),
+                                static_cast<std::streamsize>(len));
+            }
+            if (!strokes_out) {
+              throw CoreError("storage_export_failed",
+                              "Unable to write temporary stroke pack for export");
             }
             ++stroke_count;
           }
@@ -239,11 +260,19 @@ PackageExportResult export_document_package(
     }
   }
 
-  // Patch stroke count header.
-  strokes_pack[4] = static_cast<uint8_t>(stroke_count & 0xFFu);
-  strokes_pack[5] = static_cast<uint8_t>((stroke_count >> 8) & 0xFFu);
-  strokes_pack[6] = static_cast<uint8_t>((stroke_count >> 16) & 0xFFu);
-  strokes_pack[7] = static_cast<uint8_t>((stroke_count >> 24) & 0xFFu);
+  // Patch stroke count header and finish spooling.
+  strokes_out.seekp(4, std::ios::beg);
+  write_le32(strokes_out, stroke_count);
+  strokes_out.flush();
+  if (!strokes_out) {
+    throw CoreError("storage_export_failed",
+                    "Unable to finish temporary stroke pack for export");
+  }
+  strokes_out.close();
+  if (!strokes_out) {
+    throw CoreError("storage_export_failed",
+                    "Unable to close temporary stroke pack for export");
+  }
 
   // Bookmarks.
   json bookmarks_arr = json::array();
@@ -364,8 +393,6 @@ PackageExportResult export_document_package(
   const std::string doc_json_str = json_dump(payload);
 
   // Stream into exclusive temp ZIP file next to target_path.
-  const fs::path parent =
-      target_path.parent_path().empty() ? fs::path(".") : target_path.parent_path();
   const fs::path temp_path =
       parent / (target_path.filename().string() + ".tmp-" + new_uuidv7());
   TempPath guard(temp_path);
@@ -384,8 +411,8 @@ PackageExportResult export_document_package(
 
   record_stat(
       writer.write_string("document.json", doc_json_str, ZipCompression::kDeflate));
-  record_stat(writer.write_bytes("strokes.mpt1", strokes_pack.data(),
-                                 strokes_pack.size(), ZipCompression::kDeflate));
+  record_stat(writer.write_file("strokes.mpt1", strokes_temp_path,
+                                ZipCompression::kDeflate, cancel_check));
 
   for (const auto& rec : blob_records) {
     const std::string entry_name = "blobs/" + rec.sha256;
