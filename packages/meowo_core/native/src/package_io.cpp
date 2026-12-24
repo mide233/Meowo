@@ -160,7 +160,18 @@ PackageExportResult export_document_package(
   write_le32(strokes_out, 0);  // placeholder stroke count
   uint32_t stroke_count = 0;
 
-  json pages_arr = json::array();
+  // Spool page JSON alongside the stroke pack so very large documents are
+  // exported with bounded memory instead of holding every page in RAM.
+  const fs::path pages_spool_path =
+      parent / (target_path.filename().string() + ".pages-" + new_uuidv7());
+  TempPath pages_spool_guard(pages_spool_path);
+  std::ofstream pages_spool(
+      pages_spool_path, std::ios::binary | std::ios::trunc);
+  if (!pages_spool) {
+    throw CoreError("storage_export_failed",
+                    "Unable to create temporary page spool for export");
+  }
+  bool first_page = true;
   {
     const bool has_page_title = pages_has_title_column(db);
     Statement p_stmt(
@@ -268,8 +279,19 @@ PackageExportResult export_document_package(
         layers_arr.push_back(std::move(layer_obj));
       }
       page_obj["layers"] = std::move(layers_arr);
-      pages_arr.push_back(std::move(page_obj));
+      if (!first_page) pages_spool.put(',');
+      first_page = false;
+      pages_spool << json_dump(page_obj);
+      if (!pages_spool) {
+        throw CoreError("storage_export_failed",
+                        "Unable to write temporary page spool for export");
+      }
     }
+  }
+  pages_spool.close();
+  if (!pages_spool) {
+    throw CoreError("storage_export_failed",
+                    "Unable to close temporary page spool for export");
   }
 
   // Patch stroke count header and finish spooling.
@@ -392,17 +414,38 @@ PackageExportResult export_document_package(
     blob_records.push_back(*rec);
   }
 
-  json payload{
-      {"format", "meowo-doc-zip"},
-      {"schemaVersion", kWorkspaceSchemaVNext},
-      {"document", std::move(doc_obj)},
-      {"pages", std::move(pages_arr)},
-      {"bookmarks", std::move(bookmarks_arr)},
-      {"epubAnnotations", std::move(epub_anns_arr)},
-      {"outlinePages", std::move(outline_pages_arr)},
-      {"blobs", std::move(blobs_meta)},
-  };
-  const std::string doc_json_str = json_dump(payload);
+  const fs::path doc_json_path =
+      parent / (target_path.filename().string() + ".doc-" + new_uuidv7());
+  TempPath doc_json_guard(doc_json_path);
+  {
+    std::ofstream doc_out(
+        doc_json_path, std::ios::binary | std::ios::trunc);
+    if (!doc_out) {
+      throw CoreError("storage_export_failed",
+                      "Unable to create temporary document JSON for export");
+    }
+    std::ifstream pages_in(pages_spool_path, std::ios::binary);
+    if (!pages_in) {
+      throw CoreError("storage_export_failed",
+                      "Unable to read temporary page spool for export");
+    }
+    doc_out << "{\"bookmarks\":" << json_dump(bookmarks_arr)
+            << ",\"blobs\":" << json_dump(blobs_meta)
+            << ",\"document\":" << json_dump(doc_obj)
+            << ",\"epubAnnotations\":" << json_dump(epub_anns_arr)
+            << ",\"format\":\"meowo-doc-zip\""
+            << ",\"outlinePages\":" << json_dump(outline_pages_arr)
+            << ",\"pages\":[";
+    if (fs::file_size(pages_spool_path) > 0) {
+      doc_out << pages_in.rdbuf();
+    }
+    doc_out << "],\"schemaVersion\":" << kWorkspaceSchemaVNext << "}";
+    doc_out.flush();
+    if (!doc_out) {
+      throw CoreError("storage_export_failed",
+                      "Unable to write temporary document JSON for export");
+    }
+  }
 
   // Stream into exclusive temp ZIP file next to target_path.
   const fs::path temp_path =
@@ -421,8 +464,8 @@ PackageExportResult export_document_package(
     });
   };
 
-  record_stat(
-      writer.write_string("document.json", doc_json_str, ZipCompression::kDeflate));
+  record_stat(writer.write_file("document.json", doc_json_path,
+                                ZipCompression::kDeflate));
   record_stat(writer.write_file("strokes.mpt1", strokes_temp_path,
                                 ZipCompression::kDeflate, cancel_check));
 
