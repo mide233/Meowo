@@ -59,7 +59,7 @@ class _OutlineHistoryEntry {
 }
 
 /// Find-and-replace hit inside the active Outline page.
-enum OutlineFindField { text, secondaryText, metaName }
+enum OutlineFindField { text, secondaryText, metaName, tableCell }
 
 class OutlineFindMatch {
   const OutlineFindMatch({
@@ -67,12 +67,16 @@ class OutlineFindMatch {
     required this.start,
     required this.end,
     this.field = OutlineFindField.text,
+    this.tableRow = -1,
+    this.tableColumn = -1,
   });
 
   final int blockIndex;
   final int start;
   final int end;
   final OutlineFindField field;
+  final int tableRow;
+  final int tableColumn;
 }
 
 /// Manages one Outline Wiki Notebook (`DocumentKind.outline`):

@@ -959,6 +959,41 @@ final greeting = 'hello';
       ctrl.dispose();
     });
 
+    test('outline find and replace covers table cells', () async {
+      final opened = repo.createDocument(
+        title: 'Table Find',
+        kind: DocumentKind.outline,
+      );
+      final ctrl = OutlineController(
+        repository: repo,
+        meta: opened.document,
+        readOnly: false,
+      );
+      await ctrl.initialize();
+      ctrl.convertBlockKind(0, OutlineBlockKind.table);
+      ctrl.updateTableCell(0, 0, 0, 'Alpha');
+      ctrl.updateTableCell(0, 1, 1, 'alpha beta');
+      ctrl.setFindOpen(true);
+      ctrl.setFindQuery('alpha');
+      expect(
+        ctrl.findMatches
+            .where((m) => m.field == OutlineFindField.tableCell)
+            .length,
+        2,
+      );
+      final first = ctrl.findMatches.firstWhere(
+        (m) => m.field == OutlineFindField.tableCell,
+      );
+      expect(first.tableRow, 0);
+      expect(first.tableColumn, 0);
+      ctrl.replaceActiveMatch('Omega');
+      expect(ctrl.blocks[0].rows[0][0], 'Omega');
+      ctrl.replaceAllMatches('gamma');
+      expect(ctrl.blocks[0].rows[0][0], 'Omega');
+      expect(ctrl.blocks[0].rows[1][1], 'gamma beta');
+      ctrl.dispose();
+    });
+
     test('plain typing skips redundant full-tree notifications and async flush preserves mid-flight edits', () async {
       final opened = repo.createDocument(
         title: 'Perf Wiki',

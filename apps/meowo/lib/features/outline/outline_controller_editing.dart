@@ -6,6 +6,7 @@ extension OutlineControllerEditing on OutlineController {
       OutlineFindField.text => b.text,
       OutlineFindField.secondaryText => b.secondaryText,
       OutlineFindField.metaName => b.metaName,
+      OutlineFindField.tableCell => '',
     };
   }
 
@@ -18,6 +19,7 @@ extension OutlineControllerEditing on OutlineController {
       OutlineFindField.text => b.copyWith(text: value),
       OutlineFindField.secondaryText => b.copyWith(secondaryText: value),
       OutlineFindField.metaName => b.copyWith(metaName: value),
+      OutlineFindField.tableCell => b,
     };
   }
 
@@ -948,6 +950,30 @@ extension OutlineControllerEditing on OutlineController {
     final hits = <OutlineFindMatch>[];
     for (var i = 0; i < _blocks.length; i++) {
       final b = _blocks[i];
+      if (b.kind == OutlineBlockKind.table) {
+        for (var r = 0; r < b.rows.length; r++) {
+          final row = b.rows[r];
+          for (var c = 0; c < row.length; c++) {
+            final hay = row[c].toLowerCase();
+            if (hay.isEmpty) continue;
+            var idx = 0;
+            while ((idx = hay.indexOf(needle, idx)) >= 0) {
+              hits.add(
+                OutlineFindMatch(
+                  blockIndex: i,
+                  start: idx,
+                  end: idx + needle.length,
+                  field: OutlineFindField.tableCell,
+                  tableRow: r,
+                  tableColumn: c,
+                ),
+              );
+              idx += needle.length;
+            }
+          }
+        }
+        continue;
+      }
       for (final field in _outlineFindFieldsForBlock(b)) {
         final hay = _outlineFindFieldText(b, field).toLowerCase();
         if (hay.isEmpty) continue;
@@ -990,11 +1016,39 @@ extension OutlineControllerEditing on OutlineController {
     final m = _findMatches[_findActiveIndex.clamp(0, _findMatches.length - 1)];
     if (m.blockIndex < 0 || m.blockIndex >= _blocks.length) return;
     final b = _blocks[m.blockIndex];
-    final source = _outlineFindFieldText(b, m.field);
-    if (m.start < 0 || m.end < m.start || m.end > source.length) return;
-    _pushUndo(null);
-    final next = '${source.substring(0, m.start)}$replacement${source.substring(m.end)}';
-    _blocks[m.blockIndex] = _outlineFindWithFieldText(b, m.field, next);
+    OutlineBlock updated;
+    if (m.field == OutlineFindField.tableCell) {
+      if (b.kind != OutlineBlockKind.table ||
+          m.tableRow < 0 ||
+          m.tableRow >= b.rows.length ||
+          m.tableColumn < 0 ||
+          m.tableColumn >= b.rows[m.tableRow].length) {
+        return;
+      }
+      final source = b.rows[m.tableRow][m.tableColumn];
+      if (m.start < 0 || m.end < m.start || m.end > source.length) return;
+      _pushUndo(null);
+      final next =
+          '${source.substring(0, m.start)}$replacement${source.substring(m.end)}';
+      final rows = [
+        for (var r = 0; r < b.rows.length; r++)
+          r == m.tableRow
+              ? [
+                  for (var c = 0; c < b.rows[r].length; c++)
+                    c == m.tableColumn ? next : b.rows[r][c],
+                ]
+              : List<String>.of(b.rows[r]),
+      ];
+      updated = b.copyWith(rows: rows);
+      _blocks[m.blockIndex] = updated;
+    } else {
+      final source = _outlineFindFieldText(b, m.field);
+      if (m.start < 0 || m.end < m.start || m.end > source.length) return;
+      _pushUndo(null);
+      final next =
+          '${source.substring(0, m.start)}$replacement${source.substring(m.end)}';
+      _blocks[m.blockIndex] = _outlineFindWithFieldText(b, m.field, next);
+    }
     _bufferVersion++;
     _onBlockContentChanged();
     _recomputeFindMatches();
@@ -1012,15 +1066,34 @@ extension OutlineControllerEditing on OutlineController {
     for (var i = 0; i < _blocks.length; i++) {
       final b = _blocks[i];
       var updated = b;
-      for (final field in _outlineFindFieldsForBlock(b)) {
-        final source = _outlineFindFieldText(b, field);
-        final next = source.replaceAll(re, replacement);
-        if (next != source) {
-          updated = _outlineFindWithFieldText(updated, field, next);
+      var blockChanged = false;
+      if (b.kind == OutlineBlockKind.table) {
+        final rows = <List<String>>[];
+        for (final row in b.rows) {
+          final nextRow = <String>[];
+          for (final cell in row) {
+            final next = cell.replaceAll(re, replacement);
+            if (next != cell) blockChanged = true;
+            nextRow.add(next);
+          }
+          rows.add(nextRow);
+        }
+        if (blockChanged) {
+          updated = b.copyWith(rows: rows);
           changed = true;
         }
+      } else {
+        for (final field in _outlineFindFieldsForBlock(b)) {
+          final source = _outlineFindFieldText(b, field);
+          final next = source.replaceAll(re, replacement);
+          if (next != source) {
+            updated = _outlineFindWithFieldText(updated, field, next);
+            blockChanged = true;
+            changed = true;
+          }
+        }
       }
-      if (changed) _blocks[i] = updated;
+      if (blockChanged) _blocks[i] = updated;
     }
     if (!changed) return;
     _bufferVersion++;
