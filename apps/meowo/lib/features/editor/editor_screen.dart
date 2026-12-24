@@ -1451,7 +1451,6 @@ class EditorScreenState extends State<EditorScreen>
                   controller.setTool(EditorTool.pen);
                 }
               },
-              onPickPageMargins: _pickPageMargins,
             )
           else
             EditorTopBar(
@@ -3850,9 +3849,7 @@ class EditorScreenState extends State<EditorScreen>
   void _fitInfiniteContent() {
     final fitted = _canvasState?.fitInfiniteContent() ?? false;
     if (!fitted && mounted) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(context.l10n.emptyCanvasNotice)));
+      showPlainSnackBar(context, context.l10n.emptyCanvasNotice);
     }
   }
 
@@ -4259,9 +4256,7 @@ class EditorScreenState extends State<EditorScreen>
           _showErrorSnackText(l10n.exportPdfFailed(describeError(l10n, error)));
           return;
         }
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text(l10n.exportCancelled)));
+        showPlainSnackBar(context, l10n.exportCancelled);
         return;
       }
       // Keep the progress dialog up while the Android SAF copy completes so

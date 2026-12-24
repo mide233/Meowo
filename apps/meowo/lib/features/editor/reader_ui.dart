@@ -236,7 +236,6 @@ class ReaderTopChrome extends StatelessWidget {
     this.onSelectReaderLayout,
     this.onToggleEpubReflow,
     this.onScrollAnnotate,
-    this.onPickPageMargins,
     this.onSmartCrop,
     this.navPanelOpen = false,
     this.onToggleNavPanel,
@@ -251,7 +250,6 @@ class ReaderTopChrome extends StatelessWidget {
   final ValueChanged<ReaderLayout>? onSelectReaderLayout;
   final VoidCallback? onToggleEpubReflow;
   final VoidCallback? onScrollAnnotate;
-  final VoidCallback? onPickPageMargins;
   final VoidCallback? onSmartCrop;
   final bool navPanelOpen;
   final VoidCallback? onToggleNavPanel;
@@ -411,13 +409,8 @@ class ReaderTopChrome extends StatelessWidget {
                 iconSize: MeowoIconSize.md,
                 constraints: const BoxConstraints(minWidth: 210, maxWidth: 280),
                 onSelected: (value) {
+                  handleEditorMenuAction(value, actions);
                   switch (value) {
-                    case 'pageText':
-                      actions.onOpenPageText();
-                    case 'overview':
-                      actions.onOpenPagePicker();
-                    case 'bookmarks':
-                      actions.onOpenBookmarks();
                     case 'selectText':
                       if (onSelectText != null) {
                         onSelectText!();
@@ -438,18 +431,8 @@ class ReaderTopChrome extends StatelessWidget {
                       onToggleEpubReflow?.call();
                     case 'scrollAnnotate':
                       onScrollAnnotate?.call();
-                    case 'margins':
-                      onPickPageMargins?.call();
                     case 'smartCrop':
                       onSmartCrop?.call();
-                    case 'markdown':
-                      actions.onExportMarkdown();
-                    case 'copyPageLink':
-                      actions.onCopyPageLink?.call();
-                    case 'clipRegion':
-                      actions.onClipRegionToStudyBoard?.call();
-                    case 'companionPeek':
-                      actions.onPeekCompanionNote?.call();
                     case 'annotate':
                       onExitReadingMode();
                   }

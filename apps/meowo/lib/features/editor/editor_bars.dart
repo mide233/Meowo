@@ -20,6 +20,49 @@ import 'stamp_library.dart';
 import 'text_style_dialog.dart';
 import 'tool_nibs.dart';
 
+/// Dispatches shared [EditorScreenActions] menu item values from editor and
+/// reader top bar overflow menus.
+void handleEditorMenuAction(String value, EditorScreenActions actions) {
+  switch (value) {
+    case 'meowo':
+      actions.onExportMeowo();
+    case 'markdown':
+      actions.onExportMarkdown();
+    case 'copyPageLink':
+      actions.onCopyPageLink?.call();
+    case 'clipRegion':
+      actions.onClipRegionToStudyBoard?.call();
+    case 'companionPeek':
+      actions.onPeekCompanionNote?.call();
+    case 'audioNotes':
+      actions.onToggleAudioNotes?.call();
+    case 'png':
+      actions.onExportPng();
+    case 'pdf':
+      actions.onExportPdf();
+    case 'attachments':
+      actions.onOpenAttachments();
+    case 'pressure':
+      actions.onPickPressureCurve();
+    case 'search':
+      actions.onOpenSearch();
+    case 'outline':
+      actions.onOpenOutline();
+    case 'pageText':
+      actions.onOpenPageText();
+    case 'bookmark':
+      actions.onToggleBookmark();
+    case 'bookmarks':
+      actions.onOpenBookmarks();
+    case 'overview':
+      actions.onOpenPagePicker();
+    case 'readingMode':
+      actions.onEnterReadingMode();
+    case 'margins':
+      actions.onPickPageMargins?.call();
+  }
+}
+
 /// Shared top bar height used by both Note/Annotate [EditorTopBar] and Book
 /// [ReaderTopChrome] so switching tabs or modes never shifts the top chrome.
 const double kMeowoWorkspaceTopBarHeight = MeowoControl.topBarHeight;
@@ -232,46 +275,11 @@ class EditorTopBar extends StatelessWidget {
   final bool animateTrailing;
 
   Future<void> _exportSelected(BuildContext context, String value) async {
-    switch (value) {
-      case 'meowo':
-        actions.onExportMeowo();
-      case 'markdown':
-        actions.onExportMarkdown();
-      case 'copyPageLink':
-        actions.onCopyPageLink?.call();
-      case 'clipRegion':
-        actions.onClipRegionToStudyBoard?.call();
-      case 'companionPeek':
-        actions.onPeekCompanionNote?.call();
-      case 'audioNotes':
-        actions.onToggleAudioNotes?.call();
-      case 'png':
-        actions.onExportPng();
-      case 'pdf':
-        actions.onExportPdf();
-      case 'attachments':
-        actions.onOpenAttachments();
-      case 'pressure':
-        actions.onPickPressureCurve();
-      case 'search':
-        actions.onOpenSearch();
-      case 'outline':
-        actions.onOpenOutline();
-      case 'pageText':
-        actions.onOpenPageText();
-      case 'bookmark':
-        actions.onToggleBookmark();
-      case 'bookmarks':
-        actions.onOpenBookmarks();
-      case 'overview':
-        actions.onOpenPagePicker();
-      case 'readingMode':
-        actions.onEnterReadingMode();
-      case 'margins':
-        actions.onPickPageMargins?.call();
-      case 'focus':
-        onToggleFocus?.call();
+    if (value == 'focus') {
+      onToggleFocus?.call();
+      return;
     }
+    handleEditorMenuAction(value, actions);
   }
 
   @override
