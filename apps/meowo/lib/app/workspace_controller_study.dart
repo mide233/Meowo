@@ -627,7 +627,8 @@ extension _WorkspaceControllerStudy on WorkspaceController {
     if (ref.hasDocument) {
       try {
         // Do not silently revive or open soft-deleted (trashed) documents.
-        final trashed = repository.listDocuments(trash: true);
+        final trashed = await repository.listDocumentsAsync(trash: true);
+        if (_disposed) return false;
         if (trashed.any((d) => d.id == ref.documentId)) {
           return false;
         }

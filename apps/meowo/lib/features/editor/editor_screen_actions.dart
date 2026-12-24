@@ -153,14 +153,16 @@ extension _EditorScreenActions on EditorScreenState {
 
   Future<void> _insertAttachment({bool propagateErrors = false}) async {
     Future<void> run() async {
-      final picked = await pickFileForImport();
-      if (picked == null || !mounted) return;
+      PickedFile? picked;
       try {
+        picked = await pickFileForImport();
+        if (picked == null || !mounted) return;
+        final file = picked;
         final asset = await controller.addAssetFromFile(
-          picked.path,
+          file.path,
           kind: 'attachment',
-          name: picked.name,
-          mime: picked.mime,
+          name: file.name,
+          mime: file.mime,
         );
         if (asset == null || !mounted || controller.isDisposed) return;
         controller.addAttachmentElement(
@@ -169,7 +171,8 @@ extension _EditorScreenActions on EditorScreenState {
           infinite: controller.kind == DocumentKind.infinite,
         );
       } finally {
-        await discardPickedFile(picked);
+        final file = picked;
+        if (file != null) await discardPickedFile(file);
       }
     }
 
