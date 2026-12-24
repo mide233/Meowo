@@ -666,6 +666,83 @@ TEST(StorageVNext, SyncEnginePacksAndAppliesBookmarksProgressAnnotationsListsSet
   EXPECT_EQ(setting["value"], "18");
 }
 
+TEST(StorageVNext, SyncEngineRejectsCrossDocumentPagesAndRegistersRemoteBlobs) {
+  TempDir dir_a;
+  TempDir dir_b;
+  Core dev_a(dir_a.path);
+  Core dev_b(dir_b.path);
+
+  const json doc_a = dev_a.call({{"op", "create_document"},
+                                 {"title", "Owner A"},
+                                 {"kind", "paged"}});
+  const json doc_b = dev_a.call({{"op", "create_document"},
+                                 {"title", "Owner B"},
+                                 {"kind", "paged"}});
+  const std::string doc_a_id = doc_a["document"]["id"];
+  const std::string doc_b_id = doc_b["document"]["id"];
+  const std::string page_a_id = doc_a["pages"][0]["id"];
+  const std::string layer_a_id =
+      dev_a.call({{"op", "get_page"},
+                  {"documentId", doc_a_id},
+                  {"pageId", page_a_id}})["layers"][0]["id"];
+
+  const fs::path img = dir_a.path / "remote.png";
+  write_binary_file(img, png_top_red_bottom_blue());
+  const std::string sha = dev_a.call({{"op", "add_asset_file"},
+                                      {"documentId", doc_a_id},
+                                      {"sourcePath", img.string()},
+                                      {"name", "remote.png"},
+                                      {"mime", "image/png"}})["id"];
+  const json image_data{
+      {"id", "remote-image"},
+      {"type", "image"},
+      {"x", 12.0},
+      {"y", 18.0},
+      {"w", 120.0},
+      {"h", 90.0},
+      {"assetId", sha}};
+  const json image_element{
+      {"id", "remote-image"},
+      {"layerId", layer_a_id},
+      {"index", 0},
+      {"data", image_data}};
+  dev_a.call({{"op", "save_document"},
+              {"documentId", doc_a_id},
+              {"upsertElements", json::array({image_element})}});
+
+  const json delta =
+      dev_a.call({{"op", "sync_pack_delta"}, {"sinceLocalSeq", 0}});
+  dev_b.call({{"op", "sync_apply_delta"}, {"delta", delta}});
+
+  const json page =
+      dev_b.call({{"op", "get_page"}, {"documentId", doc_a_id}, {"pageId", page_a_id}});
+  ASSERT_EQ(page["layers"][0]["elements"].size(), 1u);
+  const json assets = dev_b.call({{"op", "list_assets"}, {"documentId", doc_a_id}});
+  bool found_remote_asset = false;
+  for (const auto& item : assets["assets"]) {
+    if (item.value("id", "") == sha) {
+      found_remote_asset = true;
+    }
+  }
+  EXPECT_TRUE(found_remote_asset);
+
+  // A later remote delta tries to move Owner A's page under Owner B by ID.
+  json forged = delta;
+  auto& pages = forged["pages"];
+  for (auto& p : pages) {
+    if (p.value("id", "") == page_a_id) {
+      p["documentId"] = doc_b_id;
+      p["hlc"] = "zzzzzzzzzzzzzzzzzzzzzzzzzz";
+      p["updatedAt"] = int64_t{9000000000000};
+    }
+  }
+  const json applied = dev_b.call({{"op", "sync_apply_delta"}, {"delta", forged}});
+  EXPECT_GE(applied["skippedStale"].get<int>(), 1);
+  const json still_owned =
+      dev_b.call({{"op", "get_page"}, {"documentId", doc_a_id}, {"pageId", page_a_id}});
+  EXPECT_EQ(still_owned["id"], page_a_id);
+}
+
 TEST(StorageVNextTest, AudioNoteBlobsProtectedFromGcAndDeleteAsset) {
   TempDir dir;
   Core core(dir.path);
