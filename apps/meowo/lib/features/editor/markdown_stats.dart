@@ -14,6 +14,8 @@ class MarkdownHeadingEntry {
   final int offset;
 }
 
+final RegExp _markdownHeadingRe = RegExp(r'^(#{1,3})\s+(.+?)\s*#*$');
+
 /// Live CJK-aware word, character, reading-time, and heading statistics for
 /// Markdown notes and memos.
 class MarkdownStats {
@@ -71,7 +73,7 @@ MarkdownStats computeMarkdownStats(String markdown) {
         fenceChar = '';
       }
     } else if (!inFence) {
-      final match = RegExp(r'^(#{1,3})\s+(.+?)\s*#*$').firstMatch(trimmed);
+      final match = _markdownHeadingRe.firstMatch(trimmed);
       if (match != null) {
         final level = match.group(1)!.length;
         final title = match.group(2)!.trim();

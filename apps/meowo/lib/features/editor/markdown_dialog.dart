@@ -49,6 +49,15 @@ class _MarkdownEditorDialogState extends State<_MarkdownEditorDialog> {
   final FocusNode _editorFocus = FocusNode();
   bool _showPreviewOnly = false;
   bool _showMathBar = false;
+  String? _statsSource;
+  MarkdownStats? _cachedStats;
+
+  MarkdownStats _currentStats() {
+    final text = _controller.text;
+    if (_cachedStats != null && _statsSource == text) return _cachedStats!;
+    _statsSource = text;
+    return _cachedStats = computeMarkdownStats(text);
+  }
 
   @override
   void dispose() {
@@ -157,7 +166,7 @@ class _MarkdownEditorDialogState extends State<_MarkdownEditorDialog> {
     final availableHeight = media.height - viewInsets.bottom - 160;
     final dialogHeight = availableHeight.clamp(200.0, 560.0);
 
-    final stats = computeMarkdownStats(_controller.text);
+    final stats = _currentStats();
     final source = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
