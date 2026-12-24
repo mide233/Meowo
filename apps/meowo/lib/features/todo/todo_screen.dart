@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../../app/workspace_controller.dart';
 import '../../core/models.dart';
 import '../../l10n/count_text.dart';
+import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
 import '../../ui/anchored_menu.dart';
 import '../../ui/controls.dart';
@@ -466,130 +467,10 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     FocusManager.instance.primaryFocus?.unfocus();
     await showMeowoListSheet<void>(
       context: context,
-      builder: (sheetContext, scrollController) => ListenableBuilder(
-        listenable: todo,
-        builder: (context, _) {
-          final l10n = context.l10n;
-          final scheme = Theme.of(context).colorScheme;
-          final suggestions = todo.myDaySuggestions();
-          return Column(
-            key: const ValueKey('todo-suggestions-sheet'),
-            children: [
-              ConstrainedBox(
-                constraints: const BoxConstraints(
-                  minHeight: MeowoControl.inspectorHeaderHeight,
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 0, 8, 0),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.lightbulb_outline_rounded,
-                        size: MeowoIconSize.md,
-                        color: scheme.primary,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          l10n.todoSuggestions,
-                          style: Theme.of(context).textTheme.titleMedium
-                              ?.copyWith(fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: l10n.close,
-                        constraints: MeowoControl.toolbarIconConstraints,
-                        icon: const Icon(Icons.close, size: MeowoIconSize.md),
-                        onPressed: () => Navigator.of(sheetContext).pop(),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              Divider(height: 1, color: MeowoSurface.dividerColor(scheme)),
-              Expanded(
-                child: suggestions.isEmpty
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.wb_sunny_outlined,
-                                size: 42,
-                                color: scheme.outline,
-                              ),
-                              const SizedBox(height: 10),
-                              Text(
-                                l10n.todoSuggestionsEmpty,
-                                style: Theme.of(context).textTheme.bodyMedium
-                                    ?.copyWith(color: scheme.onSurfaceVariant),
-                              ),
-                            ],
-                          ),
-                        ),
-                      )
-                    : ListView.separated(
-                        controller: scrollController,
-                        padding: const EdgeInsets.fromLTRB(14, 10, 14, 20),
-                        itemCount: suggestions.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 6),
-                        itemBuilder: (context, index) {
-                          final item = suggestions[index];
-                          return Material(
-                            key: ValueKey('todo-suggestion-${item.id}'),
-                            color: MeowoSurface.cardColor(scheme),
-                            borderRadius: BorderRadius.circular(MeowoRadius.md),
-                            child: Container(
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(
-                                  MeowoRadius.md,
-                                ),
-                                border: MeowoSurface.hairlineBorder(context),
-                              ),
-                              child: ListTile(
-                                dense: true,
-                                leading: Icon(
-                                  item.important
-                                      ? Icons.star_rounded
-                                      : Icons.radio_button_unchecked,
-                                  size: 18,
-                                  color: item.important
-                                      ? scheme.primary
-                                      : scheme.outline,
-                                ),
-                                title: Text(
-                                  item.title,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                subtitle: item.dueDate != null
-                                    ? Text(item.dueDate!)
-                                    : null,
-                                trailing: IconButton.filledTonal(
-                                  key: ValueKey(
-                                    'todo-suggestion-add-${item.id}',
-                                  ),
-                                  tooltip: l10n.todoAddToMyDay,
-                                  visualDensity: VisualDensity.compact,
-                                  onPressed: () {
-                                    unawaited(HapticFeedback.selectionClick());
-                                    unawaited(
-                                      _guard(() => todo.toggleMyDay(item)),
-                                    );
-                                  },
-                                  icon: const Icon(Icons.add, size: 18),
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-              ),
-            ],
-          );
-        },
+      builder: (sheetContext, scrollController) => _MyDaySuggestionsSheet(
+        todo: todo,
+        scrollController: scrollController,
+        onAdd: (item) => _guard(() => todo.toggleMyDay(item)),
       ),
     );
   }
@@ -1282,6 +1163,197 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
           },
         );
       },
+    );
+  }
+}
+
+class _MyDaySuggestionsSheet extends StatefulWidget {
+  const _MyDaySuggestionsSheet({
+    required this.todo,
+    required this.scrollController,
+    required this.onAdd,
+  });
+
+  final TodoController todo;
+  final ScrollController? scrollController;
+  final Future<void> Function(TodoItemModel item) onAdd;
+
+  @override
+  State<_MyDaySuggestionsSheet> createState() => _MyDaySuggestionsSheetState();
+}
+
+class _MyDaySuggestionsSheetState extends State<_MyDaySuggestionsSheet> {
+  List<TodoItemModel>? _suggestions;
+  Object? _error;
+  int _loadGeneration = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.todo.addListener(_load);
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _MyDaySuggestionsSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.todo != widget.todo) {
+      oldWidget.todo.removeListener(_load);
+      widget.todo.addListener(_load);
+      _load();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.todo.removeListener(_load);
+    super.dispose();
+  }
+
+  void _load() {
+    final generation = ++_loadGeneration;
+    widget.todo.myDaySuggestionsAsync().then((items) {
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        _suggestions = items;
+        _error = null;
+      });
+    }).catchError((Object error) {
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() => _error = error);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final suggestions = _suggestions;
+    Widget body;
+    if (suggestions == null) {
+      body = Center(
+        child: _error == null
+            ? const CircularProgressIndicator()
+            : Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(
+                  describeError(l10n, _error!),
+                  textAlign: TextAlign.center,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+                ),
+              ),
+      );
+    } else if (suggestions.isEmpty) {
+      body = Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.wb_sunny_outlined,
+                size: 42,
+                color: scheme.outline,
+              ),
+              const SizedBox(height: 10),
+              Text(
+                l10n.todoSuggestionsEmpty,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+              ),
+            ],
+          ),
+        ),
+      );
+    } else {
+      body = ListView.separated(
+        controller: widget.scrollController,
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 20),
+        itemCount: suggestions.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 6),
+        itemBuilder: (context, index) {
+          final item = suggestions[index];
+          return Material(
+            key: ValueKey('todo-suggestion-${item.id}'),
+            color: MeowoSurface.cardColor(scheme),
+            borderRadius: BorderRadius.circular(MeowoRadius.md),
+            child: Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(MeowoRadius.md),
+                border: MeowoSurface.hairlineBorder(context),
+              ),
+              child: ListTile(
+                dense: true,
+                leading: Icon(
+                  item.important
+                      ? Icons.star_rounded
+                      : Icons.radio_button_unchecked,
+                  size: 18,
+                  color: item.important ? scheme.primary : scheme.outline,
+                ),
+                title: Text(
+                  item.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: item.dueDate != null ? Text(item.dueDate!) : null,
+                trailing: IconButton.filledTonal(
+                  key: ValueKey('todo-suggestion-add-${item.id}'),
+                  tooltip: l10n.todoAddToMyDay,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () {
+                    unawaited(HapticFeedback.selectionClick());
+                    unawaited(widget.onAdd(item));
+                  },
+                  icon: const Icon(Icons.add, size: 18),
+                ),
+              ),
+            ),
+          );
+        },
+      );
+    }
+    return Column(
+      key: const ValueKey('todo-suggestions-sheet'),
+      children: [
+        ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight: MeowoControl.inspectorHeaderHeight,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 0, 8, 0),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.lightbulb_outline_rounded,
+                  size: MeowoIconSize.md,
+                  color: scheme.primary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    l10n.todoSuggestions,
+                    style: Theme.of(
+                      context,
+                    ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                ),
+                IconButton(
+                  tooltip: l10n.close,
+                  constraints: MeowoControl.toolbarIconConstraints,
+                  icon: const Icon(Icons.close, size: MeowoIconSize.md),
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
+              ],
+            ),
+          ),
+        ),
+        Divider(height: 1, color: MeowoSurface.dividerColor(scheme)),
+        Expanded(child: body),
+      ],
     );
   }
 }

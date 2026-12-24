@@ -35,6 +35,21 @@ class SyncCatalogRepository extends MeowoRepository {
 
   @override
   Future<List<FolderInfo>> listFoldersAsync() async => super.listFolders();
+
+  @override
+  Future<TodoListResult> listTodoItemsAsync({
+    TodoSmartFilter filter = TodoSmartFilter.all,
+    String? listId,
+    String? today,
+    String? query,
+    bool includeCompleted = true,
+  }) async => super.listTodoItems(
+    filter: filter,
+    listId: listId,
+    today: today,
+    query: query,
+    includeCompleted: includeCompleted,
+  );
 }
 
 class TestHarness {

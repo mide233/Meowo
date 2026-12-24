@@ -337,15 +337,12 @@ class TodoController extends ChangeNotifier {
 
   /// Returns incomplete tasks not currently scheduled in My Day, prioritizing
   /// overdue and starred tasks for the My Day Suggestions adaptive sheet.
-  List<TodoItemModel> myDaySuggestions() {
-    final currentDay = today;
-    final allIncomplete = repository.listTodoItems(
-      filter: TodoSmartFilter.all,
-      today: currentDay,
-      includeCompleted: false,
-    );
+  List<TodoItemModel> _filterMyDaySuggestions(
+    Iterable<TodoItemModel> allIncomplete,
+    String currentDay,
+  ) {
     final candidates = [
-      for (final item in allIncomplete.items)
+      for (final item in allIncomplete)
         if (!item.isInMyDay(currentDay) &&
             !(item.dueDate != null && item.dueDate!.compareTo(currentDay) <= 0))
           item,
@@ -355,6 +352,27 @@ class TodoController extends ChangeNotifier {
       return b.createdAt.compareTo(a.createdAt);
     });
     return candidates.take(25).toList(growable: false);
+  }
+
+  List<TodoItemModel> myDaySuggestions() {
+    final currentDay = today;
+    final allIncomplete = repository.listTodoItems(
+      filter: TodoSmartFilter.all,
+      today: currentDay,
+      includeCompleted: false,
+    );
+    return _filterMyDaySuggestions(allIncomplete.items, currentDay);
+  }
+
+  Future<List<TodoItemModel>> myDaySuggestionsAsync() async {
+    final currentDay = today;
+    final allIncomplete = await repository.listTodoItemsAsync(
+      filter: TodoSmartFilter.all,
+      today: currentDay,
+      includeCompleted: false,
+    );
+    if (_disposed) return const [];
+    return _filterMyDaySuggestions(allIncomplete.items, currentDay);
   }
 
   TodoItemModel toggleImportant(TodoItemModel item) {
