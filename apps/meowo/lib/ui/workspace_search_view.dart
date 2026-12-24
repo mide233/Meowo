@@ -226,8 +226,22 @@ class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
                     : pageCountText(l10n, doc.pageCount),
                 onTap: () {
                   unawaited(HapticFeedback.selectionClick());
+                  final messenger = ScaffoldMessenger.maybeOf(context);
+                  final l10n = context.l10n;
                   widget.onDismissSearch();
-                  unawaited(widget.workspace.openDocument(doc.id));
+                  unawaited(
+                    widget.workspace.openDocument(doc.id).catchError((Object error) {
+                      if (messenger != null && messenger.mounted) {
+                        messenger
+                          ..hideCurrentSnackBar()
+                          ..showSnackBar(
+                            SnackBar(
+                              content: Text(describeError(l10n, error)),
+                            ),
+                          );
+                      }
+                    }),
+                  );
                 },
               ),
             const SizedBox(height: 12),

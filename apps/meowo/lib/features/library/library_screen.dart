@@ -159,6 +159,15 @@ class LibraryScreenState extends State<LibraryScreen> {
       oldWidget.openLocationsSignal?.removeListener(_onExternalOpenLocations);
       widget.openLocationsSignal?.addListener(_onExternalOpenLocations);
     }
+    if (!oldWidget.showPortraitChrome && widget.showPortraitChrome) {
+      final query = workspace.query;
+      if (_search.text != query) {
+        _search.value = TextEditingValue(
+          text: query,
+          selection: TextSelection.collapsed(offset: query.length),
+        );
+      }
+    }
     if (oldWidget.workspace.repository != workspace.repository) {
       _lastWorkspaceEpoch = workspace.workspaceEpoch;
       final oldCache = _coverCache;

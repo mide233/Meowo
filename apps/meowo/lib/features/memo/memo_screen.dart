@@ -124,6 +124,15 @@ class MemoScreenState extends State<MemoScreen> {
   @override
   void didUpdateWidget(covariant MemoScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!oldWidget.showPortraitChrome && widget.showPortraitChrome) {
+      final query = memoController.query;
+      if (_search.text != query) {
+        _search.value = TextEditingValue(
+          text: query,
+          selection: TextSelection.collapsed(offset: query.length),
+        );
+      }
+    }
     if (oldWidget.workspace != widget.workspace) {
       oldWidget.workspace.memoController.removeListener(
         _onMemoControllerChanged,
@@ -779,13 +788,15 @@ class MemoScreenState extends State<MemoScreen> {
       onChanged: (value) {
         _searchDebounce?.cancel();
         _searchDebounce = Timer(const Duration(milliseconds: 180), () {
-          if (mounted) unawaited(memoController.setQueryAsync(value));
+          if (mounted) {
+            unawaited(_guard(() => memoController.setQueryAsync(value)));
+          }
         });
       },
       onClear: () {
         _searchDebounce?.cancel();
         _search.clear();
-        unawaited(memoController.setQueryAsync(''));
+        unawaited(_guard(() => memoController.setQueryAsync('')));
       },
     );
   }
@@ -1372,7 +1383,9 @@ class MemoScreenState extends State<MemoScreen> {
                           key: const ValueKey('memo-load-earlier'),
                           onPressed: memoController.loadingMore
                               ? null
-                              : () => unawaited(memoController.loadMoreOlder()),
+                              : () => unawaited(
+                                  _guard(() => memoController.loadMoreOlder()),
+                                ),
                           icon: memoController.loadingMore
                               ? const SizedBox(
                                   width: 14,

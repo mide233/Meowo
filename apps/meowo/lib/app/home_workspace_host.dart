@@ -290,6 +290,8 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
       _isUserDrag = false;
       _upwardDeadzoneAccum = 0.0;
       _ignoreActiveScroll = false;
+    } else if (!widget.wide && oldWidget.wide) {
+      _syncSharedSearchFromSection(widget.workspace.homeSection);
     }
   }
 

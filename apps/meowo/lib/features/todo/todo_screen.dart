@@ -257,6 +257,15 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
       oldWidget.openListsSignal?.removeListener(_onExternalOpenLists);
       widget.openListsSignal?.addListener(_onExternalOpenLists);
     }
+    if (!oldWidget.showPortraitChrome && widget.showPortraitChrome) {
+      final query = todo.query;
+      if (_search.text != query) {
+        _search.value = TextEditingValue(
+          text: query,
+          selection: TextSelection.collapsed(offset: query.length),
+        );
+      }
+    }
       if (oldWidget.workspace != widget.workspace) {
       oldWidget.workspace.todoController.removeListener(_onTodoControllerChanged);
       oldWidget.workspace.removeListener(_onWorkspaceChanged);
@@ -563,13 +572,15 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
       onChanged: (value) {
         _searchDebounce?.cancel();
         _searchDebounce = Timer(const Duration(milliseconds: 180), () {
-          if (mounted) unawaited(todo.setQueryAsync(value));
+          if (mounted) {
+            unawaited(_guard(() => todo.setQueryAsync(value)));
+          }
         });
       },
       onClear: () {
         _searchDebounce?.cancel();
         _search.clear();
-        unawaited(todo.setQueryAsync(''));
+        unawaited(_guard(() => todo.setQueryAsync('')));
       },
     );
   }
