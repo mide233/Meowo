@@ -3,6 +3,7 @@
 #include "common/error.h"
 #include "common/sha256.h"
 #include "common/sync_clock.h"
+#include "memo_tags.h"
 #include "workspace.h"
 
 #include <algorithm>
@@ -384,6 +385,30 @@ json pack_sync_delta(Database& db, const SyncMetaState& sync,
     }
   }
 
+  json memo_attachments = json::array();
+  {
+    Statement s(
+        db,
+        "SELECT a.memo_id, a.slot, a.sort_order, a.blob_sha256, a.name, "
+        "a.mime, a.size, a.is_image FROM memo_attachments a "
+        "JOIN memos m ON m.id = a.memo_id WHERE m.local_seq > ? "
+        "ORDER BY m.local_seq ASC, a.memo_id ASC, a.slot ASC, "
+        "a.sort_order ASC, a.id ASC;");
+    s.bind_int64(1, since_local_seq);
+    while (s.step_row()) {
+      memo_attachments.push_back(json{
+          {"memoId", s.column_text(0)},
+          {"slot", s.column_text(1)},
+          {"sortOrder", s.column_int64(2)},
+          {"blobSha256", s.column_text(3)},
+          {"name", s.column_text(4)},
+          {"mime", s.column_text(5)},
+          {"size", s.column_int64(6)},
+          {"isImage", s.column_int(7) != 0},
+      });
+    }
+  }
+
   json todo_items = json::array();
   {
     Statement s(
@@ -583,6 +608,7 @@ json pack_sync_delta(Database& db, const SyncMetaState& sync,
       {"layers", std::move(layers)},
       {"elements", std::move(elements)},
       {"memos", std::move(memos)},
+      {"memoAttachments", std::move(memo_attachments)},
       {"todoLists", std::move(todo_lists)},
       {"todoItems", std::move(todo_items)},
       {"bookmarks", std::move(bookmarks)},
@@ -664,6 +690,84 @@ void ensure_remote_blobs_in_outline(Database& db,
         i += 63;
       }
     }
+  }
+}
+
+struct MemoAttachmentRow {
+  std::string slot;
+  int64_t sort_order = 0;
+  std::string sha256;
+  std::string name;
+  std::string mime;
+  int64_t size = 0;
+  bool is_image = false;
+};
+
+bool is_lower_hex_sha256(const std::string& value) {
+  if (value.size() != 64) return false;
+  for (char c : value) {
+    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+  }
+  return true;
+}
+
+bool json_flag_value(const json& obj, const char* key) {
+  if (!obj.is_object() || !obj.contains(key)) return false;
+  const auto& v = obj[key];
+  if (v.is_boolean()) return v.get<bool>();
+  if (v.is_number_integer()) return v.get<int64_t>() != 0;
+  return false;
+}
+
+std::vector<MemoAttachmentRow> load_memo_attachments_tx(
+    Database& db, const std::string& memo_id) {
+  std::vector<MemoAttachmentRow> rows;
+  Statement stmt(db,
+                 "SELECT slot, sort_order, blob_sha256, name, mime, size, "
+                 "is_image FROM memo_attachments WHERE memo_id = ? "
+                 "ORDER BY CASE WHEN slot = 'basic' THEN 0 ELSE 1 END, "
+                 "sort_order ASC, id ASC;");
+  stmt.bind_text_static(1, memo_id);
+  while (stmt.step_row()) {
+    rows.push_back(MemoAttachmentRow{
+        stmt.column_text(0), stmt.column_int64(1), stmt.column_text(2),
+        stmt.column_text(3), stmt.column_text(4), stmt.column_int64(5),
+        stmt.column_int(6) != 0});
+  }
+  return rows;
+}
+
+void replace_memo_attachments_tx(Database& db, const std::string& memo_id,
+                                 const std::vector<MemoAttachmentRow>& rows) {
+  Statement del(db, "DELETE FROM memo_attachments WHERE memo_id = ?;");
+  del.bind_text_static(1, memo_id);
+  del.step_done();
+  if (rows.empty()) return;
+  Statement chk(db, "SELECT 1 FROM blobs WHERE sha256 = ? LIMIT 1;");
+  Statement ins(
+      db,
+      "INSERT INTO memo_attachments(id, memo_id, slot, sort_order, "
+      "blob_sha256, name, mime, size, is_image) "
+      "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?);");
+  for (const auto& a : rows) {
+    chk.reset();
+    chk.bind_text_static(1, a.sha256);
+    if (!chk.step_row()) {
+      throw CoreError("asset_not_found",
+                      "Memo references missing blob: " + a.sha256);
+    }
+    const std::string row_id = new_uuidv7();
+    ins.reset();
+    ins.bind_text_static(1, row_id);
+    ins.bind_text_static(2, memo_id);
+    ins.bind_text_static(3, a.slot);
+    ins.bind_int64(4, a.sort_order);
+    ins.bind_text_static(5, a.sha256);
+    ins.bind_text_static(6, a.name);
+    ins.bind_text_static(7, a.mime);
+    ins.bind_int64(8, a.size);
+    ins.bind_int(9, a.is_image ? 1 : 0);
+    ins.step_done();
   }
 }
 
@@ -1175,6 +1279,37 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
 
   // 6. Memos (with automatic Conflict Copy on concurrent offline edits!)
   if (delta.contains("memos") && delta["memos"].is_array()) {
+    const bool has_attachment_delta =
+        delta.contains("memoAttachments") &&
+        delta["memoAttachments"].is_array();
+    std::unordered_map<std::string, std::vector<MemoAttachmentRow>>
+        remote_attachments;
+    if (has_attachment_delta) {
+      for (const auto& a : delta["memoAttachments"]) {
+        if (!a.is_object()) {
+          throw CoreError("bad_request",
+                          "Memo attachment in sync delta must be an object");
+        }
+        const std::string memo_id = a.value("memoId", "");
+        const std::string slot = a.value("slot", "");
+        const std::string sha = a.value("blobSha256", "");
+        if (memo_id.empty() || (slot != "basic" && slot != "detail") ||
+            !is_lower_hex_sha256(sha)) {
+          throw CoreError("bad_request",
+                          "Invalid memo attachment in sync delta");
+        }
+        remote_attachments[memo_id].push_back(MemoAttachmentRow{
+            slot,
+            a.value("sortOrder", int64_t{0}),
+            sha,
+            a.value("name", "attachment"),
+            a.value("mime", "application/octet-stream"),
+            std::max<int64_t>(0, a.value("size", int64_t{0})),
+            json_flag_value(a, "isImage"),
+        });
+      }
+    }
+
     Statement sel(
         db,
         "SELECT hlc, local_seq, basic_markdown, detail_markdown "
@@ -1225,6 +1360,23 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         }
       }
 
+      const auto remote_it = remote_attachments.find(id);
+      const std::vector<MemoAttachmentRow> remote_rows =
+          remote_it == remote_attachments.end()
+              ? std::vector<MemoAttachmentRow>{}
+              : remote_it->second;
+      ensure_remote_blobs_in_outline(db, rbasic, std::nullopt);
+      ensure_remote_blobs_in_outline(db, rdetail, std::nullopt);
+      for (const auto& a : remote_rows) {
+        ensure_remote_blob_placeholder(
+            db, a.sha256, a.is_image ? "image" : "attachment", a.mime, a.size);
+      }
+
+      std::vector<MemoAttachmentRow> local_loser_attachments;
+      if (has_conflict && remote_wins && has_attachment_delta) {
+        local_loser_attachments = load_memo_attachments_tx(db, id);
+      }
+
       if (remote_wins) {
         ups.reset();
         ups.bind_text_static(1, id);
@@ -1247,6 +1399,10 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         else
           ups.bind_null(10);
         ups.step_done();
+        if (has_attachment_delta) {
+          replace_memo_attachments_tx(db, id, remote_rows);
+        }
+        sync_memo_tags_for_memo(db, id, rbasic, rdetail);
         ++stats.applied_rows;
       }
 
@@ -1268,6 +1424,13 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         cins.bind_text_static(6, cstamp.hlc);
         cins.bind_int64(7, cstamp.local_seq);
         cins.step_done();
+        if (has_attachment_delta) {
+          replace_memo_attachments_tx(
+              db, cid,
+              remote_wins ? local_loser_attachments : remote_rows);
+        }
+        sync_memo_tags_for_memo(db, cid, "[Conflict Copy] " + loser_basic,
+                                loser_detail);
         ++stats.conflict_copies;
       }
     }

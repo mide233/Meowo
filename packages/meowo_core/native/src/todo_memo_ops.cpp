@@ -4,6 +4,7 @@
 #include "common/sha256.h"
 #include "common/sync_clock.h"
 #include "document_store.h"
+#include "memo_tags.h"
 
 #include <algorithm>
 #include <cctype>
@@ -804,6 +805,32 @@ std::string combine_memo_markdown(const std::string& basic,
 }
 
 }  // namespace
+
+void sync_memo_tags_for_memo(Database& db, const std::string& memo_id,
+                             const std::string& basic_md,
+                             const std::string& detail_md) {
+  sync_memo_tags_tx(db, memo_id, basic_md, detail_md);
+}
+
+void rebuild_all_memo_tags(Database& db) {
+  db.exec("DELETE FROM memo_tags;");
+  Statement sel(db,
+                "SELECT id, basic_markdown, detail_markdown FROM memos;");
+  Statement ins(db,
+                "INSERT OR IGNORE INTO memo_tags(memo_id, tag) VALUES(?, ?);");
+  while (sel.step_row()) {
+    const std::string memo_id = sel.column_text(0);
+    const std::string basic = sel.column_text(1);
+    const std::string detail = sel.column_text(2);
+    const auto tags = extract_memo_tags(basic, detail);
+    for (const auto& tag : tags) {
+      ins.reset();
+      ins.bind_text(1, memo_id);
+      ins.bind_text(2, tag);
+      ins.step_done();
+    }
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Todo Lists

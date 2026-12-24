@@ -11,9 +11,11 @@
 #include <sqlite3.h>
 
 #include <cstring>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -743,6 +745,132 @@ TEST(StorageVNext, SyncEngineRejectsCrossDocumentPagesAndRegistersRemoteBlobs) {
   EXPECT_EQ(still_owned["id"], page_a_id);
 }
 
+TEST(StorageVNext, SyncEnginePacksMemoAttachmentsAndTags) {
+  TempDir dir_a;
+  TempDir dir_b;
+  Core dev_a(dir_a.path);
+  Core dev_b(dir_b.path);
+
+  const auto img_bytes = png_top_red_bottom_blue();
+  const fs::path img = dir_a.path / "memo-pic.png";
+  write_binary_file(img, img_bytes);
+  const std::string sha1 =
+      dev_a.call({{"op", "add_asset_file"},
+                  {"sourcePath", img.string()},
+                  {"name", "memo-pic.png"},
+                  {"mime", "image/png"}})
+          ["id"];
+  const json created = dev_a.call(
+      {{"op", "create_memo"},
+       {"basicMarkdown", "packed #alpha note"},
+       {"detailMarkdown", "details #beta"},
+       {"basicAssets", json::array({{{"assetId", sha1},
+                                     {"name", "memo-pic.png"},
+                                     {"mime", "image/png"},
+                                     {"size", static_cast<int64_t>(img_bytes.size())},
+                                     {"isImage", true}}})}});
+  const std::string memo_id = created["memo"]["id"];
+  const json initial_delta =
+      dev_a.call({{"op", "sync_pack_delta"}, {"sinceLocalSeq", 0}});
+  ASSERT_TRUE(initial_delta.contains("memoAttachments"));
+  EXPECT_EQ(initial_delta["memoAttachments"].size(), 1u);
+  dev_b.call({{"op", "sync_apply_delta"}, {"delta", initial_delta}});
+
+  const json memos_b = dev_b.call({{"op", "list_memos"}});
+  ASSERT_EQ(memos_b["memos"].size(), 1u);
+  const json& memo_b = memos_b["memos"][0];
+  EXPECT_EQ(memo_b["id"], memo_id);
+  ASSERT_EQ(memo_b["basicAssets"].size(), 1u);
+  EXPECT_EQ(memo_b["basicAssets"][0]["assetId"], sha1);
+  EXPECT_EQ(memo_b["basicAssets"][0]["name"], "memo-pic.png");
+  EXPECT_TRUE(memo_b["basicAssets"][0]["isImage"]);
+  EXPECT_EQ(memo_b["tags"].size(), 2u);
+  const json tags_b = dev_b.call({{"op", "list_memo_tags"}});
+  std::vector<std::string> tag_names;
+  for (const auto& t : tags_b["tags"]) {
+    tag_names.push_back(t["tag"].get<std::string>());
+  }
+  EXPECT_NE(std::find(tag_names.begin(), tag_names.end(), "alpha"),
+            tag_names.end());
+  EXPECT_NE(std::find(tag_names.begin(), tag_names.end(), "beta"),
+            tag_names.end());
+
+  // Offline memo edits on both devices preserve each side's attachment/tags
+  // in the primary memo and conflict copy.
+  const fs::path img_b = dir_b.path / "memo-b.png";
+  const std::string img_b_bytes("\x09\x08\x07\x06\x05", 5);
+  write_binary_file(img_b, img_b_bytes);
+  const std::string sha2 =
+      dev_b.call({{"op", "add_asset_file"},
+                  {"sourcePath", img_b.string()},
+                  {"name", "memo-b.png"},
+                  {"mime", "image/png"}})
+          ["id"];
+  const int64_t base_seq = initial_delta["toSeq"].get<int64_t>();
+  dev_a.call({{"op", "update_memo"},
+              {"id", memo_id},
+              {"basicMarkdown", "packed #alpha dev-a"},
+              {"basicAssets", json::array({{{"assetId", sha1},
+                                             {"name", "memo-pic.png"},
+                                             {"mime", "image/png"},
+                                             {"size", static_cast<int64_t>(img_bytes.size())},
+                                             {"isImage", true}}})}});
+  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  const int64_t b_seq =
+      dev_b.call({{"op", "sync_status"}})["localSeq"].get<int64_t>();
+  dev_b.call({{"op", "update_memo"},
+              {"id", memo_id},
+              {"basicMarkdown", "packed #gamma dev-b"},
+              {"basicAssets", json::array({{{"assetId", sha2},
+                                             {"name", "memo-b.png"},
+                                             {"mime", "image/png"},
+                                             {"size", static_cast<int64_t>(img_b_bytes.size())},
+                                             {"isImage", true}}})}});
+  const json delta_a2 =
+      dev_a.call({{"op", "sync_pack_delta"}, {"sinceLocalSeq", base_seq}});
+  const json delta_b2 =
+      dev_b.call({{"op", "sync_pack_delta"}, {"sinceLocalSeq", b_seq}});
+  const json apply_a2 =
+      dev_a.call({{"op", "sync_apply_delta"},
+                  {"delta", delta_b2},
+                  {"lastSyncedLocalSeq", base_seq}});
+  EXPECT_EQ(apply_a2["conflictCopies"], 1);
+  const json apply_b2 =
+      dev_b.call({{"op", "sync_apply_delta"},
+                  {"delta", delta_a2},
+                  {"lastSyncedLocalSeq", b_seq}});
+  EXPECT_EQ(apply_b2["conflictCopies"], 1);
+
+  const json memos_a2 = dev_a.call({{"op", "list_memos"}});
+  ASSERT_EQ(memos_a2["memos"].size(), 2u);
+  for (const auto& m : memos_a2["memos"]) {
+    ASSERT_EQ(m["basicAssets"].size(), 1u);
+    if (m["id"] == memo_id) {
+      EXPECT_EQ(m["basicAssets"][0]["assetId"], sha2);
+      EXPECT_NE(std::find(m["tags"].begin(), m["tags"].end(), "gamma"),
+                m["tags"].end());
+    } else {
+      EXPECT_EQ(m["basicAssets"][0]["assetId"], sha1);
+      EXPECT_NE(std::find(m["tags"].begin(), m["tags"].end(), "alpha"),
+                m["tags"].end());
+    }
+  }
+  const json memos_b2 = dev_b.call({{"op", "list_memos"}});
+  ASSERT_EQ(memos_b2["memos"].size(), 2u);
+  for (const auto& m : memos_b2["memos"]) {
+    ASSERT_EQ(m["basicAssets"].size(), 1u);
+    if (m["id"] == memo_id) {
+      EXPECT_EQ(m["basicAssets"][0]["assetId"], sha2);
+      EXPECT_NE(std::find(m["tags"].begin(), m["tags"].end(), "gamma"),
+                m["tags"].end());
+    } else {
+      EXPECT_EQ(m["basicAssets"][0]["assetId"], sha1);
+      EXPECT_NE(std::find(m["tags"].begin(), m["tags"].end(), "alpha"),
+                m["tags"].end());
+    }
+  }
+}
+
 TEST(StorageVNext, PackageImportRejectsDuplicateIds) {
   TempDir dir;
   Core core(dir.path);
@@ -932,6 +1060,9 @@ TEST(StorageVNextTest, InvalidBookmarksSettingDoesNotWipeExistingBookmarks) {
   core.call({{"op", "set_setting"},
              {"key", "bookmarks." + doc_id},
              {"value", valid.dump()}});
+  core.call({{"op", "set_setting"},
+             {"key", "bookmarks." + doc_id},
+             {"value", "SECRET BOOKMARK"}});
   EXPECT_CORE_ERROR(core.call({{"op", "set_setting"},
                                {"key", "bookmarks." + doc_id},
                                {"value", "{not valid json"}}),

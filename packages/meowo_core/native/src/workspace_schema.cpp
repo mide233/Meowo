@@ -1,5 +1,7 @@
 #include "workspace_schema.h"
 
+#include "memo_tags.h"
+
 #include "common/error.h"
 #include "common/util.h"
 
@@ -1138,6 +1140,7 @@ void rebuild_all_derived_indexes(Database& db) {
   db.exec("DELETE FROM search_fts;");
   db.exec("DELETE FROM wikilinks;");
   db.exec("DELETE FROM embedded_tasks;");
+  rebuild_all_memo_tags(db);
 
   // 1. Document metadata
   {
