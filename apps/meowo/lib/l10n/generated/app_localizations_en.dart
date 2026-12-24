@@ -484,9 +484,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get insertAttachment => 'Attachment';
 
   @override
-  String get insertBody => 'Page text';
-
-  @override
   String get selectRect => 'Rectangle select';
 
   @override
@@ -639,12 +636,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get textEditorEditTitle => 'Edit text';
 
   @override
-  String get bodyEditorAddTitle => 'Add page text';
-
-  @override
-  String get bodyEditorEditTitle => 'Edit page text';
-
-  @override
   String get markdownSource => 'Markdown';
 
   @override
@@ -652,9 +643,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get markdownHint => 'Write Markdown…';
-
-  @override
-  String get bodyNoBookSource => 'Source pages cannot contain page text.';
 
   @override
   String get imageEditTitle => 'Edit image';
@@ -1014,9 +1002,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get layerUnlock => 'Unlock layer';
-
-  @override
-  String get importFile => 'Import';
 
   @override
   String get colorBlack => 'Black';
@@ -1413,9 +1398,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get textStyle => 'Text style';
-
-  @override
-  String get bodyTextStyle => 'Page text style';
 
   @override
   String get fontSize => 'Font size';

@@ -62,14 +62,18 @@ void main() {
       )!;
       await boardCtrl.flush();
 
-      // 2. Closed Paged Note with a BodyText task.
+      // 2. Closed Paged Note with a TextElement task.
       final noteDoc = harness.repository.createDocument(
         title: 'Lab Notes',
         kind: DocumentKind.paged,
       );
       await harness.workspace.openDocument(noteDoc.document.id);
       final noteCtrl = harness.workspace.activeTab!;
-      noteCtrl.addBodyText('## Checklist\n- [ ] Calibrate oscilloscope');
+      noteCtrl.addTextBox(
+        '## Checklist\n- [ ] Calibrate oscilloscope',
+        center: const Offset(180, 140),
+        infinite: false,
+      );
       await noteCtrl.flush();
       await harness.workspace.closeTab(noteCtrl);
 
@@ -120,8 +124,11 @@ void main() {
         noteDoc.document.id,
         pageIndex: 0,
       );
+      final reloadedText = reloadedNote.layers.first.elements
+          .whereType<TextElement>()
+          .single;
       expect(
-        reloadedNote.body!.markdown,
+        reloadedText.markdown,
         contains('- [x] Calibrate oscilloscope'),
       );
 
@@ -200,7 +207,11 @@ void main() {
       await harness.workspace.refresh();
       await harness.workspace.openDocument(noteDoc.document.id);
       final ctrl = harness.workspace.activeTab!;
-      ctrl.addBodyText('- [ ] Page zero task');
+      ctrl.addTextBox(
+        '- [ ] Page zero task',
+        center: const Offset(180, 140),
+        infinite: false,
+      );
       ctrl.addPageAfterCurrent(); // Moves to page 1; page 0 stays cached in _pageCache!
       await ctrl.flush();
       expect(ctrl.pageIndex, 1);
@@ -223,7 +234,10 @@ void main() {
       );
       // Switch back to page 0 in open tab -> sees '- [x]' (NOT stale '- [ ]')!
       await ctrl.goToPage(0);
-      expect(ctrl.page!.body!.markdown, contains('- [x] Page zero task'));
+      final p0Text = ctrl.page!.layers.first.elements
+          .whereType<TextElement>()
+          .single;
+      expect(p0Text.markdown, contains('- [x] Page zero task'));
 
       // Stale task (still claims completed == false) MUST return false and NOT double-toggle!
       expect(
@@ -234,7 +248,10 @@ void main() {
         ),
         isFalse,
       );
-      expect(ctrl.page!.body!.markdown, contains('- [x] Page zero task'));
+      final p0TextAfter = ctrl.page!.layers.first.elements
+          .whereType<TextElement>()
+          .single;
+      expect(p0TextAfter.markdown, contains('- [x] Page zero task'));
     });
   });
 }

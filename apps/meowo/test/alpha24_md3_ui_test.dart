@@ -60,6 +60,10 @@ void main() {
     await tester.pumpWidget(MeowoApp(workspace: workspace));
     await tester.pumpAndSettle();
 
+    // Portrait Library shows the unified Add (+) button and omits the redundant Import button.
+    expect(find.byIcon(Icons.add), findsOneWidget);
+    expect(find.byIcon(Icons.file_open_outlined), findsNothing);
+
     // Two cards sit side-by-side in 2-column bookshelf grid on 412dp phone.
     final firstRect = tester.getRect(find.text('First Note'));
     final secondRect = tester.getRect(find.text('Second Note'));

@@ -315,11 +315,17 @@ TEST(BookImport, ImportsMarkdownIntoEditableBodyPage) {
   const json opened = core.call({{"op", "open_document"}, {"id", id}});
   EXPECT_EQ(opened["document"]["kind"], "paged");
   ASSERT_EQ(opened["pages"].size(), 1u);
-  EXPECT_TRUE(opened["pages"][0]["hasBody"]);
+  EXPECT_FALSE(opened["pages"][0]["hasBody"]);
   const json page = core.call({{"op", "get_page"},
                                {"documentId", id},
                                {"pageId", opened["pages"][0]["id"]}});
-  EXPECT_NE(page["body"]["markdown"].get<std::string>().find("量子力学"),
+  EXPECT_TRUE(page["body"].is_null());
+  ASSERT_EQ(page["layers"].size(), 1u);
+  ASSERT_EQ(page["layers"][0]["elements"].size(), 1u);
+  EXPECT_EQ(page["layers"][0]["elements"][0]["type"], "text");
+  EXPECT_NE(page["layers"][0]["elements"][0]["markdown"]
+                .get<std::string>()
+                .find("量子力学"),
             std::string::npos);
   EXPECT_EQ(core.call({{"op", "search"}, {"query", "线性代数"}})["items"].size(),
             1u);

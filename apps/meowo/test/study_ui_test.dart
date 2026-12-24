@@ -1530,138 +1530,45 @@ void main() {
     );
   });
 
-  testWidgets('body text style menu applies on paged notes while source pages and infinite stay disabled', (
+  testWidgets('insert menu omits removed page body entries on paged notes, book note pages, and infinite canvas', (
     tester,
   ) async {
     final harness = await _newHarness(tester);
     final controller = await _pumpDocument(tester, harness);
     final l10n = l10nOf(tester);
-    controller.addBodyText('**Body** markdown');
-    await tester.pumpAndSettle();
-    final body = controller.page!.body!;
-    expect(body.markdown, '**Body** markdown');
 
     await tester.tap(find.byTooltip(l10n.insertMenu));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('insert-body-style')), findsOneWidget);
-    expect(find.text(l10n.bodyTextStyle), findsOneWidget);
-    final bodyStyleItem = tester.widget<PopupMenuItem<String>>(
-      find.byKey(const ValueKey('insert-body-style')),
-    );
-    expect(bodyStyleItem.enabled, isTrue);
-    await tester.tap(find.byKey(const ValueKey('insert-body-style')));
-    await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsOneWidget);
-    const blue = Color(0xFF275D8C);
-    tester
-        .widget<MeowoExpressiveSlider>(find.byKey(const ValueKey('text-style-font-size')))
-        .onChanged!(20);
-    await tester.pump();
-    tester
-        .widget<MeowoExpressiveSlider>(find.byKey(const ValueKey('text-style-line-height')))
-        .onChanged!(1.8);
-    await tester.pump();
-    tester
-        .widget<MeowoExpressiveSlider>(find.byKey(const ValueKey('text-style-opacity')))
-        .onChanged!(0.8);
-    await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('text-style-align-right')));
-    await tester.pump();
-    await tester.tap(
-      find.byKey(ValueKey('text-style-color-${colorToHex(blue)}')),
-    );
-    await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('text-style-apply')));
-    await tester.pumpAndSettle();
-    final updated = controller.page!.body!;
-    expect(updated.markdown, '**Body** markdown');
-    expect(updated.fontSize, 20);
-    expect(updated.lineHeight, 1.8);
-    expect(updated.opacity, 0.8);
-    expect(updated.align, TextAlignment.right);
-    expect(updated.color.toARGB32(), blue.toARGB32());
-
-    controller.undo();
-    await tester.pumpAndSettle();
-    expect(controller.page!.body!.markdown, '**Body** markdown');
-    expect(controller.page!.body!.fontSize, 16);
-
-    // Body style uses its own dialog title and opacity 0 round-trips.
-    await tester.tap(find.byTooltip(l10n.insertMenu));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('insert-body-style')));
-    await tester.pumpAndSettle();
-    expect(
-      find.descendant(
-        of: find.byType(AlertDialog),
-        matching: find.text(l10n.bodyTextStyle),
-      ),
-      findsOneWidget,
-    );
-    tester
-        .widget<MeowoExpressiveSlider>(find.byKey(const ValueKey('text-style-opacity')))
-        .onChanged!(0);
-    await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('text-style-apply')));
-    await tester.pumpAndSettle();
-    expect(controller.page!.body!.opacity, 0);
-    expect(controller.page!.body!.markdown, '**Body** markdown');
-
-    await tester.tap(find.byTooltip(l10n.insertMenu));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('insert-body-style')));
-    await tester.pumpAndSettle();
-    expect(
-      tester
-          .widget<MeowoExpressiveSlider>(find.byKey(const ValueKey('text-style-opacity')))
-          .value,
-      0,
-    );
-    await tester.tap(find.widgetWithText(TextButton, l10n.cancel));
-    await tester.pumpAndSettle();
-
-    // Removing the body disables the style entry while keeping the insert entry.
-    controller.addBodyText('');
-    await tester.pumpAndSettle();
-    expect(controller.page!.body, isNull);
-    await tester.tap(find.byTooltip(l10n.insertMenu));
-    await tester.pumpAndSettle();
-    expect(
-      tester
-          .widget<PopupMenuItem<String>>(
-            find.byKey(const ValueKey('insert-body-style')),
-          )
-          .enabled,
-      isFalse,
-    );
+    expect(find.text(l10n.insertText), findsOneWidget);
+    expect(find.text(l10n.insertImage), findsOneWidget);
+    expect(find.text(l10n.insertAttachment), findsOneWidget);
+    expect(find.byKey(const ValueKey('insert-stamps')), findsOneWidget);
+    expect(find.text(l10n.toolRuler), findsOneWidget);
+    expect(find.byKey(const ValueKey('insert-body-style')), findsNothing);
+    expect(find.text('页面正文'), findsNothing);
+    expect(find.text('Page text'), findsNothing);
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
 
-    // Infinite canvas keeps body styling disabled.
+    // Infinite canvas also omits page body entries.
     await tester.runAsync(
       () => harness.workspace.createDocument(
-        title: 'Infinite Style',
+        title: 'Infinite Insert',
         kind: DocumentKind.infinite,
       ),
     );
     await tester.pumpAndSettle();
-    final infiniteController = harness.workspace.activeTab!;
-    expect(infiniteController.kind, DocumentKind.infinite);
+    expect(controller.isDisposed, isFalse);
+    expect(harness.workspace.activeTab!.kind, DocumentKind.infinite);
     await tester.tap(find.byTooltip(l10n.insertMenu));
     await tester.pumpAndSettle();
-    expect(
-      tester
-          .widget<PopupMenuItem<String>>(
-            find.byKey(const ValueKey('insert-body-style')),
-          )
-          .enabled,
-      isFalse,
-    );
+    expect(find.byKey(const ValueKey('insert-body-style')), findsNothing);
+    expect(find.text('Page text'), findsNothing);
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
   });
 
-  testWidgets('book source page disables body styling and background while note pages allow them', (
+  testWidgets('book source page disables background while note pages allow it', (
     tester,
   ) async {
     final harness = await _newHarness(tester);
@@ -1674,14 +1581,7 @@ void main() {
 
     await tester.tap(find.byTooltip(l10n.insertMenu));
     await tester.pumpAndSettle();
-    expect(
-      tester
-          .widget<PopupMenuItem<String>>(
-            find.byKey(const ValueKey('insert-body-style')),
-          )
-          .enabled,
-      isFalse,
-    );
+    expect(find.byKey(const ValueKey('insert-body-style')), findsNothing);
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
 
@@ -1708,21 +1608,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.page!.isNotePage, isTrue);
     controller.setTool(EditorTool.pen);
-    await tester.pumpAndSettle();
-    controller.addBodyText('note body');
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byTooltip(l10n.insertMenu));
-    await tester.pumpAndSettle();
-    expect(
-      tester
-          .widget<PopupMenuItem<String>>(
-            find.byKey(const ValueKey('insert-body-style')),
-          )
-          .enabled,
-      isTrue,
-    );
-    await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byTooltip(l10n.more));
@@ -1880,42 +1765,18 @@ void main() {
     final harness = await _newHarness(tester);
     final controller = await _pumpDocument(tester, harness);
     final l10n = l10nOf(tester);
-    controller.addBodyText('page zero');
     controller.addTextBox('zero text', center: Offset.zero, infinite: false);
     final textZero =
         controller.page!.layers.first.elements.single as TextElement;
     await tester.pumpAndSettle();
     await tester.runAsync(() async {
       expect(controller.addPageAfterCurrent(), isTrue);
-      controller.addBodyText('page one');
       expect(await controller.goToPage(0), isTrue);
     });
     await tester.pumpAndSettle();
     expect(controller.pageIndex, 0);
     final pageZero = controller.page!.id;
     final pageOne = controller.pages[1].id;
-
-    // Body style dialog: switching page while it is open aborts the apply.
-    await tester.tap(find.byTooltip(l10n.insertMenu));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('insert-body-style')));
-    await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsOneWidget);
-    await tester.runAsync(() => controller.goToPage(1));
-    await tester.pump();
-    tester
-        .widget<MeowoExpressiveSlider>(find.byKey(const ValueKey('text-style-font-size')))
-        .onChanged!(30);
-    await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('text-style-apply')));
-    await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsNothing);
-    expect(controller.page!.id, pageOne);
-    expect(controller.page!.body!.fontSize, 16);
-    await tester.runAsync(() => controller.goToPage(0));
-    await tester.pumpAndSettle();
-    expect(controller.page!.id, pageZero);
-    expect(controller.page!.body!.fontSize, 16);
 
     // Text style dialog: switching page while it is open aborts the apply.
     controller.setTool(EditorTool.select);
@@ -2246,7 +2107,6 @@ void main() {
     });
     final controller = harness.workspace.activeTab!;
     controller.addTextBox('中文 **正文**', center: Offset.zero, infinite: false);
-    controller.addBodyText('**页面**正文');
     await tester.pumpWidget(MeowoApp(workspace: harness.workspace));
     await tester.pumpAndSettle();
     final l10n = l10nOf(tester);
@@ -3248,7 +3108,6 @@ void main() {
       'shapeRectangle',
       'shapeEllipse',
       'textStyle',
-      'bodyTextStyle',
       'fontSize',
       'lineHeight',
       'textColor',

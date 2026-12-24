@@ -113,19 +113,6 @@ extension _EditorScreenActions on EditorScreenState {
     );
   }
 
-  Future<void> _insertBody() async {
-    final l10n = context.l10n;
-    final existing = controller.page?.body;
-    final markdown = await showMarkdownEditor(
-      context,
-      initial: existing?.markdown ?? '',
-      title: existing == null ? l10n.bodyEditorAddTitle : l10n.bodyEditorEditTitle,
-      linkableDocuments: widget.workspace.allActiveDocuments,
-    );
-    if (markdown == null || !mounted || controller.isDisposed) return;
-    controller.addBodyText(markdown);
-  }
-
   Future<void> _insertImage() async {
     PickedFile? picked;
     try {

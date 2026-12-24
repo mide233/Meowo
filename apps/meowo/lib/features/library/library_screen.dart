@@ -843,8 +843,6 @@ class LibraryScreenState extends State<LibraryScreen> {
                 workspace.loadedFilter != LibraryFilter.trash) ...[
               const SizedBox(width: 4),
               _newButton(context, compact: true),
-              const SizedBox(width: 4),
-              _importButton(context, compact: true),
             ],
           ],
         ),

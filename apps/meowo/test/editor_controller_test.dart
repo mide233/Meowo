@@ -206,8 +206,6 @@ void main() {
     controller.editTextElement(textId, '**edited**');
     expect((controller.page!.layers.first.elements.single as TextElement).markdown, '**edited**');
 
-    controller.addBodyText('Body **content**');
-    expect(controller.page!.body, isNotNull);
     controller.addImageElement(
       assetId: 'asset-img',
       aspectRatio: 2,
@@ -233,14 +231,9 @@ void main() {
     expect(await controller.flush(), isTrue);
 
     final saved = ctx.harness.repository.getPage(ctx.docId, pageId: ctx.pageId);
-    expect(saved.body?.markdown, 'Body **content**');
+    expect(saved.body, isNull);
     expect(saved.layers.first.elements, hasLength(3));
-    expect(ctx.harness.repository.search('Body').single.id, ctx.docId);
-
-    controller.addBodyText('');
-    expect(controller.page!.body, isNull);
-    await controller.flush();
-    expect(ctx.harness.repository.getPage(ctx.docId, pageId: ctx.pageId).body, isNull);
+    expect(ctx.harness.repository.search('edited').single.id, ctx.docId);
   });
 
   test('page add, duplicate, delete and undo keep order consistent', () async {
@@ -310,13 +303,16 @@ void main() {
     await controller.goToPage(2);
     expect(controller.page!.id, originalSecondId);
     expect(controller.page!.index, 2);
-    controller.addBodyText('body after reorder');
+    controller.addTextBox('text after reorder', center: Offset.zero, infinite: false);
     expect(await controller.flush(), isTrue);
     final saved = ctx.harness.repository.getPage(ctx.docId, pageId: originalSecondId);
-    expect(saved.body?.markdown, 'body after reorder');
+    expect(
+      saved.layers.first.elements.whereType<TextElement>().single.markdown,
+      'text after reorder',
+    );
     final opened = ctx.harness.repository.openDocument(ctx.docId);
     expect(opened.pages.map((p) => p.id), controller.pages.map((p) => p.id));
-    expect(ctx.harness.repository.search('body after reorder').single.id, ctx.docId);
+    expect(ctx.harness.repository.search('text after reorder').single.id, ctx.docId);
   });
 
   test('book source pages stay immutable while note pages can be added', () async {
@@ -344,8 +340,7 @@ void main() {
     expect(controller.page!.isNotePage, isTrue);
     expect(controller.page!.sourceAssetId, isNull);
     controller.addStroke(const [Offset(10, 10), Offset(80, 80)], const [1, 1], false);
-    expect(() => controller.addBodyText('note body'), returnsNormally);
-    expect(controller.page!.body?.markdown, 'note body');
+    controller.addTextBox('note text', center: const Offset(100, 100), infinite: false);
     expect(await controller.flush(), isTrue);
 
     final saved = harness.repository.openDocument(imported.id);
@@ -353,15 +348,11 @@ void main() {
     expect(saved.pages[1].isNotePage, isTrue);
     expect(saved.pages[2].isNotePage, isFalse);
     final note = harness.repository.getPage(imported.id, pageId: saved.pages[1].id);
-    expect(note.layers.first.elements.single, isA<StrokeElement>());
-    expect(note.body?.markdown, 'note body');
-
-    // Source page text editing is rejected by the controller.
-    await controller.goToPage(0);
-    expect(controller.isBookSourcePage, isTrue);
-    controller.addBodyText('forbidden');
-    expect(controller.page!.body, isNull);
-    expect(controller.notice.value, 'body_no_book_source');
+    expect(note.layers.first.elements.whereType<StrokeElement>(), hasLength(1));
+    expect(
+      note.layers.first.elements.whereType<TextElement>().single.markdown,
+      'note text',
+    );
   });
 
   test('save failure keeps pending edits and blocks navigation', () async {

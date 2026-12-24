@@ -60,7 +60,6 @@ extension _EditorScreenChrome on EditorScreenState {
       'page_limit' => l10n.pageLimit,
       'page_minimum' => l10n.pageMinimum,
       'book_source_immutable' => l10n.bookSourceImmutable,
-      'body_no_book_source' => l10n.bodyNoBookSource,
       'save_failed' => l10n.saveFailedBody,
       _ => errorCodeText(l10n, code),
     };
@@ -123,7 +122,6 @@ extension _EditorScreenChrome on EditorScreenState {
       onInsertAttachment: () {
         unawaited(_insertAttachment());
       },
-      onInsertBody: _insertBody,
       onOpenStamps: () => unawaited(
         showVectorStampTray(
           context,

@@ -480,9 +480,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get insertAttachment => '附件';
 
   @override
-  String get insertBody => '页面正文';
-
-  @override
   String get selectRect => '矩形选择';
 
   @override
@@ -630,12 +627,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get textEditorEditTitle => '编辑文本';
 
   @override
-  String get bodyEditorAddTitle => '添加页面正文';
-
-  @override
-  String get bodyEditorEditTitle => '编辑页面正文';
-
-  @override
   String get markdownSource => 'Markdown 源码';
 
   @override
@@ -643,9 +634,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get markdownHint => '输入 Markdown…';
-
-  @override
-  String get bodyNoBookSource => '书籍源页不能添加页面正文。';
 
   @override
   String get imageEditTitle => '编辑图片';
@@ -994,9 +982,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get layerUnlock => '解锁图层';
-
-  @override
-  String get importFile => '导入';
 
   @override
   String get colorBlack => '黑色';
@@ -1379,9 +1364,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get textStyle => '文本样式';
-
-  @override
-  String get bodyTextStyle => '页面正文样式';
 
   @override
   String get fontSize => '字号';

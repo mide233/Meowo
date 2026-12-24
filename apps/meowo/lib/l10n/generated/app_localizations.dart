@@ -986,12 +986,6 @@ abstract class AppLocalizations {
   /// **'Attachment'**
   String get insertAttachment;
 
-  /// No description provided for @insertBody.
-  ///
-  /// In en, this message translates to:
-  /// **'Page text'**
-  String get insertBody;
-
   /// No description provided for @selectRect.
   ///
   /// In en, this message translates to:
@@ -1274,18 +1268,6 @@ abstract class AppLocalizations {
   /// **'Edit text'**
   String get textEditorEditTitle;
 
-  /// No description provided for @bodyEditorAddTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Add page text'**
-  String get bodyEditorAddTitle;
-
-  /// No description provided for @bodyEditorEditTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Edit page text'**
-  String get bodyEditorEditTitle;
-
   /// No description provided for @markdownSource.
   ///
   /// In en, this message translates to:
@@ -1303,12 +1285,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Write Markdown…'**
   String get markdownHint;
-
-  /// No description provided for @bodyNoBookSource.
-  ///
-  /// In en, this message translates to:
-  /// **'Source pages cannot contain page text.'**
-  String get bodyNoBookSource;
 
   /// No description provided for @imageEditTitle.
   ///
@@ -1933,12 +1909,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Unlock layer'**
   String get layerUnlock;
-
-  /// No description provided for @importFile.
-  ///
-  /// In en, this message translates to:
-  /// **'Import'**
-  String get importFile;
 
   /// No description provided for @colorBlack.
   ///
@@ -2659,12 +2629,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Text style'**
   String get textStyle;
-
-  /// No description provided for @bodyTextStyle.
-  ///
-  /// In en, this message translates to:
-  /// **'Page text style'**
-  String get bodyTextStyle;
 
   /// No description provided for @fontSize.
   ///

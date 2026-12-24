@@ -92,7 +92,14 @@ void main() {
             kind: DocumentKind.paged,
           );
           final ctrl = harness.workspace.activeTab!;
-          ctrl.addBodyText('[[Old Note]]');
+          ctrl.addTextBox(
+            '[[Old Note]]',
+            center: const Offset(150, 72),
+            infinite: false,
+          );
+          final plainEl = ctrl.page!.layers.first.elements
+              .whereType<TextElement>()
+              .first;
           // Add a 90-degree rotated text box containing a wiki-link.
           ctrl.addTextBox(
             '[[Old Note]]',
@@ -102,7 +109,10 @@ void main() {
           ctrl.beginSelectionTransform();
           ctrl.updateSelectionRotation(math.pi / 2);
           ctrl.endSelectionTransform();
-          expect(ctrl.hitTestWikiLinkAt(const Offset(70, 56)), 'Old Note');
+          expect(
+            ctrl.hitTestWikiLinkAt(Offset(plainEl.x + 28, plainEl.y + 12)),
+            'Old Note',
+          );
           // Rotated text box stores rotation in degrees (90.0) and still hits!
           final rotatedEl = ctrl.page!.layers.first.elements
               .whereType<TextElement>()
@@ -118,8 +128,14 @@ void main() {
 
           // Keep Index Note OPEN while renaming Old Note via WorkspaceController!
           await harness.workspace.renameDocument(oldId, 'Renamed Note');
-          expect(ctrl.page?.body?.markdown, '[[Renamed Note]]');
-          expect(ctrl.hitTestWikiLinkAt(const Offset(70, 56)), 'Renamed Note');
+          final plainAfter = ctrl.page!.layers.first.elements
+              .whereType<TextElement>()
+              .first;
+          expect(plainAfter.markdown, '[[Renamed Note]]');
+          expect(
+            ctrl.hitTestWikiLinkAt(Offset(plainAfter.x + 28, plainAfter.y + 12)),
+            'Renamed Note',
+          );
           // Undo stack was cleared on out-of-band disk reload so Undo cannot revert to [[Old Note]]!
           expect(ctrl.canUndo, isFalse);
         });

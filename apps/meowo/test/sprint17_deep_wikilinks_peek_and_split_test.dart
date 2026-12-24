@@ -71,9 +71,9 @@ void main() {
           );
           final targetCtrl = harness.workspace.activeTab!;
           targetId = targetCtrl.documentId;
-          targetCtrl.addBodyText('Page one intro text.');
+          targetCtrl.addTextBox('Page one intro text.', center: const Offset(160, 120), infinite: false);
           targetCtrl.addPageAfterCurrent();
-          targetCtrl.addBodyText('Eigenvalue decomposition proof on page two.');
+          targetCtrl.addTextBox('Eigenvalue decomposition proof on page two.', center: const Offset(160, 120), infinite: false);
           expect(await targetCtrl.flush(), isTrue);
 
           // Infinite board (should never show "Page 1 of 1").
@@ -88,7 +88,7 @@ void main() {
             kind: DocumentKind.paged,
           );
           literalId = harness.workspace.activeTab!.documentId;
-          harness.workspace.activeTab!.addBodyText('Literal sprint body.');
+          harness.workspace.activeTab!.addTextBox('Literal sprint body.', center: const Offset(160, 120), infinite: false);
           expect(await harness.workspace.activeTab!.flush(), isTrue);
 
           // Primary study note.

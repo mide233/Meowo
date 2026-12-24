@@ -177,7 +177,6 @@ class EditorScreenActions {
     required this.onInsertText,
     required this.onInsertImage,
     required this.onInsertAttachment,
-    required this.onInsertBody,
     this.onOpenStamps,
     this.onToggleRuler,
     required this.onPickPageBackground,
@@ -224,7 +223,6 @@ class EditorScreenActions {
   final VoidCallback onInsertText;
   final VoidCallback onInsertImage;
   final VoidCallback onInsertAttachment;
-  final VoidCallback onInsertBody;
   final VoidCallback? onOpenStamps;
   final VoidCallback? onToggleRuler;
   final VoidCallback onPickPageBackground;

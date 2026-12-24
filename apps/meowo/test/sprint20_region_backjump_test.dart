@@ -59,7 +59,7 @@ void main() {
           final bookCtrl = harness.workspace.activeTab!;
           bookId = bookCtrl.documentId;
           bookCtrl.addPageAfterCurrent();
-          bookCtrl.addBodyText('Diagram on page 2');
+          bookCtrl.addTextBox('Diagram on page 2', center: const Offset(160, 120), infinite: false);
           expect(await bookCtrl.flush(), isTrue);
 
           await harness.workspace.createDocument(

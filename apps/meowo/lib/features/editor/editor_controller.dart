@@ -2139,16 +2139,6 @@ class EditorController extends ChangeNotifier {
   /// content while keeping its position, width, Markdown and style fields.
   bool fitTextElementToContent(String id) => _fitTextElementToContentImpl(id);
 
-  void addBodyText(String markdown) => _addBodyTextImpl(markdown);
-
-  bool updateBodyStyle({
-    double? fontSize,
-    double? lineHeight,
-    ui.Color? color,
-    TextAlignment? align,
-    double? opacity,
-  }) => _updateBodyStyleImpl(fontSize: fontSize, lineHeight: lineHeight, color: color, align: align, opacity: opacity);
-
   void addImageElement({
     required String assetId,
     required double aspectRatio,

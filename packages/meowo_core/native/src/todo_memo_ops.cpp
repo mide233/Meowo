@@ -1966,21 +1966,31 @@ json Workspace::promote_memo_to_note(const json& request) {
   const int64_t ts = now_ms();
   const SyncStamp stamp = next_sync_stamp(*db_, sync_, ts);
 
-  // Write body markdown directly onto page 0 (is_note_page stays 0!).
+  // Place memo markdown as an editable TextElement card on Layer 1.
+  int elem_index = 0;
   if (!combined.empty()) {
-    Statement up(
-        *db_,
-        "UPDATE pages SET body_markdown = ?, body_style_json = '{}', "
-        "updated_at = ?, hlc = ?, local_seq = ? WHERE id = ?;");
-    up.bind_text_static(1, combined);
-    up.bind_int64(2, ts);
-    up.bind_text_static(3, stamp.hlc);
-    up.bind_int64(4, stamp.local_seq);
-    up.bind_text_static(5, page_id);
-    up.step_done();
-    upsert_fts_row(*db_, "page_body", page_id, doc_id, 0, combined);
-    sync_wikilinks_for_source(*db_, "page_body", page_id, doc_id, combined);
-    sync_embedded_tasks_for_source(*db_, "page_body", page_id, doc_id, 0,
+    const std::string text_eid = new_uuidv7();
+    const json text_data = {{"id", text_eid},
+                            {"type", "text"},
+                            {"x", 48.0},
+                            {"y", 48.0},
+                            {"w", 500.0},
+                            {"h", 340.0},
+                            {"markdown", combined},
+                            {"fontSize", 16.0},
+                            {"lineHeight", 1.5},
+                            {"color", "#2B2A27"},
+                            {"align", "left"},
+                            {"opacity", 1.0}};
+    insert_element_in_tx(*db_, doc_id, page_id,
+                         json{{"id", text_eid},
+                              {"layerId", layer_id},
+                              {"index", elem_index++},
+                              {"data", text_data}},
+                         stamp, ts);
+    upsert_fts_row(*db_, "element_text", text_eid, doc_id, 0, combined);
+    sync_wikilinks_for_source(*db_, "element_text", text_eid, doc_id, combined);
+    sync_embedded_tasks_for_source(*db_, "element_text", text_eid, doc_id, 0,
                                    combined, ts);
   }
 
@@ -2013,7 +2023,7 @@ json Workspace::promote_memo_to_note(const json& request) {
         *db_, doc_id, page_id,
         json{{"id", eid},
              {"layerId", layer_id},
-             {"index", static_cast<int>(i)},
+             {"index", elem_index++},
              {"data", data}},
         stamp, ts);
   }

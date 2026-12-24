@@ -14,45 +14,6 @@ class EditorBottomBar extends StatelessWidget {
   final ValueNotifier<double> zoomNotifier;
   final bool floatingOverlay;
 
-  Future<void> _openBodyStyle(BuildContext context) async {
-    final page = controller.page;
-    final body = page?.body;
-    if (page == null || body == null || controller.readOnly || controller.isDisposed) {
-      return;
-    }
-    final pageId = page.id;
-    final l10n = context.l10n;
-    final result = await showTextStyleDialog(
-      context,
-      title: l10n.bodyTextStyle,
-      initial: TextStyleSpec(
-        fontSize: body.fontSize,
-        lineHeight: body.lineHeight,
-        color: body.color,
-        align: body.align,
-        opacity: body.opacity,
-      ),
-      previewMarkdown: body.markdown,
-      previewWidth: body.w,
-      previewHeight: body.h,
-    );
-    if (result == null ||
-        !context.mounted ||
-        controller.isDisposed ||
-        controller.readOnly ||
-        controller.page?.id != pageId ||
-        controller.page?.body == null) {
-      return;
-    }
-    controller.updateBodyStyle(
-      fontSize: result.fontSize,
-      lineHeight: result.lineHeight,
-      color: result.color,
-      align: result.align,
-      opacity: result.opacity,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
@@ -826,10 +787,6 @@ class EditorBottomBar extends StatelessWidget {
                             } else {
                               controller.brushState.toggleRuler();
                             }
-                          case 'body':
-                            actions.onInsertBody();
-                          case 'bodyStyle':
-                            unawaited(_openBodyStyle(context));
                         }
                       },
                       itemBuilder: (context) => [
@@ -876,30 +833,6 @@ class EditorBottomBar extends StatelessWidget {
                                 ? l10n.rulerHide
                                 : l10n.toolRuler,
                             selected: controller.brushState.rulerOpen,
-                          ),
-                        ),
-                        PopupMenuItem(
-                          value: 'body',
-                          enabled:
-                              !controller.readOnly &&
-                              !infinite &&
-                              !controller.isBookSourcePage,
-                          child: MeowoMenuRow(
-                            icon: Icons.notes,
-                            label: l10n.insertBody,
-                          ),
-                        ),
-                        PopupMenuItem(
-                          value: 'bodyStyle',
-                          key: const ValueKey('insert-body-style'),
-                          enabled:
-                              !controller.readOnly &&
-                              !infinite &&
-                              !controller.isBookSourcePage &&
-                              controller.page?.body != null,
-                          child: MeowoMenuRow(
-                            icon: Icons.format_size,
-                            label: l10n.bodyTextStyle,
                           ),
                         ),
                       ],

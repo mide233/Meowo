@@ -662,29 +662,45 @@ json Workspace::import_markdown(const json& request) {
       *db_, sync_, json{{"title", raw_title}, {"kind", "paged"}}, folder_id);
   const std::string doc_id = summary["id"].get<std::string>();
   std::string page_id;
+  std::string layer_id;
   {
     Statement p(*db_,
                 "SELECT id FROM pages WHERE document_id = ? AND deleted_at IS NULL LIMIT 1;");
     p.bind_text_static(1, doc_id);
     p.step_row();
     page_id = p.column_text(0);
+
+    Statement l(*db_,
+                "SELECT id FROM layers WHERE page_id = ? AND deleted_at IS NULL LIMIT 1;");
+    l.bind_text_static(1, page_id);
+    l.step_row();
+    layer_id = l.column_text(0);
   }
   const int64_t now = now_ms();
   const SyncStamp stamp = next_sync_stamp(*db_, sync_, now);
-  Statement upd(
-      *db_,
-      "UPDATE pages SET body_markdown = ?, body_style_json = '{}', "
-      "updated_at = ?, hlc = ?, local_seq = ? WHERE id = ?;");
-  upd.bind_text_static(1, content);
-  upd.bind_int64(2, now);
-  upd.bind_text_static(3, stamp.hlc);
-  upd.bind_int64(4, stamp.local_seq);
-  upd.bind_text_static(5, page_id);
-  upd.step_done();
-  upsert_fts_row(*db_, "page_body", page_id, doc_id, 0, content);
-  sync_wikilinks_for_source(*db_, "page_body", page_id, doc_id, content);
-  sync_embedded_tasks_for_source(*db_, "page_body", page_id, doc_id, 0, content,
-                                 now);
+  if (!content.empty()) {
+    const std::string eid = new_uuidv7();
+    const json data = {{"id", eid},
+                       {"type", "text"},
+                       {"x", 48.0},
+                       {"y", 48.0},
+                       {"w", 500.0},
+                       {"h", 700.0},
+                       {"markdown", content},
+                       {"fontSize", 16.0},
+                       {"lineHeight", 1.5},
+                       {"color", "#2B2A27"},
+                       {"align", "left"},
+                       {"opacity", 1.0}};
+    insert_element_in_tx(
+        *db_, doc_id, page_id,
+        json{{"id", eid}, {"layerId", layer_id}, {"index", 0}, {"data", data}},
+        stamp, now);
+    upsert_fts_row(*db_, "element_text", eid, doc_id, 0, content);
+    sync_wikilinks_for_source(*db_, "element_text", eid, doc_id, content);
+    sync_embedded_tasks_for_source(*db_, "element_text", eid, doc_id, 0,
+                                   content, now);
+  }
   tx.commit();
   json out = summary;
   out["pages"] = 1;

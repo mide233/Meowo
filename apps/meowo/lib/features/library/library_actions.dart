@@ -477,67 +477,6 @@ extension _LibraryScreenActions on LibraryScreenState {
     );
   }
 
-  Widget _importButton(BuildContext context, {bool compact = false}) {
-    final l10n = context.l10n;
-    final scheme = Theme.of(context).colorScheme;
-    return MeowoAnchoredMenuButton<ImportKind>(
-      tooltip: l10n.importFile,
-      enabled: !workspace.readOnly && !workspace.importing,
-      constraints: const BoxConstraints(minWidth: 204, maxWidth: 268),
-      onSelected: (kind) => _guard(() => _pickAndImport(kind)),
-      itemBuilder: (context) => [
-        PopupMenuItem(
-          value: ImportKind.pdf,
-          child: MeowoMenuRow(
-            icon: Icons.picture_as_pdf_outlined,
-            label: l10n.importPdf,
-          ),
-        ),
-        PopupMenuItem(
-          value: ImportKind.epub,
-          child: MeowoMenuRow(
-            icon: Icons.menu_book_outlined,
-            label: l10n.importEpub,
-          ),
-        ),
-        PopupMenuItem(
-          value: ImportKind.markdown,
-          child: MeowoMenuRow(
-            icon: Icons.code,
-            label: l10n.importMarkdown,
-          ),
-        ),
-        PopupMenuItem(
-          value: ImportKind.meowo,
-          child: MeowoMenuRow(
-            icon: Icons.inventory_2_outlined,
-            label: l10n.importMeowo,
-          ),
-        ),
-      ],
-      child: Container(
-        height: MeowoControl.compactHeight,
-        width: MeowoControl.compactHeight,
-        alignment: Alignment.center,
-        decoration: ShapeDecoration(
-          color: MeowoSurface.cardColor(scheme),
-          shape: MeowoSurface.superellipse(
-            MeowoRadius.sm,
-            side: BorderSide(
-              color: MeowoSurface.dividerColor(scheme),
-              width: 0.85,
-            ),
-          ),
-        ),
-        child: Icon(
-          Icons.file_open_outlined,
-          size: MeowoIconSize.sm,
-          color: scheme.onSurfaceVariant,
-        ),
-      ),
-    );
-  }
-
   Widget _selectionBar(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
