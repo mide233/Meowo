@@ -6,9 +6,11 @@
 #include <sqlite3.h>
 
 #include <fcntl.h>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <sys/file.h>
 #include <unistd.h>
 
@@ -443,6 +445,89 @@ TEST(Outline, SyncOutOfOrderParentsConflictAndBlobGcSafety) {
   const json docs2 = core2.call({{"op", "list_documents"}});
   ASSERT_EQ(docs2["items"].size(), 1);
   EXPECT_EQ(docs2["items"][0]["pageCount"], 3);
+}
+
+TEST(Outline, SyncMetadataConflictPreservesLoserFields) {
+  TempDir dir1;
+  TempDir dir2;
+  Core core1(dir1.path);
+  Core core2(dir2.path);
+
+  const json created = core1.call(
+      {{"op", "create_document"}, {"title", "Meta Wiki"}, {"kind", "outline"}});
+  const std::string doc_id = created["document"]["id"];
+  const json page = core1.call(
+      {{"op", "create_outline_page"},
+       {"documentId", doc_id},
+       {"title", "Base Title"},
+       {"icon", "A"},
+       {"coverJson", json{{"type", "preset"}, {"value", "amber"}}.dump()},
+       {"contentMarkdown", "base content"}});
+  const std::string page_id = page["id"];
+
+  const json initial = core1.call({{"op", "sync_pack_delta"}, {"sinceLocalSeq", 0}});
+  const int64_t a_synced = initial["toSeq"].get<int64_t>();
+  core2.call({{"op", "sync_apply_delta"}, {"delta", initial}});
+  const int64_t b_synced =
+      core2.call({{"op", "sync_status"}})["localSeq"].get<int64_t>();
+
+  core1.call({{"op", "update_outline_page"},
+              {"documentId", doc_id},
+              {"pageId", page_id},
+              {"title", "Device A Title"},
+              {"contentMarkdown", "device a content"}});
+  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  core2.call({{"op", "update_outline_page"},
+              {"documentId", doc_id},
+              {"pageId", page_id},
+              {"icon", "B"},
+              {"coverJson", json{{"type", "preset"}, {"value", "blue"}}.dump()},
+              {"pinned", true}});
+
+  const json delta_a = core1.call(
+      {{"op", "sync_pack_delta"}, {"sinceLocalSeq", a_synced}});
+  const json delta_b = core2.call(
+      {{"op", "sync_pack_delta"}, {"sinceLocalSeq", b_synced}});
+
+  const json apply_a = core1.call({{"op", "sync_apply_delta"},
+                                   {"delta", delta_b},
+                                   {"lastSyncedLocalSeq", a_synced}});
+  const json apply_b = core2.call({{"op", "sync_apply_delta"},
+                                   {"delta", delta_a},
+                                   {"lastSyncedLocalSeq", b_synced}});
+  EXPECT_EQ(apply_a["conflictCopies"].get<int>(), 1);
+  EXPECT_EQ(apply_b["conflictCopies"].get<int>(), 1);
+
+  for (Core* core : {&core1, &core2}) {
+    const json listed = core->call(
+        {{"op", "list_outline_pages"}, {"documentId", doc_id}});
+    json primary;
+    json copy;
+    for (const auto& item : listed["items"]) {
+      if (item["id"] == page_id) {
+        primary = item;
+      } else if (item["title"].get<std::string>().find(
+                     "[Conflict Copy]") != std::string::npos) {
+        copy = item;
+      }
+    }
+    ASSERT_FALSE(primary.is_null());
+    ASSERT_FALSE(copy.is_null());
+    EXPECT_EQ(primary["icon"].get<std::string>(), "B");
+    EXPECT_TRUE(primary["pinned"].get<bool>());
+    EXPECT_NE(primary["coverJson"].get<std::string>().find("blue"),
+              std::string::npos);
+    EXPECT_NE(copy["title"].get<std::string>().find("Device A Title"),
+              std::string::npos);
+    EXPECT_EQ(copy["icon"].get<std::string>(), "A");
+    EXPECT_FALSE(copy["pinned"].get<bool>());
+    EXPECT_NE(copy["coverJson"].get<std::string>().find("amber"),
+              std::string::npos);
+    const json full = core->call({{"op", "get_outline_page"},
+                                  {"documentId", doc_id},
+                                  {"pageId", copy["id"]}});
+    EXPECT_NE(full.dump().find("device a content"), std::string::npos);
+  }
 }
 
 TEST(Outline, ExportMarkdownTreeRejectsRootOverwriteAndSymlink) {
