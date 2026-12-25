@@ -1358,6 +1358,11 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
       const std::string rbasic = m.value("basicMarkdown", "");
       const std::string rdetail = m.value("detailMarkdown", "");
 
+      const auto remote_it = remote_attachments.find(id);
+      const std::vector<MemoAttachmentRow> remote_rows =
+          remote_it == remote_attachments.end()
+              ? std::vector<MemoAttachmentRow>{}
+              : remote_it->second;
       sel.reset();
       sel.bind_text_static(1, id);
       std::string loser_basic;
@@ -1370,7 +1375,45 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         const std::string lbasic = sel.column_text(2);
         const std::string ldetail = sel.column_text(3);
         const bool local_dirty = (lseq > last_synced_local_seq);
-        if (local_dirty && (lbasic != rbasic || ldetail != rdetail)) {
+        bool attachment_changed = false;
+        if (local_dirty && has_attachment_delta) {
+          auto normalize_rows = [](std::vector<MemoAttachmentRow> rows) {
+            std::sort(rows.begin(), rows.end(),
+                      [](const MemoAttachmentRow& a,
+                         const MemoAttachmentRow& b) {
+                        if (a.slot != b.slot) return a.slot < b.slot;
+                        if (a.sort_order != b.sort_order) {
+                          return a.sort_order < b.sort_order;
+                        }
+                        if (a.sha256 != b.sha256) return a.sha256 < b.sha256;
+                        if (a.name != b.name) return a.name < b.name;
+                        if (a.mime != b.mime) return a.mime < b.mime;
+                        if (a.size != b.size) return a.size < b.size;
+                        return a.is_image < b.is_image;
+                      });
+            return rows;
+          };
+          const auto local_attachments =
+              normalize_rows(load_memo_attachments_tx(db, id));
+          const auto remote_sorted = normalize_rows(remote_rows);
+          attachment_changed =
+              local_attachments.size() != remote_sorted.size();
+          if (!attachment_changed) {
+            for (size_t i = 0; i < local_attachments.size(); ++i) {
+              const auto& a = local_attachments[i];
+              const auto& b = remote_sorted[i];
+              if (a.slot != b.slot || a.sort_order != b.sort_order ||
+                  a.sha256 != b.sha256 || a.name != b.name ||
+                  a.mime != b.mime || a.size != b.size ||
+                  a.is_image != b.is_image) {
+                attachment_changed = true;
+                break;
+              }
+            }
+          }
+        }
+        if (local_dirty && (lbasic != rbasic || ldetail != rdetail ||
+                            attachment_changed)) {
           has_conflict = true;
           if (rhlc > lhlc) {
             loser_basic = lbasic;
@@ -1387,11 +1430,6 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         }
       }
 
-      const auto remote_it = remote_attachments.find(id);
-      const std::vector<MemoAttachmentRow> remote_rows =
-          remote_it == remote_attachments.end()
-              ? std::vector<MemoAttachmentRow>{}
-              : remote_it->second;
       ensure_remote_blobs_in_outline(db, rbasic, std::nullopt);
       ensure_remote_blobs_in_outline(db, rdetail, std::nullopt);
       for (const auto& a : remote_rows) {
