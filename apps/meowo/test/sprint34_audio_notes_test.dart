@@ -509,15 +509,17 @@ void main() {
         title: 'Retry Lecture',
         kind: DocumentKind.paged,
       );
+      final bridge = _FakeAudioBridge();
       final audio = AudioNoteController(
         repository: repo,
         documentId: opened.document.id,
         readOnly: false,
-        bridge: _FakeAudioBridge(),
+        bridge: bridge,
       );
       addTearDown(audio.dispose);
 
       expect(await audio.startRecording(), isTrue);
+      bridge.recordingElapsedMs = 4200;
       expect(
         await audio.stopAndSaveRecording(
           defaultTitleBuilder: (n) => 'Retry $n',
@@ -532,7 +534,7 @@ void main() {
         defaultTitleBuilder: (n) => 'Retry $n',
       );
       expect(retried, isNotNull);
-      expect(retried!.durationMs, greaterThan(0));
+      expect(retried!.durationMs, 4200);
       expect(audio.errorCode, isNull);
       expect(audio.hasPendingRecording, isFalse);
       expect(audio.sessions, hasLength(1));
