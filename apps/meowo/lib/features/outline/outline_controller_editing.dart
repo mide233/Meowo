@@ -670,7 +670,20 @@ extension OutlineControllerEditing on OutlineController {
       convertBlockKind(index, OutlineBlockKind.paragraph);
       return;
     }
-    if (index == 0) return;
+    if (index == 0) {
+      if (cur.text.isEmpty && _blocks.length > 1) {
+        _pushUndo(null);
+        _blocks.removeAt(0);
+        final next = _blocks.first;
+        _focusedBlockId = next.isTextual ? next.id : null;
+        _pendingFocusOffset = next.isTextual ? 0 : -1;
+        _bufferVersion++;
+        _onBlockContentChanged();
+        _markDirty();
+        _notify();
+      }
+      return;
+    }
     final prev = _blocks[index - 1];
     if (!prev.isTextual) {
       if (cur.text.isEmpty) deleteBlock(index);

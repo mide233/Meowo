@@ -7,7 +7,136 @@ import '../editor/math_text.dart';
 /// character offsets (100% CJK IME safe) while styling bold, italic, strike,
 /// highlight, inline code, inline math, links, wiki-links, and Find matches.
 class OutlineTextEditingController extends TextEditingController {
-  OutlineTextEditingController({super.text});
+  OutlineTextEditingController({
+    String? text,
+    bool useLeadingSentinel = false,
+  })  : _useLeadingSentinel = useLeadingSentinel,
+        super(
+          text: useLeadingSentinel
+              ? '$leadingSentinel${text ?? ''}'
+              : (text ?? ''),
+        );
+
+  /// Invisible leading sentinel used on Android/mobile soft keyboards so that
+  /// pressing Backspace on an empty block or at logical offset 0 deletes this
+  /// character and fires `onChanged` instead of being silently swallowed.
+  static const String leadingSentinel = '\u200B';
+
+  bool _useLeadingSentinel;
+  bool get useLeadingSentinel => _useLeadingSentinel;
+
+  int get sentinelOffset =>
+      (_useLeadingSentinel && text.startsWith(leadingSentinel)) ? 1 : 0;
+
+  String get logicalText =>
+      _useLeadingSentinel ? text.replaceAll(leadingSentinel, '') : text;
+
+  int toRawOffset(int logicalOffset) =>
+      (logicalOffset + sentinelOffset).clamp(sentinelOffset, text.length);
+
+  int toLogicalOffset(int rawOffset) =>
+      (rawOffset - sentinelOffset).clamp(0, logicalText.length);
+
+  TextEditingValue get logicalValue {
+    final sOff = sentinelOffset;
+    final body = logicalText;
+    final maxLen = body.length;
+    final sel = value.selection;
+    final comp = value.composing;
+    return TextEditingValue(
+      text: body,
+      selection: sel.isValid
+          ? TextSelection(
+              baseOffset: (sel.baseOffset - sOff).clamp(0, maxLen),
+              extentOffset: (sel.extentOffset - sOff).clamp(0, maxLen),
+              affinity: sel.affinity,
+              isDirectional: sel.isDirectional,
+            )
+          : TextSelection.collapsed(offset: maxLen),
+      composing: comp.isValid
+          ? TextRange(
+              start: (comp.start - sOff).clamp(0, maxLen),
+              end: (comp.end - sOff).clamp(0, maxLen),
+            )
+          : TextRange.empty,
+    );
+  }
+
+  void setLogicalValue(TextEditingValue logical) {
+    if (!_useLeadingSentinel) {
+      value = logical;
+      return;
+    }
+    final clean = logical.text.replaceAll(leadingSentinel, '');
+    final full = '$leadingSentinel$clean';
+    final maxLen = full.length;
+    final sel = logical.selection;
+    final comp = logical.composing;
+    super.value = TextEditingValue(
+      text: full,
+      selection: sel.isValid
+          ? TextSelection(
+              baseOffset: (sel.baseOffset + 1).clamp(1, maxLen),
+              extentOffset: (sel.extentOffset + 1).clamp(1, maxLen),
+              affinity: sel.affinity,
+              isDirectional: sel.isDirectional,
+            )
+          : TextSelection.collapsed(offset: maxLen),
+      composing: comp.isValid && !comp.isCollapsed
+          ? TextRange(
+              start: (comp.start + 1).clamp(1, maxLen),
+              end: (comp.end + 1).clamp(1, maxLen),
+            )
+          : TextRange.empty,
+    );
+  }
+
+  void setLogicalText(String newText, {int? collapsedOffset}) {
+    final clean = _useLeadingSentinel
+        ? newText.replaceAll(leadingSentinel, '')
+        : newText;
+    final off = (collapsedOffset ?? clean.length).clamp(0, clean.length);
+    setLogicalValue(
+      TextEditingValue(
+        text: clean,
+        selection: TextSelection.collapsed(offset: off),
+      ),
+    );
+  }
+
+  void setUseLeadingSentinel(bool enabled) {
+    if (_useLeadingSentinel == enabled) return;
+    final composing = value.composing.isValid && !value.composing.isCollapsed;
+    final prev = logicalValue;
+    _useLeadingSentinel = enabled;
+    if (!composing) {
+      setLogicalValue(prev);
+    }
+  }
+
+  @override
+  set value(TextEditingValue newValue) {
+    var adjusted = newValue;
+    final composing =
+        newValue.composing.isValid && !newValue.composing.isCollapsed;
+    if (_useLeadingSentinel &&
+        newValue.text.startsWith(leadingSentinel) &&
+        !composing &&
+        newValue.selection.isValid &&
+        (newValue.selection.baseOffset == 0 ||
+            newValue.selection.extentOffset == 0)) {
+      final maxLen = newValue.text.length;
+      adjusted = newValue.copyWith(
+        selection: TextSelection(
+          baseOffset: newValue.selection.baseOffset.clamp(1, maxLen),
+          extentOffset: newValue.selection.extentOffset.clamp(1, maxLen),
+          affinity: newValue.selection.affinity,
+          isDirectional: newValue.selection.isDirectional,
+        ),
+      );
+    }
+    super.value = adjusted;
+  }
 
   String _highlightQuery = '';
   bool _isActiveFindBlock = false;
@@ -47,12 +176,18 @@ class OutlineTextEditingController extends TextEditingController {
       fontWeight: FontWeight.w400,
     );
     final raw = text;
+    final hasSentinel =
+        _useLeadingSentinel && raw.startsWith(leadingSentinel);
     if (raw.isEmpty) return TextSpan(style: base, text: '');
+    if (hasSentinel && raw.length == 1) {
+      return TextSpan(style: base, text: leadingSentinel);
+    }
 
     final composingValid =
         withComposing && value.composing.isValid && !value.composing.isCollapsed;
     final key = (
       raw,
+      hasSentinel,
       composingValid ? value.composing : TextRange.empty,
       _highlightQuery,
       _isActiveFindBlock,
@@ -65,13 +200,18 @@ class OutlineTextEditingController extends TextEditingController {
     }
 
     final children = <InlineSpan>[];
+    final body = hasSentinel ? raw.substring(1) : raw;
+    if (hasSentinel) {
+      children.add(TextSpan(text: leadingSentinel, style: base));
+    }
     if (composingValid) {
-      final cStart = value.composing.start.clamp(0, raw.length);
-      final cEnd = value.composing.end.clamp(cStart, raw.length);
+      final shift = hasSentinel ? 1 : 0;
+      final cStart = (value.composing.start - shift).clamp(0, body.length);
+      final cEnd = (value.composing.end - shift).clamp(cStart, body.length);
       if (cStart > 0) {
         _appendStyledRange(
           children,
-          raw.substring(0, cStart),
+          body.substring(0, cStart),
           base,
           markerStyle,
           scheme,
@@ -80,15 +220,15 @@ class OutlineTextEditingController extends TextEditingController {
       if (cEnd > cStart) {
         children.add(
           TextSpan(
-            text: raw.substring(cStart, cEnd),
+            text: body.substring(cStart, cEnd),
             style: base.copyWith(decoration: TextDecoration.underline),
           ),
         );
       }
-      if (cEnd < raw.length) {
+      if (cEnd < body.length) {
         _appendStyledRange(
           children,
-          raw.substring(cEnd),
+          body.substring(cEnd),
           base,
           markerStyle,
           scheme,
@@ -100,7 +240,7 @@ class OutlineTextEditingController extends TextEditingController {
       return res;
     }
 
-    _appendStyledRange(children, raw, base, markerStyle, scheme);
+    _appendStyledRange(children, body, base, markerStyle, scheme);
     final res = TextSpan(style: base, children: children);
     _cachedKey = key;
     _cachedSpan = res;
@@ -362,7 +502,9 @@ class _OutlineInlineDisplayState extends State<OutlineInlineDisplay> {
         _cachedSpans = null;
         _cachedKey = null;
       }
-      if (widget.placeholder.isEmpty) return const SizedBox(height: 22);
+      if (widget.placeholder.isEmpty) {
+        return const SizedBox(width: double.infinity, height: 24);
+      }
       return Text(
         widget.placeholder,
         style: widget.style.copyWith(

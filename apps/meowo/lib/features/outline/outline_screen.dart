@@ -314,8 +314,8 @@ class OutlineScreenState extends State<OutlineScreen> {
     if (tc == null || ctrl.focusedBlockId == null) return;
     final idx = ctrl.blocks.indexWhere((b) => b.id == ctrl.focusedBlockId);
     if (idx < 0) return;
-    final next = toggleInlineMarker(tc.value, marker);
-    tc.value = next;
+    final next = toggleInlineMarker(tc.logicalValue, marker);
+    tc.setLogicalValue(next);
     ctrl.updateBlockText(
       idx,
       next.text,
@@ -339,8 +339,8 @@ class OutlineScreenState extends State<OutlineScreen> {
     );
     if (url == null || url.trim().isEmpty || !mounted) return;
     if (tc != null && idx >= 0) {
-      final next = applyInlineLink(tc.value, url.trim());
-      tc.value = next;
+      final next = applyInlineLink(tc.logicalValue, url.trim());
+      tc.setLogicalValue(next);
       ctrl.updateBlockText(
         idx,
         next.text,

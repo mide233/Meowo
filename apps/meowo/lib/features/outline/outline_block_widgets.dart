@@ -69,10 +69,22 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
       widget.block.kind != OutlineBlockKind.callout &&
       widget.block.kind != OutlineBlockKind.blockquote;
 
+  bool get _usesLeadingSentinel =>
+      widget.block.isTextual &&
+      (widget.index > 0 ||
+          widget.block.kind != OutlineBlockKind.paragraph ||
+          widget.controller.blocks.length > 1);
+
   @override
   void initState() {
     super.initState();
-    _textCtrl = OutlineTextEditingController(text: widget.block.text);
+    _textCtrl = OutlineTextEditingController(
+      useLeadingSentinel: _usesLeadingSentinel,
+    );
+    _textCtrl.setLogicalText(
+      widget.block.text,
+      collapsedOffset: widget.block.text.length,
+    );
     _toggleBodyCtrl = OutlineTextEditingController(text: widget.block.secondaryText);
     _focusNode = FocusNode(onKeyEvent: _handleKeyEvent);
     _focusNode.addListener(_onFocusChanged);
@@ -101,7 +113,14 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
       if (!_focusNode.hasFocus) _focusNode.requestFocus();
       if (pendingOffset >= 0 && !_isComposing) {
         _textCtrl.selection = TextSelection.collapsed(
-          offset: pendingOffset.clamp(0, _textCtrl.text.length),
+          offset: _textCtrl.toRawOffset(pendingOffset),
+        );
+      } else if (!_isComposing &&
+          _usesLeadingSentinel &&
+          (!_textCtrl.selection.isValid ||
+              _textCtrl.selection.baseOffset == 0)) {
+        _textCtrl.selection = TextSelection.collapsed(
+          offset: _textCtrl.text.length,
         );
       }
     });
@@ -113,26 +132,25 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
     final pendingOff = widget.isFocused
         ? widget.controller.consumePendingFocusOffset()
         : -1;
+    if (!_isComposing) {
+      _textCtrl.setUseLeadingSentinel(_usesLeadingSentinel);
+    }
     if (widget.controller.bufferVersion != _lastVer) {
       _lastVer = widget.controller.bufferVersion;
-      if (!_isComposing && _textCtrl.text != widget.block.text) {
+      if (!_isComposing && _textCtrl.logicalText != widget.block.text) {
         final safeOff = pendingOff >= 0
             ? pendingOff.clamp(0, widget.block.text.length)
             : (_textCtrl.selection.isValid
-                  ? _textCtrl.selection.baseOffset.clamp(
-                      0,
-                      widget.block.text.length,
-                    )
+                  ? _textCtrl
+                        .toLogicalOffset(_textCtrl.selection.baseOffset)
+                        .clamp(0, widget.block.text.length)
                   : widget.block.text.length);
-        _textCtrl.value = TextEditingValue(
-          text: widget.block.text,
-          selection: TextSelection.collapsed(offset: safeOff),
-        );
+        _textCtrl.setLogicalText(widget.block.text, collapsedOffset: safeOff);
       } else if (pendingOff >= 0 &&
           !_isComposing &&
-          _textCtrl.text == widget.block.text) {
+          _textCtrl.logicalText == widget.block.text) {
         _textCtrl.selection = TextSelection.collapsed(
-          offset: pendingOff.clamp(0, _textCtrl.text.length),
+          offset: _textCtrl.toRawOffset(pendingOff),
         );
       }
       if (_toggleBodyCtrl.text != widget.block.secondaryText) {
@@ -140,9 +158,9 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
       }
     } else if (pendingOff >= 0 &&
         !_isComposing &&
-        _textCtrl.text == widget.block.text) {
+        _textCtrl.logicalText == widget.block.text) {
       _textCtrl.selection = TextSelection.collapsed(
-        offset: pendingOff.clamp(0, _textCtrl.text.length),
+        offset: _textCtrl.toRawOffset(pendingOff),
       );
     }
     final findQuery =
@@ -187,7 +205,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
     }
     if (key == LogicalKeyboardKey.backspace &&
         _textCtrl.selection.isCollapsed &&
-        _textCtrl.selection.baseOffset == 0 &&
+        _textCtrl.toLogicalOffset(_textCtrl.selection.baseOffset) == 0 &&
         widget.block.isTextual) {
       ctrl.mergeWithPreviousBlock(widget.index);
       return KeyEventResult.handled;
@@ -202,8 +220,8 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
         ctrl.slashTrigger == null &&
         ctrl.wikiTrigger == null) {
       final off = _textCtrl.selection.isValid
-          ? _textCtrl.selection.baseOffset
-          : _textCtrl.text.length;
+          ? _textCtrl.toLogicalOffset(_textCtrl.selection.baseOffset)
+          : _textCtrl.logicalText.length;
       ctrl.splitBlockAt(widget.index, off);
       return KeyEventResult.handled;
     }
@@ -422,43 +440,84 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
         ),
       );
     }
-    return TextField(
+    final hintStyle = effectiveStyle.copyWith(
+      color: Theme.of(context)
+          .colorScheme
+          .onSurfaceVariant
+          .withValues(alpha: 0.4),
+    );
+    final useOverlayHint = _usesLeadingSentinel && placeholder.isNotEmpty;
+    final field = TextField(
       controller: _textCtrl,
       focusNode: _focusNode,
       maxLines: null,
       style: effectiveStyle,
       keyboardType: TextInputType.multiline,
       decoration: MeowoSurface.borderlessInputDecoration(
-        hintText: placeholder,
-        hintStyle: effectiveStyle.copyWith(
-          color: Theme.of(context)
-              .colorScheme
-              .onSurfaceVariant
-              .withValues(alpha: 0.4),
-        ),
+        hintText: useOverlayHint ? '' : placeholder,
+        hintStyle: hintStyle,
         contentPadding: EdgeInsets.zero,
       ),
       onChanged: (v) {
+        String logicalText;
+        int logicalOffset;
+        if (_usesLeadingSentinel &&
+            !v.startsWith(OutlineTextEditingController.leadingSentinel)) {
+          final hadText = widget.block.text;
+          final clean = v.replaceAll(
+            OutlineTextEditingController.leadingSentinel,
+            '',
+          );
+          final deletedAtStart = _textCtrl.selection.isCollapsed &&
+              _textCtrl.selection.baseOffset == 0;
+          if (deletedAtStart &&
+              ((hadText.isEmpty && clean.isEmpty) ||
+                  (hadText.isNotEmpty &&
+                      clean == hadText &&
+                      !v.contains(
+                        OutlineTextEditingController.leadingSentinel,
+                      )))) {
+            _textCtrl.setLogicalText(hadText, collapsedOffset: 0);
+            widget.controller.mergeWithPreviousBlock(widget.index);
+            return;
+          }
+          final rawOff = _textCtrl.selection.isValid
+              ? _textCtrl.selection.baseOffset
+              : v.length;
+          logicalOffset = v
+              .substring(0, rawOff.clamp(0, v.length))
+              .replaceAll(OutlineTextEditingController.leadingSentinel, '')
+              .length;
+          _textCtrl.setLogicalText(clean, collapsedOffset: logicalOffset);
+          logicalText = clean;
+        } else {
+          logicalText = _usesLeadingSentinel
+              ? v.replaceAll(OutlineTextEditingController.leadingSentinel, '')
+              : v;
+          logicalOffset = _textCtrl.selection.isValid
+              ? _textCtrl.toLogicalOffset(_textCtrl.selection.baseOffset)
+              : logicalText.length;
+        }
         if (!_isComposing &&
             _splitsOnEnter &&
             widget.controller.slashTrigger == null &&
             widget.controller.wikiTrigger == null &&
-            v.contains('\n')) {
-          final selBase = _textCtrl.selection.isValid
-              ? _textCtrl.selection.baseOffset
-              : v.length;
+            logicalText.contains('\n')) {
+          final selBase = logicalOffset.clamp(0, logicalText.length);
           int nlIdx = -1;
           if (selBase > 0 &&
-              selBase <= v.length &&
-              v.codeUnitAt(selBase - 1) == 0x0A) {
+              selBase <= logicalText.length &&
+              logicalText.codeUnitAt(selBase - 1) == 0x0A) {
             nlIdx = selBase - 1;
           } else {
-            nlIdx = v.indexOf('\n');
+            nlIdx = logicalText.indexOf('\n');
           }
-          final removeStart =
-              (nlIdx > 0 && v.codeUnitAt(nlIdx - 1) == 0x0D) ? nlIdx - 1 : nlIdx;
-          final withoutNl =
-              v.substring(0, removeStart) + v.substring(nlIdx + 1);
+          final removeStart = (nlIdx > 0 &&
+                  logicalText.codeUnitAt(nlIdx - 1) == 0x0D)
+              ? nlIdx - 1
+              : nlIdx;
+          final withoutNl = logicalText.substring(0, removeStart) +
+              logicalText.substring(nlIdx + 1);
           widget.controller.splitBlockAtWithText(
             widget.index,
             withoutNl,
@@ -468,13 +527,27 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
         }
         widget.controller.updateBlockText(
           widget.index,
-          v,
-          cursorOffset: _textCtrl.selection.isValid
-              ? _textCtrl.selection.baseOffset
-              : v.length,
+          logicalText,
+          cursorOffset: logicalOffset,
           applyInputRules: !_isComposing,
         );
       },
+    );
+    if (!useOverlayHint) return field;
+    return Stack(
+      alignment: AlignmentDirectional.topStart,
+      children: [
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _textCtrl,
+          builder: (context, _, _) {
+            if (_textCtrl.logicalText.isNotEmpty) {
+              return const SizedBox.shrink();
+            }
+            return IgnorePointer(child: Text(placeholder, style: hintStyle));
+          },
+        ),
+        field,
+      ],
     );
   }
 

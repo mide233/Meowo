@@ -1291,5 +1291,151 @@ final greeting = 'hello';
       expect(reparsed[1].kind, OutlineBlockKind.toggle);
       expect(reparsed[1].secondaryText, blocks[1].secondaryText);
     });
+
+    testWidgets(
+      'sentinel controller clamps offset 0->1 and preserves CJK composing length',
+      (tester) async {
+        final tc = OutlineTextEditingController(useLeadingSentinel: true);
+        tc.setLogicalText('**hi** 你好', collapsedOffset: 0);
+        expect(tc.text, '${OutlineTextEditingController.leadingSentinel}**hi** 你好');
+        expect(tc.selection.baseOffset, 1);
+
+        // Attempting to place cursor at raw offset 0 clamps back to 1.
+        tc.value = tc.value.copyWith(
+          selection: const TextSelection.collapsed(offset: 0),
+        );
+        expect(tc.selection.baseOffset, 1);
+
+        // Composing range shifted by sentinel matches exact UTF-16 length.
+        tc.value = const TextEditingValue(
+          text: '${OutlineTextEditingController.leadingSentinel}**hi** nihao',
+          selection: TextSelection.collapsed(offset: 13),
+          composing: TextRange(start: 8, end: 13),
+        );
+        TextSpan? built;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: MeowoTheme.light(),
+            home: Builder(
+              builder: (context) {
+                built = tc.buildTextSpan(
+                  context: context,
+                  style: const TextStyle(fontSize: 15),
+                  withComposing: true,
+                );
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        );
+        expect(
+          built!.toPlainText(),
+          '${OutlineTextEditingController.leadingSentinel}**hi** nihao',
+        );
+        final composingSpan = built!.children!
+            .whereType<TextSpan>()
+            .firstWhere((s) => s.text == 'nihao');
+        expect(composingSpan.style?.decoration, TextDecoration.underline);
+        tc.dispose();
+      },
+    );
+
+    testWidgets(
+      'soft keyboard backspace deletes blank lines and merges blocks cleanly',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final opened = repo.createDocument(
+          title: 'Backspace Wiki',
+          kind: DocumentKind.outline,
+        );
+        final editorCtrl = EditorController(
+          repository: repo,
+          opened: opened,
+          readOnly: false,
+        );
+        final ctrl = editorCtrl.outlineController!;
+        await tester.runAsync(() => ctrl.initialize());
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: MeowoTheme.light(),
+            locale: const Locale('zh'),
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            home: Scaffold(
+              body: OutlineScreen(
+                editorController: editorCtrl,
+                controller: ctrl,
+                workspace: workspace,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Tap block 0 and create a blank second line via soft-keyboard newline.
+        await tester.tap(find.text('输入 / 插入块，或直接写 Markdown...'));
+        await tester.pumpAndSettle();
+        final firstTf = find.byType(TextField).last;
+        await tester.enterText(firstTf, 'First\n');
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        expect(ctrl.blocks.length, 2);
+        expect(ctrl.blocks[0].text, 'First');
+        expect(ctrl.blocks[1].text, '');
+        expect(ctrl.focusedBlockId, ctrl.blocks[1].id);
+
+        // Simulated Android IME Backspace deletes the leading sentinel -> '' with offset 0.
+        await tester.enterText(find.byType(TextField).last, '');
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        expect(ctrl.blocks.length, 1);
+        expect(ctrl.blocks[0].text, 'First');
+        expect(ctrl.focusedBlockId, ctrl.blocks[0].id);
+
+        // Create a second non-empty block and delete sentinel to merge it into First.
+        await tester.enterText(find.byType(TextField).last, 'First\nSecond');
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(ctrl.blocks.length, 2);
+        expect(ctrl.blocks[1].text, 'Second');
+
+        // Backspace at offset 0 of non-empty block removes only the sentinel.
+        final tf2 = tester.widget<TextField>(find.byType(TextField).last);
+        tf2.controller!.value = const TextEditingValue(
+          text: 'Second',
+          selection: TextSelection.collapsed(offset: 0),
+        );
+        tf2.onChanged!('Second');
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(ctrl.blocks.length, 1);
+        expect(ctrl.blocks[0].text, 'FirstSecond');
+
+        // Blank top line (index 0) above another block can also be deleted via Backspace.
+        ctrl.splitBlockAtWithText(0, 'Below', 0);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(ctrl.blocks.length, 2);
+        expect(ctrl.blocks[0].text, '');
+        ctrl.focusBlock(ctrl.blocks[0].id, offset: 0);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        ctrl.mergeWithPreviousBlock(0);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(ctrl.blocks.length, 1);
+        expect(ctrl.blocks[0].text, 'Below');
+
+        await tester.runAsync(() => ctrl.flush());
+        editorCtrl.dispose();
+      },
+    );
   });
 }
