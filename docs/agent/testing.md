@@ -22,11 +22,12 @@
 ## 2. 当前可担保的结果（alpha.27 / `fix/qa-hardening-curated`）
 
 - `python3 scripts/check_android_bridge.py`：通过。
-- C++ GTest：**192/192**（构建目录 `packages/meowo_core/native/build`，二进制 `meowo_core_tests`，15 suites）。
+- C++ GTest：**193/193**（构建目录 `packages/meowo_core/native/build`，二进制 `meowo_core_tests`，15 suites）。
 - `flutter analyze`：无问题。
-- Flutter：**759/759**（`flutter test -j 2 --timeout=60s`；全量运行 758/759 通过，修正新增测试输入后重跑 `outline_test.dart` 31/31 通过）。
-- arm64 release APK：**33.4 MB**（`33,371,470 bytes`，`scripts/build_android_apk.sh` 静态校验通过 `arm64-v8a` / `1.0.0-alpha.27+27`，预算 `< 50 MB`）。
-- Pixel 3 XL（`8AFY0K01A`，Android 15）冒烟：`adb install -r` 成功，冷启动 `392 ms`（`LaunchState: COLD`），首页/待办/便签切换、大纲页及页内查找 bar、设置页 `版本 · 1.0.0-alpha.27` 视觉核验正常，`logcat`（`flutter:E`/`AndroidRuntime:E`/`DEBUG:F`/`libc:F`/`*:F`）0 报错。未在真机覆盖的路径：系统多选器批量导入、录音异常中断/恢复、Vault 备份损坏恢复、跨设备同步传输（尚未开发）。
+- Flutter：**760/760**（`flutter test -j 2 --timeout=60s`，全量实测通过）。
+- Android 原生库 `libmeowo_core.so`：P3 修改后已通过 `scripts/build_android_core.sh` 重编同步。
+- arm64 release APK：**33.4 MB**（`33,371,470 bytes`，`scripts/build_android_apk.sh` 静态校验通过 `arm64-v8a` / `1.0.0-alpha.27+27`，构建于 P3 之前的 `bbedcd4`；P3 后尚未重打 APK）。
+- Pixel 3 XL（`8AFY0K01A`，Android 15）冒烟（`bbedcd4` APK）：`adb install -r` 成功，冷启动 `392 ms`（`LaunchState: COLD`），首页/待办/便签切换、大纲页及页内查找 bar、设置页 `版本 · 1.0.0-alpha.27` 视觉核验正常，`logcat`（`flutter:E`/`AndroidRuntime:E`/`DEBUG:F`/`libc:F`/`*:F`）0 报错。未在真机覆盖的路径：系统多选器批量导入、录音异常中断/恢复、Vault 备份损坏恢复、跨设备同步传输（尚未开发）。
 
 以上数字是本分支最新实测确认结果。每次变更后请重跑并更新此节，不得沿用旧数字。
 
