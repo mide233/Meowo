@@ -22,11 +22,11 @@
 ## 2. 当前可担保的结果（alpha.27 / `fix/qa-hardening-curated`）
 
 - `python3 scripts/check_android_bridge.py`：通过。
-- C++ GTest：**194/194**（构建目录 `packages/meowo_core/native/build`，二进制 `meowo_core_tests`，15 suites；含 Wave 4 多句柄 `next_local_seq`、`search_fts_map`、`optimize_workspace` 宽限期、`publish_temp_file`、笔画键转义回归测试）。
+- C++ GTest：**196/196**（构建目录 `packages/meowo_core/native/build`，二进制 `meowo_core_tests`，15 suites；含 Round-2 新增 `Round2FtsMapOutlineTrashPublishReadOnlyAndMemoCurrencyTag` 与 `Round2BookNotePageFullScanSearchAndEpubReflowRgba`）。
 - `flutter analyze`：无问题。
-- Flutter：**768/768**（`flutter test -j 2 --timeout=60s` 全量实测 767/768，唯一失败 `tablet_feedback_fixes_test.dart` 已对齐随手画关闭丢弃确认框并复跑 **16/16** 通过）。
-- arm64 release APK：**33.4 MB**（`33,408,894 bytes`，基于 `16d510d`，`scripts/build_android_apk.sh` 静态校验通过 `arm64-v8a` / `1.0.0-alpha.27+27`，Gradle daemon 已通过 `./gradlew --stop` 停止，预算 `< 50 MB`）。
-- Pixel 3 XL（`8AFY0K01A`，Android 15）：已安装 `16d510d` Release APK（`Success`），冷启动 **`439 ms`**（`Status: ok`）；已实测：① 资料库/待办/便签切换；② 待办下打开「全局搜索」后返回仍停留在待办（无双层返回跳回资料库）；③ 便签随手画有笔迹时系统返回弹出「放弃涂鸦？」确认框并正常放弃；④ 浅/深色设置页（`版本 · 1.0.0-alpha.27`）与「存储与健康检查」sheet（`数据库完整性校验通过`，含既有真机库 `search_fts_map` 自动建表回填、421.9 MB 书籍 + 859.2 KB 笔记，页脚按钮无溢出，暗色层级对比清晰）；⑤ Outline 知识库工具栏 `+` 斜杠命令弹出、块类型选择器将 `Hello world` 转为一级标题并撤销、Gboard 连续两次回车（2 → 4 块）再在 650 ms 防抖窗口内连续两次退格（4 → 2 块，composing 下划线正常且无 `\u200B` 泄漏，测试文档已恢复原状）；⑥ `logcat`（`flutter:E`/`AndroidRuntime:E`/`DEBUG:F`/`libc:F`/`*:F`）**0 报错**。未覆盖真机路径：系统多选器批量导入、录音异常中断/恢复、Vault 备份损坏恢复、多画纸无限画布导出 PDF、跨设备同步传输（尚未开发）。
+- Flutter：**772/772**（`flutter test -j 2 --timeout=60s` 全量实测 769/772，修复 `canvas_view_overlays.dart` 实时设备工具预览取消、`alpha18_pro_features_test.dart` 断开连接线断言与 `core_integration_test.dart` `expectLater` 提前挂载后，复跑 `alpha18_pro_features_test.dart` / `study_ui_test.dart` / `core_integration_test.dart` **71/71** 全部通过）。
+- arm64 release APK：**33.5 MB**（`33,480,790 bytes`，基于 Round-2 加固提交 `5dbf3b1` + 重编 `libmeowo_core.so`，`scripts/build_android_apk.sh` 静态校验通过 `arm64-v8a` / `1.0.0-alpha.27+27`，Gradle daemon 已通过 `./gradlew --stop` 停止，预算 `< 50 MB`）。
+- Pixel 3 XL（`8AFY0K01A`，Android 15）：此前在 `16d510d` Release APK 完成全套真机冒烟（冷启动 `439 ms`、返回保页、随手画丢弃确认、浅/深色设置与健康检查、Outline 工具栏与 650ms 连续退格、`logcat` 0 报错）；**本轮 Round-2 APK 构建时 `adb devices` 未连接设备，尚未上机复测**。未覆盖真机路径：系统多选器批量导入、录音异常中断/恢复、Vault 备份损坏恢复、多画纸无限画布导出 PDF、跨设备同步传输（尚未开发）。
 
 以上数字是本分支最新实测确认结果。每次变更后请重跑并更新此节，不得沿用旧数字。
 

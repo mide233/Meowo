@@ -14,6 +14,7 @@
 | `meowo_workspace_close` | `void (uint64_t handle)` | 关闭句柄；`0` 安全无操作；析构在句柄表锁外执行 |
 | `meowo_invoke` | `char* (uint64_t handle, const char* request, char** error)` | 执行 JSON 请求，返回 JSON（`meowo_free`）；失败返回 `NULL` |
 | `meowo_render_book_page_rgba` | `uint8_t* (handle, doc_id, page_index, scale, clip_x/y/w/h, out_w/h/stride, error)` | MuPDF 会话+显示列表缓存直接渲染整页或 tile（`clip_w>0 && clip_h>0`）为 RGBA8888（`meowo_buffer_free`）；不持 `catalog_mutex_` |
+| `meowo_render_epub_reflow_rgba` | `uint8_t* (handle, doc_id, page_index, width, height, font_size, scale, out_w/h/stride, error)` | 按指定重排参数（宽度/高度/字号）直接将 EPUB 页面渲染为 RGBA8888（不回退到固定 A4 布局，`meowo_buffer_free`） |
 | `meowo_get_page_packed` | `uint8_t* (handle, request_json, size_t* out_size, char** error)` | 返回二进制 `MPK1` 单页数据（`meowo_buffer_free`），免去密集笔画 JSON 往返 |
 | `meowo_save_document_packed` | `char* (handle, const uint8_t* payload, size_t payload_size, char** error)` | 提交 `MPK1` 批次保存，返回 JSON（`meowo_free`） |
 | `meowo_free` / `meowo_buffer_free` | `void (char*)` / `void (uint8_t*)` | 释放字符串（含 `*error`）/ 释放二进制缓冲 |
@@ -110,7 +111,7 @@
 ### 3.7 维护、整库备份与同步（7）
 | op | 属性 | 说明 |
 |---|---|---|
-| `publish_temp_file` | 写 | 原子发布临时文件到外部目标路径（`overwrite=false` 不覆盖，拒绝符号链接/目录/特殊文件及工作区内部路径） |
+| `publish_temp_file` | RO | 原子发布外部临时文件到外部目标路径（允许只读工作区导出；`overwrite=false` 不覆盖，拒绝符号链接/目录/特殊文件及工作区内部源/目标路径） |
 | `optimize_workspace` | 写 | 孤儿 blob GC（在线运行带 5 分钟宽限期）+ 清理超过 1 小时的 `tmp/` 残留 + `PRAGMA wal_checkpoint(TRUNCATE)` + `PRAGMA optimize` |
 | `export_workspace_backup` / `inspect_workspace_backup` | RO | 流式导出/校验 `.meowo-vault` ZIP64 整库备份 |
 | `restore_workspace_backup` | 写 | `tmp/` 全量校验 → 自动快照至 `backups/`（保留 3 份）→ 原子切换（失败回滚） |
