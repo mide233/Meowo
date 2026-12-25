@@ -60,7 +60,7 @@
 | `save_document` | 写 | 事务提交页/图层/元素增删改排序（密集笔画走 `meowo_save_document_packed`） |
 | `rename_document` / `toggle_favorite` / `move_document` | 写 | 重命名 / 收藏 / 移动文件夹 |
 | `delete_document` / `restore_document` / `purge_document` | 写 | 移入回收站 / 还原 / 永久删除（写 `deleted_at` 并回收无引用候选 blob） |
-| `bulk_document_action` / `bulk_purge_documents` / `empty_trash` | 写 | 批量操作 / 批量永久删除 / 清空回收站 |
+| `bulk_document_action` / `bulk_purge_documents` / `empty_trash` | 写 | 批量操作（返回 `{"affected": N}`） / 批量永久删除 / 清空回收站 |
 
 ### 3.3 文件夹、设置、书签、阅读进度与封面（13）
 | op | 属性 | 说明 |
@@ -87,7 +87,7 @@
 |---|---|---|
 | `probe_book` | RO / 无全局锁 | 探测外部 PDF/EPUB 页数、标题、作者、加密状态 |
 | `import_book` / `import_markdown` | 写 | 流式导入 PDF/EPUB（≤2 GiB）或 Markdown 为文档 |
-| `export_original_book` / `export_pdf` | RO / 无全局锁 | 导出原书 / MuPDF 矢量导出含标注 PDF（支持进度与取消） |
+| `export_original_book` / `export_pdf` | RO / 无全局锁 | 导出原书 / MuPDF 矢量导出含标注 PDF（支持进度、取消及无极画布按页 `regionsByPage` 裁剪） |
 | `get_book_reader_info` | RO | 获取大纲、页码标签、页数等 |
 | `get_book_page_reader_data` / `search_book_text` | RO / 无全局锁 | 单页可选中文本与链接 / 书内全文检索 |
 | `get_epub_reflow_page` | RO / 无全局锁 | 按视口与字号重排 EPUB 页面 |
@@ -110,7 +110,8 @@
 ### 3.7 维护、整库备份与同步（7）
 | op | 属性 | 说明 |
 |---|---|---|
-| `optimize_workspace` | 写 | 孤儿 blob GC + 清理 `tmp/` + `PRAGMA wal_checkpoint(TRUNCATE)` + `PRAGMA optimize` |
+| `publish_temp_file` | 写 | 原子发布临时文件到外部目标路径（`overwrite=false` 不覆盖，拒绝符号链接/目录/特殊文件及工作区内部路径） |
+| `optimize_workspace` | 写 | 孤儿 blob GC（在线运行带 5 分钟宽限期）+ 清理超过 1 小时的 `tmp/` 残留 + `PRAGMA wal_checkpoint(TRUNCATE)` + `PRAGMA optimize` |
 | `export_workspace_backup` / `inspect_workspace_backup` | RO | 流式导出/校验 `.meowo-vault` ZIP64 整库备份 |
 | `restore_workspace_backup` | 写 | `tmp/` 全量校验 → 自动快照至 `backups/`（保留 3 份）→ 原子切换（失败回滚） |
 | `sync_pack_delta` / `sync_apply_delta` / `sync_status` | RO / 写 / RO | 增量打包 / HLC LWW 应用（含文件夹两阶段建树、文档、页面、图层、元素、便签及附件/标签、待办清单/条目、大纲、书签、阅读进度、EPUB 批注、可同步设置；校验父子归属、外键、64 位 ARGB 与远程 blob 占位，防墓碑复活冲突副本，仅当派生内容变化时重建索引，提交后持久化 HLC）/ 查询同步状态 |

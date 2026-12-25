@@ -71,6 +71,7 @@
 | `book_page_texts` | (**`document_id`**, **`page_index`**), `text_content` — 书籍已提取页文本 |
 | `book_index_jobs` | **`document_id`**, `total_pages`, `indexed_pages`, `status` (`pending\|running\|done\|skipped_encrypted\|failed`), `updated_at` |
 | `search_fts` | `FTS5` 虚表：`entity_kind`, `entity_id`, `document_id`, `page_index`（均 `UNINDEXED`）+ `content`，`tokenize='trigram'`。查询 `<3` UTF-8 码点回退 `LIKE`；损坏可由 `recreate_search_index` 重建 |
+| `search_fts_map` | 索引侧表：`(entity_kind, entity_id)` 主键 → `(document_id, fts_rowid)` + `search_fts_map_doc_idx`，把 FTS5 删除/更新从全表扫描降为 `O(log N)` 按 `rowid` 定位；可写打开既有 v5 库时自动创建并回填（只读打开不要求存在） |
 | `wikilinks` | (**`source_kind`**, **`source_id`**, **`target_title_norm`**), `source_doc_id`；`source_kind IN ('element_text','memo','epub_ann','outline_page')`。解析 `[[target#pN@coords|alias]]`（跳过代码/数学公式），小写归一化且保留标题内 `#`（如 `C#`） |
 | `embedded_tasks` | (**`source_kind`**, **`source_id`**, **`task_index`**), `document_id`, `page_index`, `title`, `completed`, `updated_at`；`source_kind IN ('element_text','memo','outline_page')`。提取代码块外 Markdown 复选框任务 |
 

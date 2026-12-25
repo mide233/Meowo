@@ -22,11 +22,11 @@
 ## 2. 当前可担保的结果（alpha.27 / `fix/qa-hardening-curated`）
 
 - `python3 scripts/check_android_bridge.py`：通过。
-- C++ GTest：**193/193**（构建目录 `packages/meowo_core/native/build`，二进制 `meowo_core_tests`，15 suites）。
+- C++ GTest：**194/194**（构建目录 `packages/meowo_core/native/build`，二进制 `meowo_core_tests`，15 suites；含 Wave 4 多句柄 `next_local_seq`、`search_fts_map`、`optimize_workspace` 宽限期、`publish_temp_file`、笔画键转义回归测试）。
 - `flutter analyze`：无问题。
-- Flutter：**762/762**（`flutter test -j 2 --timeout=60s`，全量实测通过）。
-- arm64 release APK：**33.4 MB**（`33,374,014 bytes`，基于 `c67dfa8`，`scripts/build_android_apk.sh` 静态校验通过 `arm64-v8a` / `1.0.0-alpha.27+27`，预算 `< 50 MB`）。
-- Pixel 3 XL（`8AFY0K01A`，Android 15）冒烟：`d87bb75` 已核验首页/待办/便签切换、空随手画返回关闭、大纲查找、设置页 `版本 · 1.0.0-alpha.27`；`c67dfa8` 已核验冷启动 `402 ms` 及点击 Gboard 真实退格键连续删除 2 个空白行（3 块 → 2 块 → 1 块，焦点与 composing 正常，测试页已恢复为空），`logcat`（`flutter:E`/`AndroidRuntime:E`/`DEBUG:F`/`libc:F`/`*:F`）0 报错。未在真机覆盖的路径：系统多选器批量导入、录音异常中断/恢复、Vault 备份损坏恢复、跨设备同步传输（尚未开发）。
+- Flutter：**768/768**（`flutter test -j 2 --timeout=60s` 全量实测 767/768，唯一失败 `tablet_feedback_fixes_test.dart` 已对齐随手画关闭丢弃确认框并复跑 **16/16** 通过）。
+- arm64 release APK：**33.4 MB**（`33,408,894 bytes`，基于 `16d510d`，`scripts/build_android_apk.sh` 静态校验通过 `arm64-v8a` / `1.0.0-alpha.27+27`，Gradle daemon 已通过 `./gradlew --stop` 停止，预算 `< 50 MB`）。
+- Pixel 3 XL（`8AFY0K01A`，Android 15）：此前 `c67dfa8` 已核验冷启动 `402 ms` 及 Gboard 退格删空行（`logcat` 0 报错）；**本轮 `16d510d` APK 构建完成时设备未连接（`adb devices -l` 为空），尚未在真机安装与实测**。待设备重连后执行真机回归。
 
 以上数字是本分支最新实测确认结果。每次变更后请重跑并更新此节，不得沿用旧数字。
 
