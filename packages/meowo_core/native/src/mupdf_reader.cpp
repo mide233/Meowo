@@ -1434,9 +1434,9 @@ std::string extract_book_page_text_doc(
         const std::string enc = encode_stext_char(ch->c);
         if (enc.empty()) continue;
         if (out.size() + enc.size() + 2 > maxBytes) {
-      if (truncated) *truncated = true;
-      return out;
-    }
+          if (truncated) *truncated = true;
+          return out;
+        }
         out.append(enc);
       }
       if (out.size() + 1 <= maxBytes) out.push_back('\n');

@@ -368,26 +368,49 @@ void AdvisoryFileLock::unlock() {
 // ---------------------------------------------------------------------------
 
 bool path_is_workspace_internal(const fs::path& candidate, const fs::path& root) {
-  std::error_code ec;
-  const fs::path canon_cand = fs::weakly_canonical(candidate, ec);
-  if (ec) return false;
-  const fs::path canon_root = fs::weakly_canonical(root, ec);
-  if (ec) return false;
+  std::error_code ec1;
+  std::error_code ec2;
+  fs::path canon_cand = fs::weakly_canonical(candidate, ec1);
+  if (ec1) canon_cand = candidate.lexically_normal();
+  fs::path canon_root = fs::weakly_canonical(root, ec2);
+  if (ec2) canon_root = root.lexically_normal();
+  auto parts_equal = [](const fs::path& a, const fs::path& b) {
+#ifdef _WIN32
+    const std::string sa = a.string();
+    const std::string sb = b.string();
+    if (sa.size() != sb.size()) return false;
+    for (size_t i = 0; i < sa.size(); ++i) {
+      const unsigned char ca = static_cast<unsigned char>(sa[i]);
+      const unsigned char cb = static_cast<unsigned char>(sb[i]);
+      const unsigned char la = (ca >= 'A' && ca <= 'Z') ? ca + 32 : ca;
+      const unsigned char lb = (cb >= 'A' && cb <= 'Z') ? cb + 32 : cb;
+      if (la != lb) return false;
+    }
+    return true;
+#else
+    return a == b;
+#endif
+  };
   for (const char* managed_dir : {"blobs", "tmp", "backups"}) {
     const fs::path dir = canon_root / managed_dir;
     auto r_it = dir.begin();
     auto c_it = canon_cand.begin();
     bool within = true;
     for (; r_it != dir.end(); ++r_it, ++c_it) {
-      if (c_it == canon_cand.end() || *r_it != *c_it) {
+      if (c_it == canon_cand.end() || !parts_equal(*r_it, *c_it)) {
         within = false;
         break;
       }
     }
     if (within) return true;
   }
-  if (canon_cand.parent_path() != canon_root) return false;
-  const std::string name = canon_cand.filename().string();
+  if (!parts_equal(canon_cand.parent_path(), canon_root)) return false;
+  std::string name = canon_cand.filename().string();
+#ifdef _WIN32
+  for (char& ch : name) {
+    if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch + 32);
+  }
+#endif
   return name == ".meowo.lock" || name == "workspace.sqlite" ||
          name.rfind("workspace.sqlite-", 0) == 0;
 }

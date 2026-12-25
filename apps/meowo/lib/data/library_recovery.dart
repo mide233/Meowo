@@ -66,20 +66,25 @@ Future<int> exportLibraryDirectoryToTarGz({
     if (targetType == FileSystemEntityType.notFound) {
       await tempFile.rename(targetPath);
     } else if (targetType == FileSystemEntityType.file) {
-      final backup = File(
-        '$targetPath.bak-${DateTime.now().microsecondsSinceEpoch}',
-      );
-      await targetFile.rename(backup.path);
-      try {
+      if (!Platform.isWindows) {
+        // POSIX rename(2) atomically replaces an existing regular file.
         await tempFile.rename(targetPath);
+      } else {
+        final backup = File(
+          '$targetPath.bak-${DateTime.now().microsecondsSinceEpoch}',
+        );
+        await targetFile.rename(backup.path);
         try {
-          await backup.delete();
-        } catch (_) {}
-      } catch (_) {
-        try {
-          await backup.rename(targetPath);
-        } catch (_) {}
-        rethrow;
+          await tempFile.rename(targetPath);
+          try {
+            await backup.delete();
+          } catch (_) {}
+        } catch (_) {
+          try {
+            await backup.rename(targetPath);
+          } catch (_) {}
+          rethrow;
+        }
       }
     } else {
       throw FileSystemException(

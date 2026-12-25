@@ -587,7 +587,7 @@ json import_document_package(
     pos += id_len;
     const uint32_t blob_len = read_le32(sb + pos);
     pos += 4;
-    if (pos + blob_len > strokes_raw.size()) {
+    if (blob_len > strokes_raw.size() - pos) {
       throw CoreError("invalid_document_format", "Truncated stroke blob");
     }
     uint32_t pt_cnt = 0;
@@ -807,7 +807,11 @@ json import_document_package(
   }
   std::optional<std::string> book_format;
   if (doc.contains("bookFormat") && doc["bookFormat"].is_string()) {
-    book_format = doc["bookFormat"].get<std::string>();
+    const std::string fmt = doc["bookFormat"].get<std::string>();
+    if (fmt != "pdf" && fmt != "epub") {
+      throw CoreError("invalid_document_format", "Invalid bookFormat");
+    }
+    book_format = fmt;
   }
   std::optional<std::string> source_blob;
   if (doc.contains("sourceBlob") && doc["sourceBlob"].is_string()) {
@@ -893,7 +897,11 @@ json import_document_package(
     page_id_map.emplace(old_pid, new_uuidv7());
     if (p.contains("layers") && p["layers"].is_array()) {
       for (const auto& l : p["layers"]) {
-        if (l.is_object() && l.contains("elements") && l["elements"].is_array()) {
+        if (!l.is_object()) {
+          throw CoreError("invalid_document_format",
+                          "Layer must be an object");
+        }
+        if (l.contains("elements") && l["elements"].is_array()) {
           for (const auto& e : l["elements"]) {
             if (!e.is_object()) {
               throw CoreError("invalid_document_format",
@@ -996,7 +1004,7 @@ json import_document_package(
             }
             const auto sb_it = strokes_by_old_id.find(old_eid);
             if (sb_it != strokes_by_old_id.end()) {
-              remapped_blobs[new_eid] = sb_it->second;
+              remapped_blobs[new_eid] = std::move(sb_it->second);
             }
             json el_item{
                 {"id", new_eid},
@@ -1048,6 +1056,7 @@ json import_document_package(
       if (bm.contains("anchorJson") && bm["anchorJson"].is_string()) {
         anchor = bm["anchorJson"].get<std::string>();
       }
+      if (!new_pid && !anchor) continue;
       ins.reset();
       const std::string bid = new_uuidv7();
       ins.bind_text_static(1, bid);
@@ -1086,8 +1095,13 @@ json import_document_package(
       ins.bind_text(6, ann.value("quotePrefix", ""));
       ins.bind_text_static(7, quote);
       ins.bind_text(8, ann.value("quoteSuffix", ""));
+      const std::string ann_style = ann.value("style", "highlight");
+      if (ann_style != "highlight" && ann_style != "underline") {
+        throw CoreError("invalid_document_format",
+                        "Invalid EPUB annotation style");
+      }
       ins.bind_int64(9, ann.value("color", static_cast<int64_t>(0x66FFD54F)));
-      ins.bind_text(10, ann.value("style", "highlight"));
+      ins.bind_text_static(10, ann_style);
       ins.bind_text_static(11, note);
       ins.bind_int64(12, ann.value("createdAt", now));
       ins.bind_int64(13, now);
@@ -1209,6 +1223,7 @@ json import_document_package(
     for (const auto& [child_id, parent_id] : pending_parents) {
       if (parent_id == child_id || !inserted_ids.count(parent_id)) continue;
       bool creates_cycle = false;
+      bool reached_root = false;
       std::string cur = parent_id;
       for (int steps = 0; steps < 256; ++steps) {
         if (cur == child_id) {
@@ -1216,10 +1231,13 @@ json import_document_package(
           break;
         }
         auto it = assigned_parent.find(cur);
-        if (it == assigned_parent.end()) break;
+        if (it == assigned_parent.end()) {
+          reached_root = true;
+          break;
+        }
         cur = it->second;
       }
-      if (creates_cycle) continue;
+      if (creates_cycle || !reached_root) continue;
       upd_parent.reset();
       upd_parent.bind_text_static(1, parent_id);
       upd_parent.bind_text_static(2, child_id);

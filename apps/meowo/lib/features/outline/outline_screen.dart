@@ -714,47 +714,59 @@ class OutlineScreenState extends State<OutlineScreen> {
             if (mounted) _findFocus.requestFocus();
           });
         },
-        const SingleActivator(LogicalKeyboardKey.keyB, control: true): () {
-          if (canMutate && !_isFindInputFocused) _applyFormatMarker('**');
-        },
-        const SingleActivator(LogicalKeyboardKey.keyB, meta: true): () {
-          if (canMutate && !_isFindInputFocused) _applyFormatMarker('**');
-        },
-        const SingleActivator(LogicalKeyboardKey.keyI, control: true): () {
-          if (canMutate && !_isFindInputFocused) _applyFormatMarker('*');
-        },
-        const SingleActivator(LogicalKeyboardKey.keyI, meta: true): () {
-          if (canMutate && !_isFindInputFocused) _applyFormatMarker('*');
-        },
-        const SingleActivator(LogicalKeyboardKey.keyE, control: true): () {
-          if (canMutate && !_isFindInputFocused) _applyFormatMarker('`');
-        },
-        const SingleActivator(LogicalKeyboardKey.keyE, meta: true): () {
-          if (canMutate && !_isFindInputFocused) _applyFormatMarker('`');
-        },
-        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () {
-          if (canMutate && !_isFindInputFocused) unawaited(_insertLinkDialog());
-        },
-        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () {
-          if (canMutate && !_isFindInputFocused) unawaited(_insertLinkDialog());
-        },
-        const SingleActivator(LogicalKeyboardKey.keyS, control: true, shift: true):
-            () {
-              if (canMutate && !_isFindInputFocused) _applyFormatMarker('~~');
-            },
-        const SingleActivator(LogicalKeyboardKey.keyS, meta: true, shift: true):
-            () {
-              if (canMutate && !_isFindInputFocused) _applyFormatMarker('~~');
-            },
-        const SingleActivator(LogicalKeyboardKey.keyH, control: true, shift: true):
-            () {
-              if (canMutate && !_isFindInputFocused) _applyFormatMarker('==');
-            },
-        const SingleActivator(LogicalKeyboardKey.keyH, meta: true, shift: true):
-            () {
-              if (canMutate && !_isFindInputFocused) _applyFormatMarker('==');
-            },
         if (!_isFindInputFocused) ...{
+          const SingleActivator(LogicalKeyboardKey.keyB, control: true): () {
+            if (canMutate) _applyFormatMarker('**');
+          },
+          const SingleActivator(LogicalKeyboardKey.keyB, meta: true): () {
+            if (canMutate) _applyFormatMarker('**');
+          },
+          const SingleActivator(LogicalKeyboardKey.keyI, control: true): () {
+            if (canMutate) _applyFormatMarker('*');
+          },
+          const SingleActivator(LogicalKeyboardKey.keyI, meta: true): () {
+            if (canMutate) _applyFormatMarker('*');
+          },
+          const SingleActivator(LogicalKeyboardKey.keyE, control: true): () {
+            if (canMutate) _applyFormatMarker('`');
+          },
+          const SingleActivator(LogicalKeyboardKey.keyE, meta: true): () {
+            if (canMutate) _applyFormatMarker('`');
+          },
+          const SingleActivator(LogicalKeyboardKey.keyK, control: true): () {
+            if (canMutate) unawaited(_insertLinkDialog());
+          },
+          const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () {
+            if (canMutate) unawaited(_insertLinkDialog());
+          },
+          const SingleActivator(
+            LogicalKeyboardKey.keyS,
+            control: true,
+            shift: true,
+          ): () {
+            if (canMutate) _applyFormatMarker('~~');
+          },
+          const SingleActivator(
+            LogicalKeyboardKey.keyS,
+            meta: true,
+            shift: true,
+          ): () {
+            if (canMutate) _applyFormatMarker('~~');
+          },
+          const SingleActivator(
+            LogicalKeyboardKey.keyH,
+            control: true,
+            shift: true,
+          ): () {
+            if (canMutate) _applyFormatMarker('==');
+          },
+          const SingleActivator(
+            LogicalKeyboardKey.keyH,
+            meta: true,
+            shift: true,
+          ): () {
+            if (canMutate) _applyFormatMarker('==');
+          },
           const SingleActivator(LogicalKeyboardKey.keyZ, control: true): () {
             if (canMutate) ctrl.undo();
           },

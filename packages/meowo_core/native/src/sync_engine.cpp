@@ -662,8 +662,20 @@ void ensure_remote_blobs_in_outline(Database& db,
     const size_t start = pos + scheme.size();
     if (start + 64 <= markdown.size()) {
       const std::string sha = markdown.substr(start, 64);
-      const bool attachment = pos >= 12 &&
-                              markdown.compare(pos - 12, 12, "[attachment:") == 0;
+      bool attachment = false;
+      if (pos >= 2 && markdown[pos - 1] == '(' && markdown[pos - 2] == ']') {
+        const size_t line_start = markdown.rfind('\n', pos - 2);
+        const size_t search_from =
+            (line_start == std::string::npos) ? 0 : line_start + 1;
+        const size_t bracket = markdown.rfind('[', pos - 2);
+        if (bracket != std::string::npos && bracket >= search_from) {
+          const std::string_view label(markdown.data() + bracket,
+                                       (pos - 2) - bracket + 1);
+          if (label.rfind("[attachment:", 0) == 0) {
+            attachment = true;
+          }
+        }
+      }
       ensure_remote_blob_placeholder(db, sha,
                                      attachment ? "attachment" : "image");
     }
@@ -850,6 +862,7 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
       chk_parent.bind_text_static(1, *pf.parent_id);
       if (!chk_parent.step_row()) continue;
       bool creates_cycle = false;
+      bool reached_root = false;
       std::string cur = *pf.parent_id;
       for (int steps = 0; steps < 256; ++steps) {
         if (cur == pf.id) {
@@ -858,10 +871,13 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         }
         walk_parent.reset();
         walk_parent.bind_text_static(1, cur);
-        if (!walk_parent.step_row() || walk_parent.is_null(0)) break;
+        if (!walk_parent.step_row() || walk_parent.is_null(0)) {
+          reached_root = true;
+          break;
+        }
         cur = walk_parent.column_text(0);
       }
-      if (creates_cycle) continue;
+      if (creates_cycle || !reached_root) continue;
       upd_parent.reset();
       upd_parent.bind_text_static(1, *pf.parent_id);
       upd_parent.bind_text_static(2, pf.id);
@@ -1983,6 +1999,7 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
       chk_parent.bind_text_static(2, pp.doc_id);
       if (!chk_parent.step_row()) continue;
       bool creates_cycle = false;
+      bool reached_root = false;
       std::string cur = *pp.parent_id;
       for (int steps = 0; steps < 256; ++steps) {
         if (cur == pp.id) {
@@ -1991,10 +2008,13 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         }
         walk_parent.reset();
         walk_parent.bind_text_static(1, cur);
-        if (!walk_parent.step_row() || walk_parent.is_null(0)) break;
+        if (!walk_parent.step_row() || walk_parent.is_null(0)) {
+          reached_root = true;
+          break;
+        }
         cur = walk_parent.column_text(0);
       }
-      if (creates_cycle) continue;
+      if (creates_cycle || !reached_root) continue;
       upd_parent.reset();
       upd_parent.bind_text_static(1, *pp.parent_id);
       upd_parent.bind_text_static(2, pp.id);

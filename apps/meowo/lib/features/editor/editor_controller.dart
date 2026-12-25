@@ -250,7 +250,9 @@ class EditorController extends ChangeNotifier {
   final LinkedHashMap<String, PageModel> _pageCache = LinkedHashMap();
   final Map<String, int> _pageModelRevisions = <String, int>{};
   int _pageModelRevisionCounter = 0;
-  int pageModelRevision(String pageId) => _pageModelRevisions[pageId] ?? 0;
+  int _pageModelRevisionBase = 0;
+  int pageModelRevision(String pageId) =>
+      _pageModelRevisions[pageId] ?? _pageModelRevisionBase;
   static const int _maxCachedPages = 16;
   final PageThumbnailCache _thumbnails = PageThumbnailCache();
   PageModel? _assetIdsPage;

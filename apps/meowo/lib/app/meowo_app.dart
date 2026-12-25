@@ -1104,6 +1104,8 @@ class _MeowoShellState extends State<MeowoShell>
                               onHorizontalDragEnd: (_) => unawaited(
                                 _guard(workspace.finishSplitDrag),
                               ),
+                              onHorizontalDragCancel: () =>
+                                  workspace.setSplitRatio(workspace.splitRatio),
                               child: Container(
                                 width: 14,
                                 color: scheme.surfaceContainerHighest

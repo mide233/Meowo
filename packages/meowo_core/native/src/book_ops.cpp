@@ -1008,7 +1008,7 @@ json Workspace::search_book_text(const json& request) {
       if (js.step_row() && js.column_text_view(0) == "done") {
         index_done = true;
       }
-      if (!query_has_whitespace && (index_done || mode == "stored_text")) {
+      if (!query_has_whitespace && index_done && mode != "stored_text") {
         if (const auto fts_q = build_fts5_trigram_query(query)) {
           Statement fts(
               *db_,

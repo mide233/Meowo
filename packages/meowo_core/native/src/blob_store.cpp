@@ -323,8 +323,15 @@ BlobRecord BlobStore::adopt_temp_file(Database& db, const fs::path& temp_file,
     }
   }
 
-  if (published_target && rollback) rollback->track(target);
-  return upsert_blob_row(db, sha256, size, mime, kind, pinned, deduplicated);
+  PublishRollback local_rollback;
+  if (published_target) {
+    if (rollback) rollback->track(target);
+    else local_rollback.track(target);
+  }
+  BlobRecord rec =
+      upsert_blob_row(db, sha256, size, mime, kind, pinned, deduplicated);
+  local_rollback.disarm();
+  return rec;
 }
 
 void BlobStore::register_remote_blob(Database& db, const std::string& sha256,

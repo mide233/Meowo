@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:meowo/l10n/error_text.dart';
 import 'package:meowo/l10n/l10n.dart';
 
 void main() {
@@ -73,5 +74,20 @@ void main() {
     expect(zh.pageIndicator('Cover', 4), '第 Cover / 4 页');
     expect(en.readingProgressFormat(3, 12), 'Page 3 of 12');
     expect(zh.readingProgressFormat(3, 12), '第 3 / 12 页');
+  });
+
+  test('errorCodeText maps clipboard_unsupported, invalid_path, and storage_migration_failed', () {
+    final en = lookupAppLocalizations(const Locale('en'));
+    final zh = lookupAppLocalizations(const Locale('zh'));
+    for (final code in [
+      'clipboard_unsupported',
+      'invalid_path',
+      'storage_migration_failed',
+    ]) {
+      expect(errorCodeText(en, code), isNot(en.errorGeneric), reason: 'en[$code]');
+      expect(errorCodeText(zh, code), isNot(zh.errorGeneric), reason: 'zh[$code]');
+    }
+    expect(errorCodeText(en, 'clipboard_unsupported'), en.copyFailed);
+    expect(errorCodeText(zh, 'clipboard_unsupported'), zh.copyFailed);
   });
 }

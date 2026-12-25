@@ -2125,14 +2125,18 @@ json Workspace::list_document_backlinks(const json& request) {
     stmt.bind_text_static(1, doc_id);
     while (stmt.step_row()) {
       if (total_memos >= limit) break;
-      json m = build_memo_json(*db_, stmt);
       if (page_index) {
-        if (!m["sourceRef"].is_object() ||
-            !m["sourceRef"].contains("pageIndex") ||
-            m["sourceRef"]["pageIndex"].get<int64_t>() != *page_index) {
+        const std::string sr_raw =
+            stmt.is_null(3) ? std::string() : stmt.column_text(3);
+        const json sr = sr_raw.empty() ? json(nullptr)
+                                       : json::parse(sr_raw, nullptr, false);
+        if (!sr.is_object() || !sr.contains("pageIndex") ||
+            !sr["pageIndex"].is_number_integer() ||
+            sr["pageIndex"].get<int64_t>() != *page_index) {
           continue;
         }
       }
+      json m = build_memo_json(*db_, stmt);
       seen_memos.insert(m["id"].get<std::string>());
       memos.push_back(std::move(m));
       ++total_memos;

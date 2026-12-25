@@ -1775,3 +1775,96 @@ TEST(StorageVNext, PackageImportRejectsBlobOmittedFromManifestEvenIfPresentLocal
       import_core.call({{"op", "import_document"}, {"sourcePath", pkg.string()}}),
       "invalid_document_format");
 }
+
+TEST(StorageVNext, P3RemoteOutlineAttachmentFencesAndPackageValidation) {
+  // 1. Remote outline attachment link registers as kind="attachment", not "image".
+  TempDir dir_a;
+  TempDir dir_b;
+  Core dev_a(dir_a.path);
+  Core dev_b(dir_b.path);
+
+  const std::string sha(64, 'c');
+  const json outline_doc = dev_a.call(
+      {{"op", "create_document"}, {"title", "KB"}, {"kind", "outline"}});
+  const std::string odoc_id = outline_doc["document"]["id"];
+  const json created_page = dev_a.call(
+      {{"op", "create_outline_page"},
+       {"documentId", odoc_id},
+       {"title", "AttachPage"},
+       {"contentMarkdown",
+        "[attachment:doc.pdf](meowo-blob://" + sha + ")"}});
+  const json delta =
+      dev_a.call({{"op", "sync_pack_delta"}, {"sinceLocalSeq", 0}});
+  dev_b.call({{"op", "sync_apply_delta"}, {"delta", delta}});
+
+  const json b_info = dev_b.call({{"op", "asset_info"}, {"assetId", sha}});
+  EXPECT_EQ(b_info["kind"], "attachment");
+
+  // 2. extract_wikilink_targets ignores [[link]] inside indented fences and
+  //    does not prematurely close on ```not-a-close.
+  const auto links = meowo::extract_wikilink_targets(
+      "  ```md\n"
+      "```not-a-close\n"
+      "[[HiddenInFence]]\n"
+      "  ```\n"
+      "[[VisibleAfterFence]]\n");
+  ASSERT_EQ(links.size(), 1u);
+  EXPECT_EQ(links[0], "visibleafterfence");
+
+  // 3. import_document rejects invalid bookFormat and non-object layer entries.
+  const json paged = dev_a.call(
+      {{"op", "create_document"}, {"title", "PkgValidate"}, {"kind", "paged"}});
+  const std::string pdoc_id = paged["document"]["id"];
+  const fs::path good_pkg = dir_a.path / "good.meowo";
+  dev_a.call({{"op", "export_document"},
+              {"documentId", pdoc_id},
+              {"targetPath", good_pkg.string()}});
+  meowo::ZipReader reader;
+  reader.open(good_pkg);
+  const json doc_json = json::parse(
+      reader.read_entry_bytes(*reader.find("document.json"), 8ull << 20));
+  const std::string strokes_raw =
+      reader.read_entry_bytes(*reader.find("strokes.mpt1"), 64ull << 20);
+  reader.close();
+
+  auto write_pkg = [&](const fs::path& dest, const json& dj) {
+    meowo::ZipWriter writer;
+    writer.open(dest, false);
+    json entries = json::array();
+    const auto rec = [&](const meowo::ZipWriteEntryStats& st) {
+      entries.push_back(json{{"name", st.name},
+                             {"size", st.uncompressed_size},
+                             {"sha256", st.sha256}});
+    };
+    rec(writer.write_string("document.json", dj.dump(),
+                            meowo::ZipCompression::kDeflate));
+    rec(writer.write_string("strokes.mpt1", strokes_raw,
+                            meowo::ZipCompression::kDeflate));
+    const json manifest{{"format", "meowo-doc-zip"},
+                        {"version", 1},
+                        {"schemaVersion", meowo::kWorkspaceSchemaVNext},
+                        {"createdAt", 1},
+                        {"entries", entries}};
+    writer.write_string("manifest.json", manifest.dump(),
+                        meowo::ZipCompression::kDeflate);
+    writer.finish();
+  };
+
+  json bad_fmt = doc_json;
+  bad_fmt["document"]["bookFormat"] = "mobi";
+  const fs::path bad_fmt_pkg = dir_a.path / "bad_fmt.meowo";
+  write_pkg(bad_fmt_pkg, bad_fmt);
+  EXPECT_CORE_ERROR(
+      dev_b.call({{"op", "import_document"}, {"sourcePath", bad_fmt_pkg.string()}}),
+      "invalid_document_format");
+
+  json bad_layer = doc_json;
+  bad_layer["pages"][0]["layers"] = json::array({"not-an-object"});
+  const fs::path bad_layer_pkg = dir_a.path / "bad_layer.meowo";
+  write_pkg(bad_layer_pkg, bad_layer);
+  EXPECT_CORE_ERROR(
+      dev_b.call({{"op", "import_document"}, {"sourcePath", bad_layer_pkg.string()}}),
+      "invalid_document_format");
+
+  (void)created_page;
+}

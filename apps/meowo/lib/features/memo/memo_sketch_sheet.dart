@@ -32,10 +32,7 @@ Future<PickedFile?> showMemoSketchSheet(BuildContext context) {
     useSafeArea: true,
     enableDrag: false,
     showDragHandle: false,
-    builder: (ctx) => const PopScope(
-      canPop: false,
-      child: _MemoSketchSheet(),
-    ),
+    builder: (ctx) => const _MemoSketchSheet(),
   );
 }
 
@@ -291,8 +288,10 @@ class _MemoSketchSheetState extends State<_MemoSketchSheet> {
     final media = MediaQuery.sizeOf(context);
     final padHeight = (media.height * 0.42).clamp(240.0, 400.0);
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+    return PopScope(
+      canPop: _strokes.isEmpty && !_exporting,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -504,6 +503,7 @@ class _MemoSketchSheetState extends State<_MemoSketchSheet> {
             ),
           ),
         ],
+      ),
       ),
     );
   }

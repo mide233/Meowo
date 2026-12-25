@@ -502,9 +502,9 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
     for (final id in staleTiles) {
       _retireZoomTile(_zoomTiles.remove(id));
     }
+    _loadErrors.removeWhere((id, _) => !keepIds.contains(id));
     if (_loadedById.length > 8) {
       _loadedById.removeWhere((id, _) => !keepIds.contains(id));
-      _loadErrors.removeWhere((id, _) => !keepIds.contains(id));
     }
   }
 

@@ -42,11 +42,11 @@ String? _mappedErrorCode(AppLocalizations l10n, String code) {
     'export_create_failed' => l10n.errorExportCreateFailed,
     'export_copy_failed' => l10n.errorExportCopyFailed,
     'export_copy_cancelled' => l10n.errorExportCopyCancelled,
-    'bad_request' || 'invalid_order' || 'invalid_structure' || 'unknown_op' ||
-    'invalid_handle' || 'bad_core' => l10n.errorInvalidRequest,
+    'bad_request' || 'invalid_order' || 'invalid_structure' || 'invalid_path' ||
+    'unknown_op' || 'invalid_handle' || 'bad_core' => l10n.errorInvalidRequest,
     'storage_failed' || 'storage_io_failed' || 'storage_open_failed' || 'storage_export_failed' ||
-    'file_write_failed' || 'asset_write_failed' || 'asset_read_failed' ||
-    'asset_corrupt' || 'asset_invalid' || 'core_call_failed' => l10n.errorStorage,
+    'storage_migration_failed' || 'file_write_failed' || 'asset_write_failed' ||
+    'asset_read_failed' || 'asset_corrupt' || 'asset_invalid' || 'core_call_failed' => l10n.errorStorage,
     'folder_not_found' => l10n.errorFolderNotFound,
     'target_directory_missing' => l10n.errorTargetDirectoryMissing,
     'workspace_open_failed' || 'workspace_unavailable' || 'workspace_archive_failed' =>
@@ -58,7 +58,7 @@ String? _mappedErrorCode(AppLocalizations l10n, String code) {
     'no_pages' => l10n.exportRangeNoExportPages,
     'image_unavailable' => l10n.imageUnavailable,
     'page_load_failed' || 'render_failed' => l10n.errorPageLoadFailed,
-    'clipboard_failed' => l10n.copyFailed,
+    'clipboard_failed' || 'clipboard_unsupported' => l10n.copyFailed,
     'url_open_failed' || 'invalid_url' || 'url_open_unsupported' =>
       l10n.openExternalLinkFailed,
     _ => null,

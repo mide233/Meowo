@@ -1039,17 +1039,43 @@ json Workspace::rename_document(const json& request) {
     size_t i = 0;
     while (i < n) {
       if (inline_ticks == 0 && math_dollars == 0 &&
-          (i == 0 || md[i - 1] == '\n') &&
-          (md[i] == '`' || md[i] == '~')) {
-        size_t run = 0;
-        while (i + run < n && md[i + run] == md[i]) ++run;
-        if (run >= 3 &&
-            (!in_fenced || (md[i] == fence_char && run >= fence_len))) {
-          in_fenced = !in_fenced;
-          fence_char = in_fenced ? md[i] : 0;
-          fence_len = in_fenced ? run : 0;
-          while (i < n && md[i] != '\n') out.push_back(md[i++]);
-          continue;
+          (i == 0 || md[i - 1] == '\n')) {
+        size_t ls = i;
+        size_t spaces = 0;
+        while (ls < n && md[ls] == ' ' && spaces < 4) {
+          ++ls;
+          ++spaces;
+        }
+        if (spaces <= 3 && ls < n && (md[ls] == '`' || md[ls] == '~')) {
+          const char ch = md[ls];
+          size_t run = 0;
+          while (ls + run < n && md[ls + run] == ch) ++run;
+          if (run >= 3) {
+            if (!in_fenced) {
+              in_fenced = true;
+              fence_char = ch;
+              fence_len = run;
+              out.append(md.data() + i, (ls + run) - i);
+              i = ls + run;
+              while (i < n && md[i] != '\n') out.push_back(md[i++]);
+              continue;
+            } else if (ch == fence_char && run >= fence_len) {
+              size_t tail = ls + run;
+              while (tail < n &&
+                     (md[tail] == ' ' || md[tail] == '\t' ||
+                      md[tail] == '\r')) {
+                ++tail;
+              }
+              if (tail == n || md[tail] == '\n') {
+                in_fenced = false;
+                fence_char = 0;
+                fence_len = 0;
+                out.append(md.data() + i, tail - i);
+                i = tail;
+                continue;
+              }
+            }
+          }
         }
       }
       if (in_fenced) {

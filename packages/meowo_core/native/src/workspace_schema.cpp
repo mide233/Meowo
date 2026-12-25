@@ -898,17 +898,42 @@ std::vector<std::string> extract_wikilink_targets(std::string_view markdown) {
   size_t i = 0;
   while (i < n) {
     if (inline_ticks == 0 && math_dollars == 0 &&
-        (i == 0 || markdown[i - 1] == '\n') &&
-        (markdown[i] == '`' || markdown[i] == '~')) {
-      size_t run = 0;
-      while (i + run < n && markdown[i + run] == markdown[i]) ++run;
-      if (run >= 3 &&
-          (!in_fenced || (markdown[i] == fence_char && run >= fence_len))) {
-        in_fenced = !in_fenced;
-        fence_char = in_fenced ? markdown[i] : 0;
-        fence_len = in_fenced ? run : 0;
-        while (i < n && markdown[i] != '\n') ++i;
-        continue;
+        (i == 0 || markdown[i - 1] == '\n')) {
+      size_t ls = i;
+      size_t spaces = 0;
+      while (ls < n && markdown[ls] == ' ' && spaces < 4) {
+        ++ls;
+        ++spaces;
+      }
+      if (spaces <= 3 && ls < n &&
+          (markdown[ls] == '`' || markdown[ls] == '~')) {
+        const char ch = markdown[ls];
+        size_t run = 0;
+        while (ls + run < n && markdown[ls + run] == ch) ++run;
+        if (run >= 3) {
+          if (!in_fenced) {
+            in_fenced = true;
+            fence_char = ch;
+            fence_len = run;
+            i = ls + run;
+            while (i < n && markdown[i] != '\n') ++i;
+            continue;
+          } else if (ch == fence_char && run >= fence_len) {
+            size_t tail = ls + run;
+            while (tail < n &&
+                   (markdown[tail] == ' ' || markdown[tail] == '\t' ||
+                    markdown[tail] == '\r')) {
+              ++tail;
+            }
+            if (tail == n || markdown[tail] == '\n') {
+              in_fenced = false;
+              fence_char = 0;
+              fence_len = 0;
+              i = tail;
+              continue;
+            }
+          }
+        }
       }
     }
     if (in_fenced) {
