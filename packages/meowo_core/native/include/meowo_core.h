@@ -29,9 +29,11 @@ MEOWO_API const char* meowo_core_version(void);
 MEOWO_API uint64_t meowo_workspace_open(const char* root, char** error);
 
 /*
- * Like meowo_workspace_open, but optionally skips the exclusive workspace
- * lock. Intended for short-lived background import workers that run while the
- * owning UI process already holds the lock. Callers must serialize writes.
+ * Like meowo_workspace_open, with tri-state lock/read-only control:
+ *   acquire_lock > 0 : acquire exclusive workspace lock (fallback read-only)
+ *   acquire_lock == 0: skip lock for background workers sharing a writable root
+ *   acquire_lock < 0 : force strict read-only mode (SQLITE_OPEN_READONLY +
+ *                      PRAGMA query_only=ON; never creates dirs or sidecars)
  */
 MEOWO_API uint64_t meowo_workspace_open_ex(const char* root, int acquire_lock,
                                            char** error);

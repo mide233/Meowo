@@ -1,6 +1,6 @@
 # HANDOFF — 当前状态与交接
 
-最后更新：2026-12-24 · 版本 `1.0.0-alpha.27` · 分支 `feat/outline-notebook`（**未 push**）
+最后更新：2026-12-25 · 版本 `1.0.0-alpha.27` · 分支 `fix/qa-hardening-curated`（基于 `feat/outline-notebook` `16c83ba` 精选并修复审计项，**未 push**）
 
 ## 1. 状态一览
 
@@ -8,7 +8,7 @@
 |---|---|
 | 存储 | Storage vNext：单 `workspace.sqlite`（schema v5，自动无损迁移 v4）+ `blobs/` + ZIP vault；新增 `outline_pages` 与 `outline_page_blobs` |
 | 平台 | Android arm64（主力）、Linux x64；Windows 工程就绪但未在真实 Windows 验证 |
-| 门禁 | C++ GTest **164/164**；`flutter analyze` 无问题；Flutter **733/733**；arm64 Release APK **34.7 MB** (`34,688,918 bytes`) |
+| 门禁 | C++ GTest **189/189**（15 suites）；`flutter analyze` 无问题；Flutter **756/756**；`check_android_bridge.py` 通过；Android `libmeowo_core.so` 已同步重编（尚未打新 APK） |
 | 设备 | Pixel 3 XL（Android 15）为自动化调试设备；用户平板/手机仅人工查看 |
 | 同步 | 仅数据层就绪（HLC、`local_seq`、墓碑、blob 状态），无传输层/UI |
 
@@ -17,10 +17,17 @@
 | 分支 | 说明 |
 |---|---|
 | `dev-agent` | 主开发线，包含 Todo/便签/无极画布/存储 vNext/性能与动效打磨 |
+| `fix/qa-hardening-curated` | 从 `qa/audit-hardening-20261224` 精选的干净加固分支（剔除 30 个二进制/文档计数刷屏提交，修复审计 P0/P1 缺陷并一次性重编 `libmeowo_core.so`） |
+| `feat/outline-notebook` | Outline 大纲笔记本功能与 4 批次审计基线（`16c83ba`） |
 | `feat/study-and-command-palette` | 已剥离的 **记忆卡片 / 学习洞察 / 今日回响 / 知识图谱 / 闪电跳转与命令面板**；当前主线**不含**这些功能 |
 | `feat/todo-and-memo`、`feat/storage-vnext-perf`、`feat/flagship-evolution`、`feat/alpha11-reading-studio` | 已合并回主线的历史功能分支 |
 
 ## 3. 近期重要变更
+
+### fix/qa-hardening-curated（基于 `16c83ba`）
+
+- **核心存储、同步与阅读器加固**：精选 107 笔有效修复/架构提交，覆盖同步表补全（bookmarks/progress/annotations/todo_lists/settings/memo 附件与标签）、流式包导入导出、跨文档 ID 归属校验、blob 哈希校验与回滚清理、强制只读 worker 句柄、书籍搜索空白归一化与提取失败检测、EPUB 重排后固定版式恢复、Outline 跨字段查找替换与往返转义、Worker/缓存/音频/分屏/待办/便签生命周期与无障碍加固。
+- **审计 P0/P1 缺陷清零**：修复 `sync_engine.cpp` 与 `blob_store.cpp` 2 处 `SQLITE_STATIC` 悬垂引用 UAF、64 位 ARGB 同步截断、文件夹两阶段同步与可选外键校验、便签/大纲墓碑防复活冲突副本、`package_io.cpp` 去重 blob 回滚误删、事务回滚 `SyncMetaState` 失同步、`document_store.cpp` 移入空图层与非 `pageOrder` 页序号派生索引刷新、`BookSessionCache` 重排失败状态重置；修复 Flutter 侧 `OutlineController` 跨页异步保存覆盖竞态、Unicode 大小写折叠查找越界、Worker 启动中止孤儿句柄清理、音频保存失败返回可放弃与滚动锚点提交、`SpatialMinimap` 延后帧释放 `ui.Picture`、目录计数刷新及 Android SAF 取消状态码。
 
 ### feat/outline-notebook（基于 alpha.27）
 

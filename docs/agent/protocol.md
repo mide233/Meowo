@@ -10,7 +10,7 @@
 |---|---|---|
 | `meowo_core_version` | `const char* (void)` | 静态版本号（不 free） |
 | `meowo_workspace_open` | `uint64_t (const char* root, char** error)` | 等价于 `open_ex(root, 1, error)`；失败返回 `0` |
-| `meowo_workspace_open_ex` | `uint64_t (const char* root, int acquire_lock, char** error)` | `acquire_lock=1` 抢占 `.meowo.lock`（竞争或只读 FS 时降级只读）；`0` 供后台 worker 共用 |
+| `meowo_workspace_open_ex` | `uint64_t (const char* root, int acquire_lock, char** error)` | `acquire_lock > 0` 抢占 `.meowo.lock`（竞争或只读 FS 时降级只读）；`0` 供后台 worker 共用可写库；`< 0`（`-1`）强制以只读打开（用于只读工作区的 worker） |
 | `meowo_workspace_close` | `void (uint64_t handle)` | 关闭句柄；`0` 安全无操作；析构在句柄表锁外执行 |
 | `meowo_invoke` | `char* (uint64_t handle, const char* request, char** error)` | 执行 JSON 请求，返回 JSON（`meowo_free`）；失败返回 `NULL` |
 | `meowo_render_book_page_rgba` | `uint8_t* (handle, doc_id, page_index, scale, clip_x/y/w/h, out_w/h/stride, error)` | MuPDF 会话+显示列表缓存直接渲染整页或 tile（`clip_w>0 && clip_h>0`）为 RGBA8888（`meowo_buffer_free`）；不持 `catalog_mutex_` |
@@ -23,15 +23,15 @@
 - **请求**：非空合法 UTF-8 JSON 对象，必填字符串 `"op"`；解析前检查嵌套深度 ≤ **256**；强类型字段校验（非法类型/越界/NUL 均抛 `bad_request`）。
 - **响应**：成功直接返回顶层 JSON 对象；失败返回 `NULL`/`0`，`*error` 为 `{"code":"<code>","message":"<fallback>"}`（Dart `MeowoCore._parseError` 解析为 `MeowoException`）。
 
-**C++ 核心实际错误码（42 个）**：
+**C++ 核心实际错误码（44 个）**：
 
 | 分类 | 错误码 |
 |---|---|
-| 协议/通用 | `bad_request`, `unknown_op`, `invalid_handle`, `internal_error`, `out_of_memory`, `cancelled` |
+| 协议/通用 | `bad_request`, `unknown_op`, `invalid_handle`, `internal_error`, `out_of_memory`, `cancelled`, `invalid_path` |
 | 工作区/存储 | `workspace_unavailable`, `workspace_read_only`, `storage_open_failed`, `storage_migration_failed`, `storage_failed`, `storage_export_failed`, `target_directory_missing`, `target_exists`, `file_not_found`, `invalid_backup`, `unsupported_format` |
 | 文档/结构 | `document_not_found`, `page_not_found`, `folder_not_found`, `folder_depth_limit`, `invalid_document_format`, `invalid_structure`, `invalid_order`, `page_limit`, `layer_limit` |
 | 资产/Blob | `asset_not_found`, `asset_in_use`, `asset_too_large`, `blob_not_downloaded` |
-| 书籍/MuPDF | `not_a_book`, `book_source_immutable`, `book_import_failed`, `book_password_required`, `book_password_invalid`, `book_search_failed`, `page_reader_failed`, `render_failed`, `export_pdf_failed` |
+| 书籍/MuPDF | `not_a_book`, `book_source_immutable`, `book_import_failed`, `book_password_required`, `book_password_invalid`, `book_search_failed`, `text_layer_too_large`, `page_reader_failed`, `render_failed`, `export_pdf_failed` |
 | Todo/Memo/同步 | `todo_list_not_found`, `todo_item_not_found`, `memo_not_found`, `decryption_failed` |
 
 **Dart 边界补充错误码**：`core_library_missing`, `workspace_open_failed`, `core_call_failed`, `bad_core`。
@@ -113,7 +113,7 @@
 | `optimize_workspace` | 写 | 孤儿 blob GC + 清理 `tmp/` + `PRAGMA wal_checkpoint(TRUNCATE)` + `PRAGMA optimize` |
 | `export_workspace_backup` / `inspect_workspace_backup` | RO | 流式导出/校验 `.meowo-vault` ZIP64 整库备份 |
 | `restore_workspace_backup` | 写 | `tmp/` 全量校验 → 自动快照至 `backups/`（保留 3 份）→ 原子切换（失败回滚） |
-| `sync_pack_delta` / `sync_apply_delta` / `sync_status` | RO / 写 / RO | 增量打包 / HLC LWW 应用并重建派生索引 / 查询同步状态 |
+| `sync_pack_delta` / `sync_apply_delta` / `sync_status` | RO / 写 / RO | 增量打包 / HLC LWW 应用（含文件夹两阶段建树、文档、页面、图层、元素、便签及附件/标签、待办清单/条目、大纲、书签、阅读进度、EPUB 批注、可同步设置；校验父子归属、外键、64 位 ARGB 与远程 blob 占位，防墓碑复活冲突副本，仅当派生内容变化时重建索引，提交后持久化 HLC）/ 查询同步状态 |
 
 ### 3.8 Outline 大纲笔记本（13）
 | op | 属性 | 说明 |
@@ -144,9 +144,9 @@
 | 实例 | Isolate | 打开参数 | 职责 |
 |---|---|---|---|
 | 主 `MeowoCore` | UI Isolate | `acquireLock: true` | 持有 `.meowo.lock`；同步轻操作与 `save_document_packed` |
-| `_dbWorker` (`NativeDbWorker`) | `meowo_db_worker` | `acquireLock: false` | 交互异步 SQLite 查询、`get_page_packed`（`TransferableTypedData` 零拷贝） |
-| `_bgDbWorker` (`NativeDbWorker`) | `meowo_db_worker` | `acquireLock: false` | 执行 `_backgroundWorkerOps` 重型导入导出/索引/备份/GC |
-| `_renderWorker` (`NativeRenderWorker`) | `meowo_render_worker` | `acquireLock: false` | MuPDF 渲染与 EPUB 重排；双车道优先级队列（高优前景页 / 低优封面）+ `RenderCancelToken` + `TransferableTypedData` |
+| `_dbWorker` (`NativeDbWorker`) | `meowo_db_worker` | `acquireLock: false, forceReadOnly: readOnly` | 交互异步 SQLite 查询、`get_page_packed`（`TransferableTypedData` 零拷贝） |
+| `_bgDbWorker` (`NativeDbWorker`) | `meowo_db_worker` | `acquireLock: false, forceReadOnly: readOnly` | 执行 `_backgroundWorkerOps` 重型导入导出/索引/备份/GC |
+| `_renderWorker` (`NativeRenderWorker`) | `meowo_render_worker` | `acquireLock: false, forceReadOnly: readOnly` | MuPDF 渲染与 EPUB 重排；双车道优先级队列（高优前景页 / 低优封面）+ `RenderCancelToken` + `TransferableTypedData` |
 
 调用 `restore_workspace_backup` 前必须先执行 `MeowoRepository.resetRenderWorker()`（对全部 worker `disposeAndWait`）关闭所有底层句柄。
 

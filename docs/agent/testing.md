@@ -19,14 +19,15 @@
 | `setup_tablet_avd.sh` | 安装 x86_64 API 35 镜像并创建 2560×1600 平板 AVD `meowo_tablet_api35`（仅 devcontainer 辅助，非必须）。 |
 | `check_android_bridge.py` | 纯静态断言 Android 桥（`MainActivity.kt`、Manifest、Gradle、SAF/临时目录清理等）与脚本约定；不运行 Android。 |
 
-## 2. 当前可担保的结果（alpha.27）
+## 2. 当前可担保的结果（alpha.27 / `fix/qa-hardening-curated`）
 
-- C++ GTest：**151/151**（构建目录 `packages/meowo_core/native/build`，二进制 `meowo_core_tests`）。
-- Flutter：**716/716**（`flutter test -j 2 --timeout=60s`）。
+- `python3 scripts/check_android_bridge.py`：通过。
+- C++ GTest：**189/189**（构建目录 `packages/meowo_core/native/build`，二进制 `meowo_core_tests`，15 suites）。
 - `flutter analyze`：无问题。
-- arm64 release APK：**32.5 MB**（`32,467,426` bytes，预算 `< 50 MB`）。
+- Flutter：**756/756**（`flutter test -j 2 --timeout=60s`）。
+- Android 原生库 `libmeowo_core.so`：已通过 `scripts/build_android_core.sh` 重编同步；本分支尚未重打 Release APK（上一版 alpha.27 APK 基线 32.5 MB，预算 `< 50 MB`）。
 
-以上数字是维护者在本分支确认的；本文档编写时未重跑长套件。每次变更后请重跑并更新此节，不得沿用旧数字。
+以上数字是本分支最新实测确认结果。每次变更后请重跑并更新此节，不得沿用旧数字。
 
 ## 3. 内存（OOM）纪律
 

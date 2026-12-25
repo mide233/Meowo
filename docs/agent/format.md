@@ -16,7 +16,7 @@
 
 - **SQLite 头标识**：`PRAGMA application_id = 0x4D454F57`（`"MEOW"`），`PRAGMA user_version = 5`。
 - **可写 PRAGMA**：`foreign_keys=ON`、`journal_mode=WAL`、`synchronous=NORMAL`、`temp_store=MEMORY`、`cache_size=-16000`（~16 MiB）、`mmap_size=67108864`（64 MiB）。
-- **只读模式**：锁竞争或只读文件系统时以只读打开并设 `PRAGMA query_only=ON`（无 `-wal`/`-shm` 且普通只读失败时回退 `immutable=1`），不写旁文件、不清理 `tmp/`。
+- **只读模式**：锁竞争、只读文件系统或 `acquire_lock < 0` 强制只读时以只读打开并设 `PRAGMA query_only=ON`（仅当无 `-wal`/`-shm`/`-journal` 侧文件且非锁冲突失败时回退 `immutable=1`），不写旁文件、不清理 `tmp/`。
 - **Schema v4 → v5 自动无损迁移**：可写打开有效 v4 数据库时自动事务执行 `migrate_workspace_v4_to_v5`（扩展 `documents.kind` 增加 `'outline'`、新增 `outline_pages` 与 `outline_page_blobs`、重建 `wikilinks`/`embedded_tasks` CHECK 约束并校验外键），只读打开同时兼容 v4 与 v5；更旧库（v1–v3）仍拒绝并交由启动错误页处理。
 
 ## 2. Schema v5 表结构（共 23 张表）
@@ -79,6 +79,7 @@
 - **ID**：RFC 9562 **UUIDv7**（48 位毫秒 + version 7 + 74 位随机）。
 - **HLC**：`<13位毫秒>-<4位小写hex计数器>-<device_id>`，字典序即全局全序，时钟回拨仍单调递增。
 - **`local_seq`**：单调递增整数（`local_meta.next_local_seq`），`sync_pack_delta` 按 `local_seq > sinceLocalSeq` 拉取增量。
+- **HLC 持久化**：`sync_apply_delta` 接收远端 HLC 后推进并持久化 `local_meta.hlc_last`，仅在事务提交后同步内存态，重启后保持单调。
 - **Tombstones**：可同步表均以 `deleted_at` 软删，避免物理删行丢失同步删除事件。
 - **分数索引（`sort_key`）**：Base-62 字典序，用于 `pages`/`layers`/`elements`/`todo_lists`/`todo_items`。
 - **E2EE 信封（`MWENC001`）**：`[8B "MWENC001"][16B nonce][ciphertext][32B HMAC-SHA256 tag]`（Encrypt-then-MAC，覆盖 header + nonce + AAD + ciphertext）。
@@ -114,7 +115,7 @@
   - `workspace.sqlite`（Deflate）：SQLite Online Backup API 快照（转 `journal_mode=DELETE`）。
   - `blobs/<sha256>`（智能压缩）：全部 `local_state='local'` blob 并复核 SHA-256。
   - `manifest.json`（Deflate）：`format: "meowo-vault-zip"`, `version: 2`, `schemaVersion: 5`（只读 v4 库时反映实际 `user_version`）, `createdAt`, `documentCount`, `blobCount`, `entries: [{name, kind("database"|"blob"), size, sha256}]`。
-  - 恢复先在 `tmp/restore-<uuid>` 全量校验（SHA-256 + `PRAGMA quick_check(10)` + 本地 blob 完备性），再备份当前库至 `backups/` 并原子切换。
+  - 恢复先在 `tmp/restore-<uuid>` 全量校验（SHA-256 + `PRAGMA quick_check(10)` + `PRAGMA foreign_key_check` + 本地 blob 完备性），再备份当前库至 `backups/` 并原子切换。
 
 ## 7. 已验证上限与约束
 
