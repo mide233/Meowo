@@ -51,6 +51,13 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
   @override
   void didUpdateWidget(covariant OutlineSidebar oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, widget.controller)) {
+      _searchCtrl.text = widget.controller.sidebarSearchQuery;
+      _expandedIds.clear();
+      _branchSource = null;
+      _branchById = const {};
+      _lastActivePageId = null;
+    }
     _ensureActiveExpandedIfChanged();
   }
 
@@ -88,7 +95,7 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
                 child: MeowoPillSearchField(
                   controller: _searchCtrl,
                   hintText: l10n.outlineSearchPagesHint,
-                  clearTooltip: l10n.outlineFindHint,
+                  clearTooltip: l10n.searchClear,
                   fillColor: MeowoSurface.blockColor(scheme),
                   height: MeowoControl.compactHeight,
                   fontSize: MeowoType.label,
@@ -507,7 +514,7 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: MeowoType.labelStyle(
-                    scheme.onSurface,
+                    active ? scheme.onPrimaryContainer : scheme.onSurface,
                     weight: active ? FontWeight.w600 : FontWeight.w400,
                   ),
                 ),

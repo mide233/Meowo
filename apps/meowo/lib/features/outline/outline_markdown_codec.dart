@@ -651,7 +651,7 @@ String serializeOutlineBlocks(List<OutlineBlock> blocks) {
         out.write('\n:::');
     }
   }
-  return out.toString();
+  return out.toString().replaceAll('\u200B', '');
 }
 
 List<OutlineHeadingAnchor> extractOutlineHeadings(List<OutlineBlock> blocks) {

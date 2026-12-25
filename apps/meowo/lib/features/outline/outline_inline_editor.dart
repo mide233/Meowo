@@ -119,12 +119,16 @@ class OutlineTextEditingController extends TextEditingController {
     var adjusted = newValue;
     final composing =
         newValue.composing.isValid && !newValue.composing.isCollapsed;
-    if (_useLeadingSentinel &&
+    final shouldClamp =
+        _useLeadingSentinel &&
         newValue.text.startsWith(leadingSentinel) &&
-        !composing &&
         newValue.selection.isValid &&
         (newValue.selection.baseOffset == 0 ||
-            newValue.selection.extentOffset == 0)) {
+            newValue.selection.extentOffset == 0) &&
+        (!newValue.selection.isCollapsed ||
+            !composing ||
+            newValue.composing.start >= 1);
+    if (shouldClamp) {
       final maxLen = newValue.text.length;
       adjusted = newValue.copyWith(
         selection: TextSelection(
@@ -272,6 +276,22 @@ class OutlineTextEditingController extends TextEditingController {
       );
     }
 
+    void appendStyled(String slice, TextStyle s) {
+      if (slice.isEmpty) return;
+      if (_highlightQuery.isEmpty) {
+        children.add(TextSpan(text: slice, style: s));
+        return;
+      }
+      _appendWithFindHighlight(
+        children,
+        slice,
+        s,
+        _highlightQuery,
+        scheme,
+        _isActiveFindBlock,
+      );
+    }
+
     for (final m in _kTokenRe.allMatches(raw)) {
       if (m.start > cursor) {
         appendPlain(raw.substring(cursor, m.start));
@@ -280,14 +300,12 @@ class OutlineTextEditingController extends TextEditingController {
       if (m.group(1) != null) {
         // Inline code
         children.add(TextSpan(text: '`', style: markerStyle));
-        children.add(
-          TextSpan(
-            text: token.substring(1, token.length - 1),
-            style: base.copyWith(
-              fontFamily: 'monospace',
-              fontSize: (base.fontSize ?? 15.5) * 0.9,
-              backgroundColor: scheme.surfaceContainerHighest.withValues(alpha: 0.72),
-            ),
+        appendStyled(
+          token.substring(1, token.length - 1),
+          base.copyWith(
+            fontFamily: 'monospace',
+            fontSize: (base.fontSize ?? 15.5) * 0.9,
+            backgroundColor: scheme.surfaceContainerHighest.withValues(alpha: 0.72),
           ),
         );
         children.add(TextSpan(text: '`', style: markerStyle));
@@ -296,14 +314,12 @@ class OutlineTextEditingController extends TextEditingController {
         final delim = token.startsWith(r'$$') ? r'$$' : r'$';
         final inner = token.substring(delim.length, token.length - delim.length);
         children.add(TextSpan(text: delim, style: markerStyle));
-        children.add(
-          TextSpan(
-            text: inner,
-            style: base.copyWith(
-              fontFamily: 'monospace',
-              color: scheme.primary,
-              backgroundColor: scheme.primaryContainer.withValues(alpha: 0.35),
-            ),
+        appendStyled(
+          inner,
+          base.copyWith(
+            fontFamily: 'monospace',
+            color: scheme.primary,
+            backgroundColor: scheme.primaryContainer.withValues(alpha: 0.35),
           ),
         );
         children.add(TextSpan(text: delim, style: markerStyle));
@@ -311,34 +327,28 @@ class OutlineTextEditingController extends TextEditingController {
         // Bold
         final delim = token.substring(0, 2);
         children.add(TextSpan(text: delim, style: markerStyle));
-        children.add(
-          TextSpan(
-            text: token.substring(2, token.length - 2),
-            style: base.copyWith(fontWeight: FontWeight.w700),
-          ),
+        appendStyled(
+          token.substring(2, token.length - 2),
+          base.copyWith(fontWeight: FontWeight.w700),
         );
         children.add(TextSpan(text: delim, style: markerStyle));
       } else if (m.group(4) != null) {
         // Italic
         final delim = token[0];
         children.add(TextSpan(text: delim, style: markerStyle));
-        children.add(
-          TextSpan(
-            text: token.substring(1, token.length - 1),
-            style: base.copyWith(fontStyle: FontStyle.italic),
-          ),
+        appendStyled(
+          token.substring(1, token.length - 1),
+          base.copyWith(fontStyle: FontStyle.italic),
         );
         children.add(TextSpan(text: delim, style: markerStyle));
       } else if (m.group(5) != null) {
         // Strikethrough
         children.add(TextSpan(text: '~~', style: markerStyle));
-        children.add(
-          TextSpan(
-            text: token.substring(2, token.length - 2),
-            style: base.copyWith(
-              decoration: TextDecoration.lineThrough,
-              color: (base.color ?? scheme.onSurface).withValues(alpha: 0.62),
-            ),
+        appendStyled(
+          token.substring(2, token.length - 2),
+          base.copyWith(
+            decoration: TextDecoration.lineThrough,
+            color: (base.color ?? scheme.onSurface).withValues(alpha: 0.62),
           ),
         );
         children.add(TextSpan(text: '~~', style: markerStyle));
@@ -346,28 +356,24 @@ class OutlineTextEditingController extends TextEditingController {
         // Highlight (WCAG AA contrast in both light & dark modes)
         final dark = scheme.brightness == Brightness.dark;
         children.add(TextSpan(text: '==', style: markerStyle));
-        children.add(
-          TextSpan(
-            text: token.substring(2, token.length - 2),
-            style: base.copyWith(
-              backgroundColor:
-                  dark ? const Color(0xFF854D0E) : const Color(0xFFFDE68A),
-              color: dark ? const Color(0xFFFEF9C3) : const Color(0xFF1F2937),
-            ),
+        appendStyled(
+          token.substring(2, token.length - 2),
+          base.copyWith(
+            backgroundColor:
+                dark ? const Color(0xFF854D0E) : const Color(0xFFFDE68A),
+            color: dark ? const Color(0xFFFEF9C3) : const Color(0xFF1F2937),
           ),
         );
         children.add(TextSpan(text: '==', style: markerStyle));
       } else if (m.group(7) != null) {
         // Wiki-link
         children.add(TextSpan(text: '[[', style: markerStyle));
-        children.add(
-          TextSpan(
-            text: token.substring(2, token.length - 2),
-            style: base.copyWith(
-              color: scheme.primary,
-              decoration: TextDecoration.underline,
-              decorationColor: scheme.primary.withValues(alpha: 0.45),
-            ),
+        appendStyled(
+          token.substring(2, token.length - 2),
+          base.copyWith(
+            color: scheme.primary,
+            decoration: TextDecoration.underline,
+            decorationColor: scheme.primary.withValues(alpha: 0.45),
           ),
         );
         children.add(TextSpan(text: ']]', style: markerStyle));
@@ -377,14 +383,12 @@ class OutlineTextEditingController extends TextEditingController {
         final label = token.substring(1, sep);
         final urlPart = token.substring(sep + 2, token.length - 1);
         children.add(TextSpan(text: '[', style: markerStyle));
-        children.add(
-          TextSpan(
-            text: label,
-            style: base.copyWith(
-              color: scheme.primary,
-              decoration: TextDecoration.underline,
-              decorationColor: scheme.primary.withValues(alpha: 0.55),
-            ),
+        appendStyled(
+          label,
+          base.copyWith(
+            color: scheme.primary,
+            decoration: TextDecoration.underline,
+            decorationColor: scheme.primary.withValues(alpha: 0.55),
           ),
         );
         children.add(TextSpan(text: ']($urlPart)', style: markerStyle));
@@ -526,7 +530,11 @@ class _OutlineInlineDisplayState extends State<OutlineInlineDisplay> {
       widget.onLinkTap != null,
     );
     if (_cachedSpans != null && _cachedKey == key) {
-      return Text.rich(TextSpan(style: base, children: _cachedSpans));
+      return Text.rich(
+        TextSpan(style: base, children: _cachedSpans),
+        maxLines: widget.maxLines,
+        overflow: widget.overflow,
+      );
     }
     _resetRecognizers();
     final spans = <InlineSpan>[];

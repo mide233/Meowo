@@ -50,12 +50,14 @@ class _OutlineHistoryEntry {
     required this.title,
     required this.timestamp,
     this.coalesceKey,
+    this.focusedBlockId,
   });
 
   final List<OutlineBlock> blocks;
   final String title;
   final int timestamp;
   final String? coalesceKey;
+  final String? focusedBlockId;
 }
 
 /// Find-and-replace hit inside the active Outline page.
@@ -117,6 +119,7 @@ class OutlineController extends ChangeNotifier {
   final ValueNotifier<int> backlinksNotifier = ValueNotifier<int>(0);
   final ValueNotifier<int> wordCountNotifier = ValueNotifier<int>(0);
   Timer? _wordCountTimer;
+  Timer? _treeTimer;
 
   // Cached tree-derived lists (invalidated on _allPages / activePage change).
   List<OutlinePageSummary> _allPages = const [];
@@ -132,6 +135,7 @@ class OutlineController extends ChangeNotifier {
 
   // Cached block-derived lists (invalidated on _blocks change).
   List<OutlineHeadingAnchor>? _cachedHeadings;
+  List<int>? _cachedOrderedListNumbers;
   int? _cachedWordCount;
 
   void _invalidateTreeCaches() {
@@ -147,6 +151,7 @@ class OutlineController extends ChangeNotifier {
 
   void _invalidateBlockCaches() {
     _cachedHeadings = null;
+    _cachedOrderedListNumbers = null;
     _cachedWordCount = null;
   }
 
@@ -179,6 +184,35 @@ class OutlineController extends ChangeNotifier {
 
   void _bumpBacklinks() {
     if (!_disposed) backlinksNotifier.value++;
+  }
+
+  void _scheduleTreeBump() {
+    if (_disposed) return;
+    _invalidateTreeCaches();
+    _treeTimer?.cancel();
+    _treeTimer = Timer(const Duration(milliseconds: 250), () {
+      _treeTimer = null;
+      if (!_disposed) treeNotifier.value++;
+    });
+  }
+
+  void _clearActivePageState() {
+    _activePage = null;
+    _title = '';
+    _blocks = [OutlineBlock(kind: OutlineBlockKind.paragraph)];
+    _undoStack.clear();
+    _redoStack.clear();
+    _findMatches = const [];
+    _findActiveIndex = 0;
+    _backlinks = DocumentBacklinks.empty;
+    _focusedBlockId = null;
+    _pendingFocusOffset = -1;
+    _slashTrigger = null;
+    _wikiTrigger = null;
+    _bufferVersion++;
+    _invalidateBlockCaches();
+    _bumpHeadings();
+    _bumpBacklinks();
   }
 
   void _scheduleWordCountBump() {
@@ -222,6 +256,9 @@ class OutlineController extends ChangeNotifier {
 
   List<OutlineHeadingAnchor> get headings =>
       _cachedHeadings ??= extractOutlineHeadings(_blocks);
+
+  List<int> get orderedListNumbers =>
+      _cachedOrderedListNumbers ??= computeOrderedListNumbers(_blocks);
 
   int get wordCount => _cachedWordCount ??= countOutlineWords(_blocks);
 
@@ -804,8 +841,10 @@ class OutlineController extends ChangeNotifier {
         !await flush()) {
       return;
     }
+    if (_disposed) return;
     repository.archiveOutlinePage(documentId, pageId, archived: archived);
     await _reloadPageList();
+    if (_disposed) return;
     if (archived && _activePage?.id == pageId && activePages.isNotEmpty) {
       await selectPage(activePages.first.id);
     }
@@ -822,13 +861,15 @@ class OutlineController extends ChangeNotifier {
         return;
       }
     }
+    if (_disposed) return;
     repository.trashOutlinePage(documentId, pageId);
     await _reloadPageList();
+    if (_disposed) return;
     if (_activePage?.id == pageId) {
       if (activePages.isNotEmpty) {
         await _openPageInternal(activePages.first.id);
       } else {
-        _activePage = null;
+        _clearActivePageState();
       }
     }
     _notify();
@@ -838,18 +879,21 @@ class OutlineController extends ChangeNotifier {
     if (readOnly) return;
     repository.restoreOutlinePage(documentId, pageId);
     await _reloadPageList();
+    if (_disposed) return;
     _notify();
   }
 
   Future<void> purgePage(String pageId) async {
     if (readOnly) return;
     await repository.purgeOutlinePageAsync(documentId, pageId);
+    if (_disposed) return;
     await _reloadPageList();
+    if (_disposed) return;
     if (_activePage?.id == pageId) {
       if (activePages.isNotEmpty) {
         await _openPageInternal(activePages.first.id);
       } else {
-        _activePage = null;
+        _clearActivePageState();
       }
     }
     _notify();
@@ -864,10 +908,14 @@ class OutlineController extends ChangeNotifier {
   bool isBlobFileFailed(String sha256) =>
       _blobFileFailed.contains(sha256) && !_blobFileCache.containsKey(sha256);
 
-  void evictCachedBlob(String sha256) {
+  void evictCachedBlob(String sha256, {bool markFailed = false}) {
     final cached = _blobFileCache.remove(sha256);
     final owned = _ownedBlobShas.remove(sha256);
-    _blobFileFailed.remove(sha256);
+    if (markFailed) {
+      _blobFileFailed.add(sha256);
+    } else {
+      _blobFileFailed.remove(sha256);
+    }
     if (cached != null && owned) {
       try {
         final file = File(cached);
@@ -1126,12 +1174,9 @@ class OutlineController extends ChangeNotifier {
         }
         final stillDirty = _dirtyVersion != savedVersion;
         if (stillDirty) {
-          _debounceTimer?.cancel();
-          _debounceTimer = Timer(const Duration(milliseconds: 650), () {
-            unawaited(flush());
-          });
-          _notify();
-          return true;
+          // Loop until every concurrent edit made during the in-flight write
+          // is actually persisted, so flush() never resolves true while dirty.
+          continue;
         }
         _dirty = false;
         _dirtyPageId = null;
@@ -1246,6 +1291,8 @@ class OutlineController extends ChangeNotifier {
     _cancelTimers();
     _wordCountTimer?.cancel();
     _wordCountTimer = null;
+    _treeTimer?.cancel();
+    _treeTimer = null;
     if (_dirty && !readOnly) {
       flushSync(forDispose: true);
     }

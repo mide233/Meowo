@@ -57,6 +57,7 @@ class OutlineScreenState extends State<OutlineScreen> {
   final ScrollController _scrollCtrl = ScrollController();
   final Map<String, GlobalKey> _blockKeys = <String, GlobalKey>{};
   String? _lastRevealedBlockId;
+  int _lastPrunedBufferVersion = -1;
   final TextEditingController _findCtrl = TextEditingController();
   final TextEditingController _replaceCtrl = TextEditingController();
   final FocusNode _findFocus = FocusNode();
@@ -184,6 +185,11 @@ class OutlineScreenState extends State<OutlineScreen> {
     }
     if (!ctrl.findOpen && _findCtrl.text.isNotEmpty) {
       _findCtrl.clear();
+    }
+    if (ctrl.bufferVersion != _lastPrunedBufferVersion) {
+      _lastPrunedBufferVersion = ctrl.bufferVersion;
+      final liveIds = {for (final b in ctrl.blocks) b.id};
+      _blockKeys.removeWhere((id, _) => !liveIds.contains(id));
     }
     setState(() {});
   }
@@ -327,27 +333,28 @@ class OutlineScreenState extends State<OutlineScreen> {
   Future<void> _insertLinkDialog() async {
     if (ctrl.readOnly || ctrl.readMode) return;
     final l10n = context.l10n;
-    final tc = _activeTextCtrl;
-    final idx = ctrl.focusedBlockId == null
-        ? -1
-        : ctrl.blocks.indexWhere((b) => b.id == ctrl.focusedBlockId);
+    final targetBlockId = ctrl.focusedBlockId;
+    final capturedValue = _activeTextCtrl?.logicalValue;
     final url = await showTextInputDialog(
       context,
       title: l10n.outlineInsertLink,
       hintText: 'https://...',
       confirmLabel: l10n.outlineInsert,
     );
-    if (url == null || url.trim().isEmpty || !mounted) return;
-    if (tc != null && idx >= 0) {
-      final next = applyInlineLink(tc.logicalValue, url.trim());
-      tc.setLogicalValue(next);
-      ctrl.updateBlockText(
-        idx,
-        next.text,
-        cursorOffset: next.selection.baseOffset,
-        applyInputRules: false,
-      );
+    if (url == null || url.trim().isEmpty || !mounted || targetBlockId == null) {
+      return;
     }
+    final idx = ctrl.blocks.indexWhere((b) => b.id == targetBlockId);
+    if (idx < 0 || !ctrl.blocks[idx].isTextual) return;
+    final baseValue = capturedValue ??
+        TextEditingValue(
+          text: ctrl.blocks[idx].text,
+          selection: TextSelection.collapsed(
+            offset: ctrl.blocks[idx].text.length,
+          ),
+        );
+    final next = applyInlineLink(baseValue, url.trim());
+    ctrl.applyTextReplacement(idx, next.text, next.selection.baseOffset);
   }
 
   Future<void> _renameNotebook() async {
@@ -932,7 +939,9 @@ class OutlineScreenState extends State<OutlineScreen> {
                     alignment: Alignment.topCenter,
                     enterDuration: MeowoMotion.enterFast,
                     exitDuration: MeowoMotion.exitFast,
-                    child: _buildFindBar(context, l10n),
+                    child: ctrl.findOpen
+                        ? _buildFindBar(context, l10n)
+                        : const SizedBox.shrink(),
                   ),
                   Expanded(
                     child: widget.viewportWrapper != null
@@ -959,15 +968,7 @@ class OutlineScreenState extends State<OutlineScreen> {
                                 (b) => b.id == ctrl.focusedBlockId,
                               );
                         final safe = idx < 0 ? ctrl.blocks.length - 1 : idx;
-                        final cur = ctrl.blocks[safe].text;
-                        final prefix =
-                            (cur.isEmpty || cur.endsWith(' ')) ? '/' : ' /';
-                        ctrl.updateBlockText(
-                          safe,
-                          '$cur$prefix',
-                          cursorOffset: cur.length + prefix.length,
-                          applyInputRules: false,
-                        );
+                        ctrl.insertSlashTrigger(safe);
                       },
                       onFormatMarker: _applyFormatMarker,
                       onInsertLink: () => unawaited(_insertLinkDialog()),
@@ -984,6 +985,7 @@ class OutlineScreenState extends State<OutlineScreen> {
                         if (idx >= 0) ctrl.outdentBlock(idx);
                       },
                       onPickBlockType: () async {
+                        final targetBlockId = ctrl.focusedBlockId;
                         final picked =
                             await showMeowoAdaptiveSheet<OutlineSlashItem>(
                               context: context,
@@ -1027,18 +1029,19 @@ class OutlineScreenState extends State<OutlineScreen> {
                                 ],
                               ),
                             );
-                        if (picked != null) {
-                          final idx = ctrl.blocks.indexWhere(
-                            (b) => b.id == ctrl.focusedBlockId,
-                          );
-                          if (idx >= 0) {
-                            ctrl.convertBlockKind(idx, picked.kind);
-                            if (picked.calloutVariant != null) {
-                              ctrl.setCalloutVariant(
-                                idx,
-                                picked.calloutVariant!,
-                              );
-                            }
+                        if (!mounted || picked == null || targetBlockId == null) {
+                          return;
+                        }
+                        final idx = ctrl.blocks.indexWhere(
+                          (b) => b.id == targetBlockId,
+                        );
+                        if (idx >= 0) {
+                          ctrl.convertBlockKind(idx, picked.kind);
+                          if (picked.calloutVariant != null) {
+                            ctrl.setCalloutVariant(
+                              idx,
+                              picked.calloutVariant!,
+                            );
                           }
                         }
                       },
@@ -1629,7 +1632,7 @@ class OutlineScreenState extends State<OutlineScreen> {
     }
 
     final blocks = ctrl.blocks;
-    final orderedNumbers = computeOrderedListNumbers(blocks);
+    final orderedNumbers = ctrl.orderedListNumbers;
     final activeFindBlockIdx =
         ctrl.findOpen && ctrl.findMatches.isNotEmpty
             ? ctrl.findMatches[ctrl.findActiveIndex].blockIndex
@@ -1703,7 +1706,11 @@ class OutlineScreenState extends State<OutlineScreen> {
                         if (!ctrl.readOnly &&
                             !ctrl.readMode &&
                             blocks.isNotEmpty) {
-                          ctrl.focusBlock(blocks.last.id);
+                          if (!blocks.last.isTextual) {
+                            ctrl.insertBlockAfter(blocks.length - 1);
+                          } else {
+                            ctrl.focusBlock(blocks.last.id);
+                          }
                         }
                       },
                       child: const SizedBox(height: 120),
@@ -1748,47 +1755,63 @@ class OutlineScreenState extends State<OutlineScreen> {
           ),
         ),
         PositionedDirectional(
-          start: 24,
-          bottom: 16,
-          child: MeowoReveal(
-            visible: ctrl.slashTrigger != null,
-            enterDuration: MeowoMotion.enterFast,
-            exitDuration: MeowoMotion.exitFast,
-            slideOffset: const Offset(0, 0.08),
-            alignment: AlignmentDirectional.bottomStart,
-            child: TextFieldTapRegion(
-              child: OutlineSlashPalette(
-                query: ctrl.slashTrigger?.query ?? '',
-                onSelect: (item) => unawaited(_handleSlashSelect(item)),
-                onDismiss: ctrl.dismissOverlays,
+          start: 16,
+          end: 16,
+          top: 8,
+          bottom: 12,
+          child: IgnorePointer(
+            ignoring: ctrl.slashTrigger == null,
+            child: Align(
+              alignment: AlignmentDirectional.bottomStart,
+              child: MeowoReveal(
+                visible: ctrl.slashTrigger != null,
+                enterDuration: MeowoMotion.enterFast,
+                exitDuration: MeowoMotion.exitFast,
+                slideOffset: const Offset(0, 0.08),
+                alignment: AlignmentDirectional.bottomStart,
+                child: TextFieldTapRegion(
+                  child: OutlineSlashPalette(
+                    query: ctrl.slashTrigger?.query ?? '',
+                    onSelect: (item) => unawaited(_handleSlashSelect(item)),
+                    onDismiss: ctrl.dismissOverlays,
+                  ),
+                ),
               ),
             ),
           ),
         ),
         PositionedDirectional(
-          start: 24,
-          bottom: 16,
-          child: MeowoReveal(
-            visible: ctrl.wikiTrigger != null,
-            enterDuration: MeowoMotion.enterFast,
-            exitDuration: MeowoMotion.exitFast,
-            slideOffset: const Offset(0, 0.08),
-            alignment: AlignmentDirectional.bottomStart,
-            child: TextFieldTapRegion(
-              child: OutlineWikiPopup(
-                query: ctrl.wikiTrigger?.query ?? '',
-                pages: ctrl.activePages,
-                onSelect: ctrl.applyWikiSuggestion,
-                onCreate: (title) async {
-                  final created = await ctrl.createPage(
-                    parentId: page.id,
-                    title: title,
-                    openAfter: false,
-                  );
-                  if (created != null) {
-                    ctrl.applyWikiSuggestion(created.title);
-                  }
-                },
+          start: 16,
+          end: 16,
+          top: 8,
+          bottom: 12,
+          child: IgnorePointer(
+            ignoring: ctrl.wikiTrigger == null,
+            child: Align(
+              alignment: AlignmentDirectional.bottomStart,
+              child: MeowoReveal(
+                visible: ctrl.wikiTrigger != null,
+                enterDuration: MeowoMotion.enterFast,
+                exitDuration: MeowoMotion.exitFast,
+                slideOffset: const Offset(0, 0.08),
+                alignment: AlignmentDirectional.bottomStart,
+                child: TextFieldTapRegion(
+                  child: OutlineWikiPopup(
+                    query: ctrl.wikiTrigger?.query ?? '',
+                    pages: ctrl.activePages,
+                    onSelect: ctrl.applyWikiSuggestion,
+                    onCreate: (title) async {
+                      final created = await ctrl.createPage(
+                        parentId: page.id,
+                        title: title,
+                        openAfter: false,
+                      );
+                      if (created != null) {
+                        ctrl.applyWikiSuggestion(created.title);
+                      }
+                    },
+                  ),
+                ),
               ),
             ),
           ),

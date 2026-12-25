@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
@@ -56,10 +57,15 @@ class _OutlinePageHeaderState extends State<OutlinePageHeader> {
   void _syncTitle() {
     final pageId = widget.controller.activePage?.id;
     final ver = widget.controller.bufferVersion;
-    if (pageId != _lastPageId || ver != _lastVersion) {
+    final pageChanged = pageId != _lastPageId;
+    if (pageChanged || ver != _lastVersion) {
       _lastPageId = pageId;
       _lastVersion = ver;
-      if (_titleCtrl.text != widget.controller.title) {
+      final composing =
+          _titleCtrl.value.composing.isValid &&
+          !_titleCtrl.value.composing.isCollapsed;
+      if ((pageChanged || !composing) &&
+          _titleCtrl.text != widget.controller.title) {
         _titleCtrl.value = TextEditingValue(
           text: widget.controller.title,
           selection: TextSelection.collapsed(
@@ -143,6 +149,9 @@ class _OutlinePageHeaderState extends State<OutlinePageHeader> {
                   focusNode: widget.titleFocusNode,
                   maxLines: null,
                   textInputAction: TextInputAction.next,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.deny(RegExp(r'[\r\n]')),
+                  ],
                   style: TextStyle(
                     fontSize: 30,
                     fontWeight: FontWeight.w700,
@@ -250,11 +259,13 @@ class _OutlinePageHeaderState extends State<OutlinePageHeader> {
           fit: BoxFit.cover,
           errorBuilder: (_, _, _) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              ctrl.evictCachedBlob(cover.value);
+              ctrl.evictCachedBlob(cover.value, markFailed: true);
             });
             return ColoredBox(color: MeowoSurface.insetColor(scheme));
           },
         );
+      } else if (ctrl.isBlobFileFailed(cover.value)) {
+        bg = ColoredBox(color: MeowoSurface.insetColor(scheme));
       } else {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           ctrl.resolveBlobFilePath(cover.value);

@@ -63,10 +63,29 @@ extension OutlineControllerEditing on OutlineController {
         title: _title,
         timestamp: now,
         coalesceKey: coalesceKey,
+        focusedBlockId: _focusedBlockId,
       ),
     );
     if (_undoStack.length > 100) _undoStack.removeAt(0);
     _redoStack.clear();
+  }
+
+  void _restoreFocusAfterHistory(String? targetId) {
+    if (targetId != null && _blocks.any((b) => b.id == targetId)) {
+      _focusedBlockId = targetId;
+      _pendingFocusOffset = -1;
+      return;
+    }
+    if (_focusedBlockId != null &&
+        _blocks.any((b) => b.id == _focusedBlockId)) {
+      return;
+    }
+    final fallback = _blocks.cast<OutlineBlock?>().firstWhere(
+          (b) => b != null && b.isTextual,
+          orElse: () => null,
+        );
+    _focusedBlockId = fallback?.id;
+    _pendingFocusOffset = fallback != null ? fallback.text.length : -1;
   }
 
   void undo() {
@@ -76,12 +95,14 @@ extension OutlineControllerEditing on OutlineController {
         blocks: List<OutlineBlock>.from(_blocks),
         title: _title,
         timestamp: DateTime.now().millisecondsSinceEpoch,
+        focusedBlockId: _focusedBlockId,
       ),
     );
     if (_redoStack.length > 100) _redoStack.removeAt(0);
     final prev = _undoStack.removeLast();
     _blocks = List<OutlineBlock>.from(prev.blocks);
     _title = prev.title;
+    _restoreFocusAfterHistory(prev.focusedBlockId);
     _bufferVersion++;
     _invalidateBlockCaches();
     _bumpHeadings();
@@ -101,12 +122,14 @@ extension OutlineControllerEditing on OutlineController {
         blocks: List<OutlineBlock>.from(_blocks),
         title: _title,
         timestamp: DateTime.now().millisecondsSinceEpoch,
+        focusedBlockId: _focusedBlockId,
       ),
     );
     if (_undoStack.length > 100) _undoStack.removeAt(0);
     final next = _redoStack.removeLast();
     _blocks = List<OutlineBlock>.from(next.blocks);
     _title = next.title;
+    _restoreFocusAfterHistory(next.focusedBlockId);
     _bufferVersion++;
     _invalidateBlockCaches();
     _bumpHeadings();
@@ -124,16 +147,17 @@ extension OutlineControllerEditing on OutlineController {
   // ---------------------------------------------------------------------------
 
   void updateTitle(String next) {
-    if (readOnly || _title == next) return;
+    final clean = next.replaceAll('\r', '').replaceAll('\n', '');
+    if (readOnly || _title == clean) return;
     _pushUndo('title');
-    _title = next;
+    _title = clean;
     final active = _activePage;
     if (active != null) {
       _allPages = [
         for (final p in _allPages)
-          if (p.id == active.id) p.copyWith(title: next) else p,
+          if (p.id == active.id) p.copyWith(title: clean) else p,
       ];
-      _bumpTree();
+      _scheduleTreeBump();
     }
     _markDirty();
     _notify();
@@ -170,14 +194,23 @@ extension OutlineControllerEditing on OutlineController {
   }) {
     if (readOnly || index < 0 || index >= _blocks.length) return;
     final cur = _blocks[index];
+    final cleanText = text.replaceAll('\u200B', '');
 
     if (applyInputRules && cur.kind == OutlineBlockKind.paragraph) {
-      final transformed = _tryMarkdownInputRule(cur, text);
+      final transformed = _tryMarkdownInputRule(cur, cleanText);
       if (transformed != null) {
         _pushUndo(null);
         _blocks[index] = transformed;
-        _focusedBlockId = transformed.id;
-        _pendingFocusOffset = transformed.text.length;
+        if (transformed.isVoid) {
+          if (index + 1 >= _blocks.length) {
+            _blocks.add(OutlineBlock(kind: OutlineBlockKind.paragraph));
+          }
+          _focusedBlockId = _blocks[index + 1].id;
+          _pendingFocusOffset = 0;
+        } else {
+          _focusedBlockId = transformed.id;
+          _pendingFocusOffset = transformed.text.length;
+        }
         _bufferVersion++;
         _invalidateBlockCaches();
         if (transformed.kind.isHeading) _bumpHeadings();
@@ -190,8 +223,8 @@ extension OutlineControllerEditing on OutlineController {
       }
     }
 
-    if (cur.text == text) {
-      _updateTriggers(index, text, cursorOffset);
+    if (cur.text == cleanText) {
+      _updateTriggers(index, cleanText, cursorOffset);
       return;
     }
     final prevStatus = _saveStatus;
@@ -200,11 +233,11 @@ extension OutlineControllerEditing on OutlineController {
     final hadOverlay = _slashTrigger != null || _wikiTrigger != null;
 
     _pushUndo('edit-${cur.id}');
-    _blocks[index] = cur.copyWith(text: text);
+    _blocks[index] = cur.copyWith(text: cleanText);
     _invalidateBlockCaches();
     if (cur.kind.isHeading) _bumpHeadings();
     _scheduleWordCountBump();
-    _updateTriggers(index, text, cursorOffset);
+    _updateTriggers(index, cleanText, cursorOffset);
     _markDirty();
     if (_findOpen) _recomputeFindMatches();
 
@@ -217,6 +250,50 @@ extension OutlineControllerEditing on OutlineController {
         prevCanUndo != canUndo ||
         prevCanRedo != canRedo;
     if (needsFullNotify) _notify();
+  }
+
+  /// Inserts a `/` slash trigger into [index] (or appends a new paragraph if
+  /// the block is non-textual) and bumps `_bufferVersion` so active editors
+  /// stay synchronized with the controller.
+  void insertSlashTrigger(int index) {
+    if (readOnly || _blocks.isEmpty) return;
+    var targetIdx = index.clamp(0, _blocks.length - 1);
+    if (!_blocks[targetIdx].isTextual) {
+      final p = OutlineBlock(kind: OutlineBlockKind.paragraph);
+      _pushUndo(null);
+      _blocks.insert(targetIdx + 1, p);
+      targetIdx++;
+    } else {
+      _pushUndo(null);
+    }
+    final cur = _blocks[targetIdx];
+    final prefix = (cur.text.isEmpty || cur.text.endsWith(' ')) ? '/' : ' /';
+    final nextText = '${cur.text}$prefix';
+    _blocks[targetIdx] = cur.copyWith(text: nextText);
+    _focusedBlockId = cur.id;
+    _pendingFocusOffset = nextText.length;
+    _bufferVersion++;
+    _invalidateBlockCaches();
+    _updateTriggers(targetIdx, nextText, nextText.length);
+    _scheduleWordCountBump();
+    _markDirty();
+    _notify();
+  }
+
+  /// Replaces a block's text externally (e.g. after a modal link dialog),
+  /// bumping `_bufferVersion` and restoring focus at [cursorOffset].
+  void applyTextReplacement(int index, String nextText, int cursorOffset) {
+    if (readOnly || index < 0 || index >= _blocks.length) return;
+    final cur = _blocks[index];
+    final clean = nextText.replaceAll('\u200B', '');
+    _pushUndo(null);
+    _blocks[index] = cur.copyWith(text: clean);
+    _focusedBlockId = cur.id;
+    _pendingFocusOffset = cursorOffset.clamp(0, clean.length);
+    _bufferVersion++;
+    _onBlockContentChanged(headings: cur.kind.isHeading);
+    _markDirty();
+    _notify();
   }
 
   OutlineBlock? _tryMarkdownInputRule(OutlineBlock cur, String text) {
@@ -293,13 +370,13 @@ extension OutlineControllerEditing on OutlineController {
         collapsed: false,
       );
     }
-    if (text == '```' || text == '``` ') {
+    if (text == '``` ') {
       return cur.copyWith(kind: OutlineBlockKind.code, language: '', text: '');
     }
     if (text == '---' || text == '***') {
       return cur.copyWith(kind: OutlineBlockKind.divider, text: '');
     }
-    if (text == r'$$ ' || text == r'$$') {
+    if (text == r'$$ ') {
       return cur.copyWith(kind: OutlineBlockKind.math, text: '');
     }
     if (text.toUpperCase() == '[TOC]') {
@@ -486,11 +563,19 @@ extension OutlineControllerEditing on OutlineController {
     if (readOnly || index < 0 || index >= _blocks.length) return;
     final cur = _blocks[index];
     if (cur.secondaryText == body) return;
+    final prevStatus = _saveStatus;
+    final prevCanUndo = canUndo;
+    final prevCanRedo = canRedo;
     _pushUndo('toggle-${cur.id}');
     _blocks[index] = cur.copyWith(secondaryText: body);
     _onBlockContentChanged(headings: false);
     _markDirty();
-    _notify();
+    if (_findOpen ||
+        prevStatus != _saveStatus ||
+        prevCanUndo != canUndo ||
+        prevCanRedo != canRedo) {
+      _notify();
+    }
   }
 
   void toggleCollapseBlock(int index) {
@@ -538,6 +623,9 @@ extension OutlineControllerEditing on OutlineController {
     if (readOnly || index < 0 || index >= _blocks.length) return;
     final cur = _blocks[index];
     final onlyCaption = width == null && align == null && caption != null;
+    final prevStatus = _saveStatus;
+    final prevCanUndo = canUndo;
+    final prevCanRedo = canRedo;
     _pushUndo(onlyCaption ? 'img-caption-${cur.id}' : null);
     _blocks[index] = cur.copyWith(
       imageWidth: width ?? cur.imageWidth,
@@ -546,7 +634,13 @@ extension OutlineControllerEditing on OutlineController {
     );
     _onBlockContentChanged(headings: false);
     _markDirty();
-    _notify();
+    if (!onlyCaption ||
+        _findOpen ||
+        prevStatus != _saveStatus ||
+        prevCanUndo != canUndo ||
+        prevCanRedo != canRedo) {
+      _notify();
+    }
   }
 
   void convertBlockKind(int index, OutlineBlockKind targetKind) {
@@ -803,13 +897,21 @@ extension OutlineControllerEditing on OutlineController {
       return;
     }
     if (cur.rows[row][col] == value) return;
+    final prevStatus = _saveStatus;
+    final prevCanUndo = canUndo;
+    final prevCanRedo = canRedo;
     _pushUndo('tbl-${cur.id}');
     final nextRows = [for (final r in cur.rows) List<String>.from(r)];
     nextRows[row][col] = value;
     _blocks[blockIndex] = cur.copyWith(rows: nextRows);
     _onBlockContentChanged(headings: false);
     _markDirty();
-    _notify();
+    if (_findOpen ||
+        prevStatus != _saveStatus ||
+        prevCanUndo != canUndo ||
+        prevCanRedo != canRedo) {
+      _notify();
+    }
   }
 
   void addTableRow(int blockIndex) {
@@ -1064,7 +1166,6 @@ extension OutlineControllerEditing on OutlineController {
     }
     _bufferVersion++;
     _onBlockContentChanged();
-    _recomputeFindMatches();
     _markDirty();
     _notify();
   }
@@ -1113,7 +1214,6 @@ extension OutlineControllerEditing on OutlineController {
     _blocks = nextBlocks;
     _bufferVersion++;
     _onBlockContentChanged();
-    _recomputeFindMatches();
     _markDirty();
     _notify();
   }

@@ -1018,15 +1018,13 @@ final greeting = 'hello';
       expect(notifications, afterFirst);
       expect(ctrl.wordCount, 1);
 
-      // Kick off async flush and edit again mid-flight; dirty must stay true.
+      // Kick off async flush and edit again mid-flight; flush() loops until
+      // the concurrent edit is persisted rather than returning true while dirty.
       final f = ctrl.flush();
       ctrl.updateBlockText(0, 'ABCDEF', cursorOffset: 6);
-      await f;
-      expect(ctrl.hasUnsavedChanges, isTrue);
-
-      // Second flush commits the latest edit cleanly.
-      expect(await ctrl.flush(), isTrue);
+      expect(await f, isTrue);
       expect(ctrl.hasUnsavedChanges, isFalse);
+
       final reloaded = repo.getOutlinePage(
         opened.document.id,
         ctrl.activePage!.id,
@@ -1435,6 +1433,121 @@ final greeting = 'hello';
 
         await tester.runAsync(() => ctrl.flush());
         editorCtrl.dispose();
+      },
+    );
+
+    test(
+      'flush loops until concurrent edits are persisted and never returns true while dirty',
+      () async {
+        final created = repo.createDocument(
+          title: 'Concurrent Flush',
+          kind: DocumentKind.outline,
+        );
+        final ctrl = OutlineController(
+          repository: repo,
+          meta: created.document,
+          readOnly: false,
+        );
+        await ctrl.initialize();
+        ctrl.updateBlockText(0, 'v1', cursorOffset: 2);
+        final f = ctrl.flush();
+        // Mutate while the first async flush is in flight.
+        ctrl.updateBlockText(0, 'v2', cursorOffset: 2);
+        final ok = await f;
+        expect(ok, isTrue);
+        expect(ctrl.hasUnsavedChanges, isFalse);
+        final reloaded = repo.getOutlinePage(
+          created.document.id,
+          ctrl.activePage!.id,
+        );
+        expect(reloaded.contentMarkdown, 'v2');
+        ctrl.dispose();
+      },
+    );
+
+    test(
+      'void input rule appends trailing paragraph, undo restores focus, and slash/replace bump version',
+      () async {
+        final created = repo.createDocument(
+          title: 'Wave1 Rules',
+          kind: DocumentKind.outline,
+        );
+        final ctrl = OutlineController(
+          repository: repo,
+          meta: created.document,
+          readOnly: false,
+        );
+        await ctrl.initialize();
+
+        // Typing '---' creates a divider and focuses a new trailing paragraph.
+        ctrl.updateBlockText(0, '---', cursorOffset: 3);
+        expect(ctrl.blocks, hasLength(2));
+        expect(ctrl.blocks[0].kind, OutlineBlockKind.divider);
+        expect(ctrl.blocks[1].kind, OutlineBlockKind.paragraph);
+        expect(ctrl.focusedBlockId, ctrl.blocks[1].id);
+
+        // Undo restores focus to an existing block instead of dangling id.
+        ctrl.undo();
+        expect(ctrl.blocks, hasLength(1));
+        expect(ctrl.focusedBlockId, ctrl.blocks[0].id);
+
+        // insertSlashTrigger on a void block inserts a paragraph below and bumps bufferVersion.
+        ctrl.convertBlockKind(0, OutlineBlockKind.divider);
+        final vBefore = ctrl.bufferVersion;
+        ctrl.insertSlashTrigger(0);
+        expect(ctrl.blocks, hasLength(2));
+        expect(ctrl.blocks[1].text, '/');
+        expect(ctrl.bufferVersion, greaterThan(vBefore));
+        expect(ctrl.slashTrigger, isNotNull);
+
+        // '$$' without trailing space does NOT trigger math block immediately.
+        ctrl.applyTextReplacement(1, r'$$x^2$$', 7);
+        ctrl.updateBlockText(1, r'$$', cursorOffset: 2);
+        expect(ctrl.blocks[1].kind, OutlineBlockKind.paragraph);
+        ctrl.updateBlockText(1, r'$$ ', cursorOffset: 3);
+        expect(ctrl.blocks[1].kind, OutlineBlockKind.math);
+
+        ctrl.dispose();
+      },
+    );
+
+    testWidgets(
+      'sentinel controller clamps non-collapsed select-all during composing and OutlineInlineDisplay keeps maxLines on cache hit',
+      (tester) async {
+        final tc = OutlineTextEditingController(useLeadingSentinel: true);
+        tc.value = const TextEditingValue(
+          text: '${OutlineTextEditingController.leadingSentinel}nihao',
+          selection: TextSelection(baseOffset: 0, extentOffset: 6),
+          composing: TextRange(start: 1, end: 6),
+        );
+        expect(tc.selection.baseOffset, 1);
+        expect(tc.selection.extentOffset, 6);
+        tc.dispose();
+
+        // Rebuild OutlineInlineDisplay twice with identical inputs to exercise cache hit.
+        const widget = OutlineInlineDisplay(
+          text: 'Very long attachment filename for ellipsis check',
+          style: TextStyle(fontSize: 14),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: MeowoTheme.light(),
+            home: const Scaffold(body: SizedBox(width: 120, child: widget)),
+          ),
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: MeowoTheme.light(),
+            home: const Scaffold(
+              body: SizedBox(width: 120, child: KeyedSubtree(key: ValueKey('r'), child: widget)),
+            ),
+          ),
+        );
+        final rich = tester.widget<Text>(find.byType(Text).first);
+        expect(rich.maxLines, 1);
+        expect(rich.overflow, TextOverflow.ellipsis);
       },
     );
   });

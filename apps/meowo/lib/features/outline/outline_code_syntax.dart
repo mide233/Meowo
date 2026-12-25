@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -148,6 +150,8 @@ class OutlineCodeBlockWidget extends StatefulWidget {
     required this.onCodeChanged,
     required this.onCopyFeedback,
     this.bufferVersion = 0,
+    this.findQuery = '',
+    this.isActiveFind = false,
   });
 
   final String language;
@@ -157,6 +161,8 @@ class OutlineCodeBlockWidget extends StatefulWidget {
   final ValueChanged<String> onCodeChanged;
   final VoidCallback onCopyFeedback;
   final int bufferVersion;
+  final String findQuery;
+  final bool isActiveFind;
 
   @override
   State<OutlineCodeBlockWidget> createState() => _OutlineCodeBlockWidgetState();
@@ -164,6 +170,7 @@ class OutlineCodeBlockWidget extends StatefulWidget {
 
 class _OutlineCodeBlockWidgetState extends State<OutlineCodeBlockWidget> {
   late final _CodeEditingController _controller;
+  Timer? _copyTimer;
   bool _wrapLines = true;
   bool _copied = false;
 
@@ -173,6 +180,8 @@ class _OutlineCodeBlockWidgetState extends State<OutlineCodeBlockWidget> {
     _controller = _CodeEditingController(
       text: widget.code,
       language: widget.language,
+      findQuery: widget.findQuery,
+      isActiveFind: widget.isActiveFind,
     );
   }
 
@@ -180,6 +189,8 @@ class _OutlineCodeBlockWidgetState extends State<OutlineCodeBlockWidget> {
   void didUpdateWidget(covariant OutlineCodeBlockWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
     _controller.language = widget.language;
+    _controller.findQuery = widget.findQuery;
+    _controller.isActiveFind = widget.isActiveFind;
     if (oldWidget.bufferVersion != widget.bufferVersion &&
         _controller.text != widget.code) {
       final prevOffset = _controller.selection.extentOffset;
@@ -195,6 +206,7 @@ class _OutlineCodeBlockWidgetState extends State<OutlineCodeBlockWidget> {
 
   @override
   void dispose() {
+    _copyTimer?.cancel();
     _controller.dispose();
     super.dispose();
   }
@@ -202,9 +214,11 @@ class _OutlineCodeBlockWidgetState extends State<OutlineCodeBlockWidget> {
   Future<void> _copy() async {
     await Clipboard.setData(ClipboardData(text: _controller.text));
     if (!mounted) return;
+    _copyTimer?.cancel();
     setState(() => _copied = true);
     widget.onCopyFeedback();
-    Future<void>.delayed(const Duration(seconds: 2), () {
+    _copyTimer = Timer(const Duration(seconds: 2), () {
+      _copyTimer = null;
       if (mounted) setState(() => _copied = false);
     });
   }
@@ -301,10 +315,18 @@ class _OutlineCodeBlockWidgetState extends State<OutlineCodeBlockWidget> {
             padding: const EdgeInsets.all(12),
             child: _wrapLines
                 ? _buildEditor(dark, scheme, l10n)
-                : SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: IntrinsicWidth(
-                      child: _buildEditor(dark, scheme, l10n),
+                : LayoutBuilder(
+                    builder: (context, constraints) => SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minWidth: constraints.maxWidth,
+                          maxWidth: constraints.maxWidth > 2400
+                              ? constraints.maxWidth
+                              : 2400,
+                        ),
+                        child: _buildEditor(dark, scheme, l10n),
+                      ),
                     ),
                   ),
           ),
@@ -321,12 +343,18 @@ class _OutlineCodeBlockWidgetState extends State<OutlineCodeBlockWidget> {
       color: scheme.onSurface,
     );
     if (widget.readOnly) {
+      final baseSpan = OutlineCodeSyntax.highlight(
+        widget.code,
+        widget.language,
+        dark: dark,
+        baseStyle: style,
+      );
       return SelectableText.rich(
-        OutlineCodeSyntax.highlight(
-          widget.code,
-          widget.language,
-          dark: dark,
-          baseStyle: style,
+        _applyFindHighlightToSpan(
+          baseSpan,
+          widget.findQuery,
+          scheme,
+          widget.isActiveFind,
         ),
       );
     }
@@ -344,9 +372,73 @@ class _OutlineCodeBlockWidgetState extends State<OutlineCodeBlockWidget> {
   }
 }
 
+TextSpan _applyFindHighlightToSpan(
+  TextSpan root,
+  String query,
+  ColorScheme scheme,
+  bool isActiveBlock,
+) {
+  final q = query.trim();
+  if (q.isEmpty) return root;
+  final pattern = RegExp(RegExp.escape(q), caseSensitive: false);
+  final bg = isActiveBlock
+      ? scheme.tertiary.withValues(alpha: 0.42)
+      : scheme.tertiaryContainer.withValues(alpha: 0.65);
+
+  TextSpan transform(TextSpan node, TextStyle? inherited) {
+    final effective = inherited?.merge(node.style) ?? node.style;
+    final text = node.text;
+    final children = node.children;
+    if (text != null && text.isNotEmpty) {
+      final matches = pattern.allMatches(text);
+      if (matches.isEmpty && children == null) return node;
+      final out = <InlineSpan>[];
+      var pos = 0;
+      for (final m in matches) {
+        if (m.start == m.end) continue;
+        if (m.start > pos) {
+          out.add(TextSpan(text: text.substring(pos, m.start), style: node.style));
+        }
+        out.add(
+          TextSpan(
+            text: text.substring(m.start, m.end),
+            style: (effective ?? const TextStyle()).copyWith(backgroundColor: bg),
+          ),
+        );
+        pos = m.end;
+      }
+      if (pos < text.length) {
+        out.add(TextSpan(text: text.substring(pos), style: node.style));
+      }
+      if (children != null) {
+        for (final c in children) {
+          out.add(c is TextSpan ? transform(c, effective) : c);
+        }
+      }
+      return TextSpan(style: node.style, children: out);
+    }
+    if (children == null || children.isEmpty) return node;
+    return TextSpan(
+      style: node.style,
+      children: [
+        for (final c in children) c is TextSpan ? transform(c, effective) : c,
+      ],
+    );
+  }
+
+  return transform(root, root.style);
+}
+
 class _CodeEditingController extends TextEditingController {
-  _CodeEditingController({super.text, required this.language});
+  _CodeEditingController({
+    super.text,
+    required this.language,
+    this.findQuery = '',
+    this.isActiveFind = false,
+  });
   String language;
+  String findQuery;
+  bool isActiveFind;
   TextSpan? _cachedSpan;
   Object? _cachedKey;
 
@@ -356,26 +448,30 @@ class _CodeEditingController extends TextEditingController {
     TextStyle? style,
     required bool withComposing,
   }) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    final scheme = Theme.of(context).colorScheme;
+    final dark = scheme.brightness == Brightness.dark;
     final base = style ?? const TextStyle(fontFamily: 'monospace', fontSize: 13.5);
     final raw = text;
     final composingValid =
         withComposing && value.composing.isValid && !value.composing.isCollapsed;
+    final q = findQuery.trim();
     final key = (
       raw,
       composingValid ? value.composing : TextRange.empty,
       language,
       dark,
       base,
+      q,
+      isActiveFind,
     );
     if (_cachedSpan != null && _cachedKey == key) {
       return _cachedSpan!;
     }
-    final TextSpan res;
+    final TextSpan rawRes;
     if (composingValid && raw.isNotEmpty) {
       final cStart = value.composing.start.clamp(0, raw.length);
       final cEnd = value.composing.end.clamp(cStart, raw.length);
-      res = TextSpan(
+      rawRes = TextSpan(
         style: base,
         children: [
           if (cStart > 0)
@@ -400,13 +496,16 @@ class _CodeEditingController extends TextEditingController {
         ],
       );
     } else {
-      res = OutlineCodeSyntax.highlight(
+      rawRes = OutlineCodeSyntax.highlight(
         raw,
         language,
         dark: dark,
         baseStyle: base,
       );
     }
+    final res = q.isEmpty
+        ? rawRes
+        : _applyFindHighlightToSpan(rawRes, q, scheme, isActiveFind);
     _cachedKey = key;
     _cachedSpan = res;
     return res;
