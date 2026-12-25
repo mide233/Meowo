@@ -874,10 +874,7 @@ class AudioNoteController extends ChangeNotifier {
     _disposed = true;
     _pollTimer?.cancel();
     _pollTimer = null;
-    if (_lastEmittedDimmed.isNotEmpty) {
-      _lastEmittedDimmed = const {};
-      onDimmedElementsChanged?.call(const {});
-    }
+    _lastEmittedDimmed = const {};
     final pending = _pendingRecordingPath;
     _pendingRecordingPath = null;
     if (_isRecording) {

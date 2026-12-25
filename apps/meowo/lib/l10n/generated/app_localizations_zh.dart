@@ -2402,6 +2402,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get audioUnsupported => '语音录制当前仅支持 Android 真机。';
 
   @override
+  String get audioRecordInterrupted => '录音意外中断，可重试保存或放弃。';
+
+  @override
   String get audioPermissionDenied => '录制语音笔记需要麦克风权限。';
 
   @override

@@ -139,6 +139,12 @@ extension _CanvasViewViewport on CanvasViewState {
 
   void _onControllerChanged() {
     if (!mounted) return;
+    final currentPage = controller.page;
+    if (currentPage != null &&
+        _fittedPageId != null &&
+        _fittedPageId != currentPage.id) {
+      _resetViewForNewPage(keepZoom: controller.readerMode);
+    }
     if ((_tintPickerExpanded || _strokeStylePickerExpanded) &&
         !controller.hasSelection) {
       _tintPickerExpanded = false;
@@ -391,6 +397,10 @@ extension _CanvasViewViewport on CanvasViewState {
           generation != _staticBakeGeneration ||
           _staticKey != key ||
           _staticPicture == null) {
+        if (generation == _staticBakeGeneration) {
+          _staticBakePending = false;
+          _staticPendingBakeKey = null;
+        }
         return;
       }
       final recorder = ui.PictureRecorder();
@@ -633,10 +643,22 @@ extension _CanvasViewViewport on CanvasViewState {
   }
 
   Future<void> _loadAndSelectWordAt(Offset pagePoint) async {
-    await controller.loadCurrentPageReaderData();
-    if (!mounted || controller.isDisposed) return;
-    if (controller.tool != EditorTool.hand || !controller.readerMode) return;
-    if (controller.selectWordAt(pagePoint)) {
+    final expectedController = controller;
+    final expectedPageId = expectedController.page?.id;
+    final expectedPointer = _handPointer;
+    await expectedController.loadCurrentPageReaderData();
+    if (!mounted ||
+        !identical(controller, expectedController) ||
+        expectedController.isDisposed ||
+        expectedController.page?.id != expectedPageId ||
+        _handPointer != expectedPointer) {
+      return;
+    }
+    if (expectedController.tool != EditorTool.hand ||
+        !expectedController.readerMode) {
+      return;
+    }
+    if (expectedController.selectWordAt(pagePoint)) {
       unawaited(HapticFeedback.selectionClick());
       _promoteHandPointerToSelectionDrag(pagePoint);
     }

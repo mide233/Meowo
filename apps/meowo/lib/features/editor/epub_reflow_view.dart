@@ -127,13 +127,17 @@ class _EpubReflowViewState extends State<EpubReflowView> {
     super.dispose();
   }
 
-  void _scheduleLoad(Size viewport, {bool immediate = false}) {
+  Size _layoutTargetFor(Size viewport) {
     final targetWidth = math.min(680.0, math.max(240.0, viewport.width - 32));
     final targetHeight = math.max(300.0, viewport.height - 136);
-    final rounded = Size(
+    return Size(
       (targetWidth / 16).round() * 16.0,
       (targetHeight / 16).round() * 16.0,
     );
+  }
+
+  void _scheduleLoad(Size viewport, {bool immediate = false}) {
+    final rounded = _layoutTargetFor(viewport);
     if (!immediate && rounded == _lastLayoutSize && _page != null) return;
     _lastLayoutSize = rounded;
     _debounce?.cancel();
@@ -466,8 +470,9 @@ class _EpubReflowViewState extends State<EpubReflowView> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final viewport = Size(constraints.maxWidth, constraints.maxHeight);
+        final target = _layoutTargetFor(viewport);
         if (_lastLayoutSize == Size.zero ||
-            (viewport.width - 32 - _lastLayoutSize.width).abs() > 32 ||
+            (target.width - _lastLayoutSize.width).abs() > 32 ||
             (viewport.height - 136 - _lastLayoutSize.height).abs() > 48) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) _scheduleLoad(viewport);

@@ -1413,13 +1413,22 @@ void paintTextBlock(
     );
     textRect = cardTextContentRect(rect, cardTint);
   }
+  final effectiveSurface = cardTint != CardTint.none
+      ? cardTint.fillColor(darkSurface: darkSurface)
+      : (darkSurface ? const Color(0xFF1A1B1E) : const Color(0xFFFFFDF8));
+  final effectiveSurfaceDark = effectiveSurface.computeLuminance() < 0.4;
+  final effectiveColor = (effectiveSurfaceDark && color.computeLuminance() < 0.35)
+      ? const Color(0xFFE8E6E1)
+      : (!effectiveSurfaceDark && color.computeLuminance() > 0.72)
+          ? const Color(0xFF2B2A27)
+          : color;
   paintMarkdownText(
     canvas,
     rect: textRect,
     markdown: markdown,
     fontSize: fontSize,
     lineHeight: lineHeight,
-    color: color,
+    color: effectiveColor,
     align: align,
     opacity: opacity,
     showOverflowMarker: showOverflowMarker,

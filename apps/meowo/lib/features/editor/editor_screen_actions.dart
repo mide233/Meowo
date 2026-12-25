@@ -255,24 +255,48 @@ extension _EditorScreenActions on EditorScreenState {
       return;
     }
     if (element is ImageElement) {
-      final image = await controller.assetCache.load(element.assetId);
-      if (!mounted || controller.isDisposed) return;
-      if (image == null) {
-        _showErrorSnackText(context.l10n.imageUnavailable);
-        return;
+      final activeController = controller;
+      final pageId = activeController.page?.id;
+      final lease = await activeController.assetCache.loadManyLease({
+        element.assetId,
+      });
+      try {
+        final image = lease.images[element.assetId];
+        if (!mounted ||
+            !identical(controller, activeController) ||
+            activeController.isDisposed ||
+            activeController.page?.id != pageId) {
+          return;
+        }
+        if (image == null) {
+          _showErrorSnackText(context.l10n.imageUnavailable);
+          return;
+        }
+        final result = await showImageEditorDialog(
+          context,
+          image: image,
+          element: element,
+        );
+        if (result == null ||
+            !mounted ||
+            !identical(controller, activeController) ||
+            activeController.isDisposed ||
+            activeController.page?.id != pageId) {
+          return;
+        }
+        activeController.updateImageElement(
+          element.id,
+          cropLeft: result.crop.left,
+          cropTop: result.crop.top,
+          cropRight: result.crop.right,
+          cropBottom: result.crop.bottom,
+          rotation: result.rotation,
+          flipH: result.flipH,
+          flipV: result.flipV,
+        );
+      } finally {
+        lease.release();
       }
-      final result = await showImageEditorDialog(context, image: image, element: element);
-      if (result == null || !mounted || controller.isDisposed) return;
-      controller.updateImageElement(
-        element.id,
-        cropLeft: result.crop.left,
-        cropTop: result.crop.top,
-        cropRight: result.crop.right,
-        cropBottom: result.crop.bottom,
-        rotation: result.rotation,
-        flipH: result.flipH,
-        flipV: result.flipV,
-      );
     }
   }
 
@@ -317,15 +341,23 @@ extension _EditorScreenActions on EditorScreenState {
 
   Future<void> _renameCurrentSheet() async {
     if (controller.readOnly || controller.isDisposed) return;
-    final page = controller.page;
+    final activeController = controller;
+    final page = activeController.page;
     if (page == null) return;
+    final pageId = page.id;
     final result = await showPageRenameDialog(
       context,
       initialTitle: page.title,
-      isInfinite: controller.meta.isInfinite,
+      isInfinite: activeController.meta.isInfinite,
     );
-    if (result == null || !mounted || controller.isDisposed) return;
-    controller.renameCurrentPage(result);
+    if (result == null ||
+        !mounted ||
+        !identical(controller, activeController) ||
+        activeController.isDisposed ||
+        activeController.page?.id != pageId) {
+      return;
+    }
+    activeController.renameCurrentPage(result);
   }
 
   Future<void> _openPagePicker() async {
@@ -365,14 +397,23 @@ extension _EditorScreenActions on EditorScreenState {
 
   Future<void> _deletePage() async {
     final l10n = context.l10n;
+    final activeController = controller;
+    final pageId = activeController.page?.id;
+    if (pageId == null) return;
     final confirmed = await showConfirmDialog(
       context,
       title: l10n.deletePage,
       content: Text(l10n.deletePageBody),
       confirmLabel: l10n.delete,
     );
-    if (!confirmed || !mounted || controller.isDisposed) return;
-    controller.deleteCurrentPage();
+    if (!confirmed ||
+        !mounted ||
+        !identical(controller, activeController) ||
+        activeController.isDisposed ||
+        activeController.page?.id != pageId) {
+      return;
+    }
+    activeController.deleteCurrentPage();
   }
 
   void _resetInfiniteOrigin() => _canvasState?.resetInfiniteOrigin();
@@ -645,7 +686,6 @@ extension _EditorScreenActions on EditorScreenState {
     final page = controller.page;
     if (page == null) return;
     final meta = controller.meta;
-    final raster = controller.currentRaster;
     final infinite = controller.kind == DocumentKind.infinite;
     final title = truncateUtf8(
       sanitizeFileTitle(controller.meta.title, fallback: l10n.untitled),
@@ -666,6 +706,7 @@ extension _EditorScreenActions on EditorScreenState {
       await _runGuarded(() async {
         final lease = await controller.loadImagesLeaseForPage(page);
         try {
+          final raster = controller.currentRaster;
           final bytes = infinite
               ? await renderInfiniteRegionPng(
                   document: meta,

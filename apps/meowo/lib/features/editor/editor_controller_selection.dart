@@ -709,7 +709,7 @@ extension _EditorControllerSelection on EditorController {
     ];
     if (connectable.length < 2) return 0;
     final ordered = sortCardsInReadingOrder(connectable);
-    final strokeColor = color ?? const ui.Color(0xFF9A5218);
+    final strokeColor = color ?? AppColors.accent;
     final created = <StrokeElement>[];
     for (var i = 0; i + 1 < ordered.length; i++) {
       final from = ordered[i];

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -99,18 +100,27 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.element.id != widget.element.id ||
         oldWidget.controller != widget.controller) {
-      if (!_committed && !oldWidget.controller.isDisposed) {
-        oldWidget.controller.registerInlineCommitHook(null);
-        oldWidget.controller.commitInlineEditText(
-          oldWidget.element.id,
-          _text.text,
-          x: _liveWorldX,
-          y: _liveWorldY,
-          width: _liveWorldW,
-          height: _estimatedWorldHeightFor(oldWidget.element, _liveWorldW),
-        );
-      } else {
-        oldWidget.controller.registerInlineCommitHook(null);
+      final prevController = oldWidget.controller;
+      final prevElement = oldWidget.element;
+      final prevText = _text.text;
+      final prevX = _liveWorldX;
+      final prevY = _liveWorldY;
+      final prevW = _liveWorldW;
+      final prevH = _estimatedWorldHeightFor(prevElement, prevW);
+      final shouldCommit = !_committed && !prevController.isDisposed;
+      prevController.registerInlineCommitHook(null);
+      if (shouldCommit) {
+        scheduleMicrotask(() {
+          if (prevController.isDisposed) return;
+          prevController.commitInlineEditText(
+            prevElement.id,
+            prevText,
+            x: prevX,
+            y: prevY,
+            width: prevW,
+            height: prevH,
+          );
+        });
       }
       _committed = false;
       _syncLiveGeometry(widget.element);
@@ -270,6 +280,19 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
 
     final inkIsLight = el.color.computeLuminance() > 0.45;
     final darkSurface = widget.controller.paperTone.isDark;
+    final effectiveSurface = el.cardTint != CardTint.none
+        ? el.cardTint.fillColor(darkSurface: darkSurface)
+        : (inkIsLight
+              ? const Color(0xFF1F2328)
+              : darkSurface
+                  ? const Color(0xFF1A1B1E)
+                  : widget.controller.paperTone.fillColor);
+    final surfaceIsDark = effectiveSurface.computeLuminance() < 0.4;
+    final editorInkColor = (surfaceIsDark && el.color.computeLuminance() < 0.35)
+        ? const Color(0xFFE8E6E1)
+        : (!surfaceIsDark && el.color.computeLuminance() > 0.72)
+            ? const Color(0xFF2B2A27)
+            : el.color;
     final boxFill = (el.cardTint != CardTint.none
             ? el.cardTint.fillColor(darkSurface: darkSurface)
             : (inkIsLight
@@ -278,6 +301,12 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
                       ? const Color(0xFFFAF6EE)
                       : widget.controller.paperTone.fillColor))
         .withValues(alpha: 0.96);
+    final effectiveEditorInkColor =
+        (boxFill.computeLuminance() < 0.4 && editorInkColor.computeLuminance() < 0.35)
+            ? const Color(0xFFE8E6E1)
+            : (boxFill.computeLuminance() >= 0.4 && editorInkColor.computeLuminance() > 0.72)
+                ? const Color(0xFF2B2A27)
+                : editorInkColor;
 
     const pillHeight = 40.0;
     final maxPillW = math.max(140.0, widget.viewport.width - 16.0);
@@ -366,11 +395,11 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
                         },
                         onPanEnd: (_) {
                           setState(() => _draggingContainer = false);
-                          widget.controller.updateTextContainerGeometry(
-                            el.id,
-                            x: _liveWorldX,
-                            y: _liveWorldY,
-                          );
+                        },
+                        onPanCancel: () {
+                          if (_draggingContainer) {
+                            setState(() => _draggingContainer = false);
+                          }
                         },
                         child: Container(
                           height: handleBarH,
@@ -414,7 +443,7 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
                               style: TextStyle(
                                 fontSize: fontSize,
                                 height: el.lineHeight,
-                                color: el.color,
+                                color: effectiveEditorInkColor,
                               ),
                               cursorColor: scheme.primary,
                               decoration:
@@ -446,10 +475,11 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
                             },
                             onHorizontalDragEnd: (_) {
                               setState(() => _resizingWidth = false);
-                              widget.controller.updateTextContainerGeometry(
-                                el.id,
-                                w: _liveWorldW,
-                              );
+                            },
+                            onHorizontalDragCancel: () {
+                              if (_resizingWidth) {
+                                setState(() => _resizingWidth = false);
+                              }
                             },
                             child: Container(
                               width: 12,

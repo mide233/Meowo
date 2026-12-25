@@ -409,4 +409,41 @@ void main() {
     expect(readOnly.notice.value, 'workspace_read_only');
     expect(readOnly.addPageAfterCurrent(), isFalse);
   });
+
+  test(
+    'updateTextContainerGeometry preserves active inline editing and silent audio dim clear',
+    () async {
+      final ctx = await createEditor();
+      addTearDown(() async {
+        ctx.controller.dispose();
+        await ctx.harness.dispose();
+      });
+      final controller = ctx.controller;
+      controller.addTextBox(
+        'Initial text',
+        center: const Offset(100, 100),
+        infinite: false,
+      );
+      final el = controller.page!.layers.first.elements
+          .whereType<TextElement>()
+          .single;
+      controller.beginInlineEditText(el.id);
+      var hookCalled = false;
+      controller.registerInlineCommitHook(() => hookCalled = true);
+      controller.updateTextContainerGeometry(el.id, x: 80, y: 90, w: 320);
+      expect(hookCalled, isFalse);
+      expect(controller.inlineEditingElementId, el.id);
+      final moved = controller.page!.elementById(el.id) as TextElement;
+      expect(moved.x, 80);
+      expect(moved.y, 90);
+      expect(moved.w, 320);
+
+      controller.setAudioDimmedElementIds({el.id});
+      var notified = 0;
+      controller.addListener(() => notified++);
+      controller.setAudioDimmedElementIds(const {}, notify: false);
+      expect(notified, 0);
+      expect(controller.audioDimmedElementIds, isEmpty);
+    },
+  );
 }

@@ -188,6 +188,7 @@ extension _EditorControllerPages on EditorController {
     if (_undoStack.isNotEmpty &&
         _undoStack.last.label == 'quick_canvas_card') {
       final entry = _undoStack.removeLast();
+      _undoBytes = math.max(0, _undoBytes - entry.weight);
       entry.undo();
       _selectedIds.remove(id);
       if (connectorId != null) _selectedIds.remove(connectorId);
@@ -319,12 +320,16 @@ extension _EditorControllerPages on EditorController {
         (nextH - element.h).abs() < 0.5) {
       return;
     }
-    _applyPageChange(
-      _replaceElements(page, {
-        id: element.copyWith(x: nextX, y: nextY, w: nextW, h: nextH),
-      }),
-      label: 'move',
-    );
+    final after = _replaceElements(page, {
+      id: element.copyWith(x: nextX, y: nextY, w: nextW, h: nextH),
+    });
+    if (id == _inlineEditingElementId) {
+      _page = after;
+      _cachePage(after);
+      _notify();
+      return;
+    }
+    _applyPageChange(after, label: 'move');
   }
 
   void _cancelInlineEditTextImpl() {

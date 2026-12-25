@@ -441,11 +441,11 @@ class EditorController extends ChangeNotifier {
   /// committed so Audio Notes can stamp its live recording timestamp cue.
   void Function(int pageIndex, String elementId)? onElementCommitted;
 
-  void setAudioDimmedElementIds(Set<String> ids) {
+  void setAudioDimmedElementIds(Set<String> ids, {bool notify = true}) {
     if (_disposed) return;
     if (setEquals(_audioDimmedElementIds, ids)) return;
     _audioDimmedElementIds = ids.isEmpty ? const {} : Set<String>.unmodifiable(ids);
-    _notify();
+    if (notify) _notify();
   }
 
   /// True when the active selection includes at least one [StrokeElement]

@@ -197,7 +197,16 @@ void paintMarkdownText(
   _markdownPictureCache[key] = picture;
   while (_markdownPictureCache.length > kMarkdownPictureCacheCapacity) {
     final oldestKey = _markdownPictureCache.keys.first;
-    _markdownPictureCache.remove(oldestKey)?.dispose();
+    final evicted = _markdownPictureCache.remove(oldestKey);
+    if (evicted != null) {
+      final phase = SchedulerBinding.instance.schedulerPhase;
+      if (phase == SchedulerPhase.idle ||
+          phase == SchedulerPhase.postFrameCallbacks) {
+        evicted.dispose();
+      } else {
+        SchedulerBinding.instance.addPostFrameCallback((_) => evicted.dispose());
+      }
+    }
   }
   canvas.save();
   canvas.translate(rect.left, rect.top);

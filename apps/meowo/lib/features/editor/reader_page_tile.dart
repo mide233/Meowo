@@ -113,6 +113,12 @@ class ReaderPageTileState extends State<ReaderPageTile> {
   final _pageImages = PageImageCache();
   final _TileLiveInk _liveInk = _TileLiveInk();
   final InkSmoother _smoother = InkSmoother();
+  int _observedPageRevision = -1;
+  BookRasterPage? _observedRaster;
+  BookRasterTile? _observedZoomTile;
+  bool _observedHasSelection = false;
+  ui.Offset? _observedSelAnchor;
+  ui.Offset? _observedSelFocus;
   int? _inkPointer;
   int? _activeHandlePointer;
   Offset _activeHandleGrabOffset = Offset.zero;
@@ -136,8 +142,57 @@ class ReaderPageTileState extends State<ReaderPageTile> {
   void initState() {
     super.initState();
     widget.onTileMounted(_token, widget.index);
+    controller.addListener(_onControllerChanged);
+    _captureObservedState();
     _model = controller.peekReaderPage(widget.index);
     if (_model == null) _startLoad();
+  }
+
+  void _captureObservedState() {
+    final id = widget.summary.id;
+    _observedPageRevision = controller.pageModelRevision(id);
+    _observedRaster = controller.readerRasterForPage(id);
+    _observedZoomTile = controller.readerZoomTileForPage(id);
+    final isSelPage = controller.pageIndex == widget.index;
+    _observedHasSelection = isSelPage && controller.hasTextSelection;
+    _observedSelAnchor = _observedHasSelection ? controller.selectionAnchor : null;
+    _observedSelFocus = _observedHasSelection ? controller.selectionFocus : null;
+  }
+
+  void _onControllerChanged() {
+    if (_disposed || !mounted || controller.isDisposed) return;
+    final id = widget.summary.id;
+    final rev = controller.pageModelRevision(id);
+    final raster = controller.readerRasterForPage(id);
+    final zoomTile = controller.readerZoomTileForPage(id);
+    final isSelPage = controller.pageIndex == widget.index;
+    final hasSel = isSelPage && controller.hasTextSelection;
+    final selAnchor = hasSel ? controller.selectionAnchor : null;
+    final selFocus = hasSel ? controller.selectionFocus : null;
+    final changed =
+        rev != _observedPageRevision ||
+        !identical(raster, _observedRaster) ||
+        !identical(zoomTile, _observedZoomTile) ||
+        hasSel != _observedHasSelection ||
+        selAnchor != _observedSelAnchor ||
+        selFocus != _observedSelFocus;
+    if (!changed) return;
+    _observedPageRevision = rev;
+    _observedRaster = raster;
+    _observedZoomTile = zoomTile;
+    _observedHasSelection = hasSel;
+    _observedSelAnchor = selAnchor;
+    _observedSelFocus = selFocus;
+    final peeked = controller.peekReaderPage(widget.index);
+    if (peeked != null) _model = peeked;
+    setState(() {});
+  }
+
+  void _retireStaticPicture(ui.Picture? picture) {
+    if (picture == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      picture.dispose();
+    });
   }
 
   @override
@@ -149,18 +204,24 @@ class ReaderPageTileState extends State<ReaderPageTile> {
     if (oldWidget.index != widget.index) {
       widget.onTileIndexChanged?.call(_token, widget.index);
     }
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onControllerChanged);
+      widget.controller.addListener(_onControllerChanged);
+    }
     if (oldWidget.controller != widget.controller ||
         oldWidget.summary.id != widget.summary.id) {
-      _staticPicture?.dispose();
+      _retireStaticPicture(_staticPicture);
       _staticPicture = null;
       _staticKey = null;
       _pageImages.clear();
+      _captureObservedState();
       _model = controller.peekReaderPage(widget.index);
       _loading = false;
       _error = false;
       if (_model == null) _startLoad();
       return;
     }
+    _captureObservedState();
     final model = controller.peekReaderPage(widget.index);
     if (model != null) {
       _model = model;
@@ -174,8 +235,14 @@ class ReaderPageTileState extends State<ReaderPageTile> {
   @override
   void dispose() {
     _disposed = true;
+    controller.removeListener(_onControllerChanged);
+    _cancelTileInk();
+    if (_activeHandlePointer != null) {
+      _activeHandlePointer = null;
+      widget.onTextHandleDragEnd?.call();
+    }
     widget.onTileDisposed(_token);
-    _staticPicture?.dispose();
+    _retireStaticPicture(_staticPicture);
     _staticPicture = null;
     _liveInk.dispose();
     super.dispose();
@@ -267,7 +334,7 @@ class ReaderPageTileState extends State<ReaderPageTile> {
       revealedTapeToken: revealedTapeToken,
     );
     if (_staticPicture != null && _staticKey == key) return _staticPicture!;
-    _staticPicture?.dispose();
+    _retireStaticPicture(_staticPicture);
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
     final sceneMeta = DocumentMeta(

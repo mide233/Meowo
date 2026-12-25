@@ -744,6 +744,7 @@ extension _ReaderScrollGestures on ReaderScrollViewState {
     _observedSearchNavigationGeneration =
         controller.searchNavigationGeneration;
     _resetTextSelectionGesture();
+    _textHandleDragging = false;
     _pinchTouches.clear();
     _scrollPinching = false;
     _pinchLockActive = false;

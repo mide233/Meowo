@@ -4586,6 +4586,12 @@ abstract class AppLocalizations {
   /// **'Audio recording is supported on Android devices.'**
   String get audioUnsupported;
 
+  /// No description provided for @audioRecordInterrupted.
+  ///
+  /// In en, this message translates to:
+  /// **'Recording was interrupted. You can retry saving or discard it.'**
+  String get audioRecordInterrupted;
+
   /// No description provided for @audioPermissionDenied.
   ///
   /// In en, this message translates to:

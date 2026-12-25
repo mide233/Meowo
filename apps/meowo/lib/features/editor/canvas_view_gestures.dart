@@ -119,6 +119,11 @@ extension _CanvasViewGestures on CanvasViewState {
     }
     _toolPointer = null;
     _toolKind = null;
+    _activePointerTool = null;
+    _draggingZoomBox = false;
+    _zoomBoxDragLast = null;
+    _touchTapStarts.clear();
+    _touchTapMaxCount = 0;
   }
 
   void _onDown(PointerDownEvent event) {
@@ -1060,6 +1065,14 @@ extension _CanvasViewGestures on CanvasViewState {
 
   void _cancelPointer(int pointer) {
     _touches.remove(pointer);
+    _touchTapStarts.remove(pointer);
+    if (_touchTapStarts.isEmpty) {
+      _touchTapMaxCount = 0;
+    }
+    if (_draggingZoomBox && (_handPointer == -1 || pointer == _handPointer)) {
+      _draggingZoomBox = false;
+      _zoomBoxDragLast = null;
+    }
     if (_middlePan &&
         (_middlePanPointer == -1 || pointer == _middlePanPointer)) {
       _middlePan = false;
@@ -1090,6 +1103,7 @@ extension _CanvasViewGestures on CanvasViewState {
     if (_toolPointer != null && pointer != _toolPointer) return;
     _toolPointer = null;
     _toolKind = null;
+    _activePointerTool = null;
     _cancelQuickShapeTimer();
     _resetRulerGesture();
     _snappedShapePoints = null;

@@ -495,6 +495,9 @@ extension _ReaderScrollSync on ReaderScrollViewState {
         !controller.hasTextSelection) {
       _resetTextSelectionGesture();
     }
+    if (_textHandleDragging && !controller.hasTextSelection) {
+      _setState(() => _textHandleDragging = false);
+    }
     final pages = controller.pages;
     final nextSignature = _signatureFor(pages);
     final pagesChanged = !listEquals(nextSignature, _pagesSignature);

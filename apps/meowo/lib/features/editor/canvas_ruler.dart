@@ -173,7 +173,9 @@ class _RulerStaticPictureCache {
         _darkSurface == darkSurface) {
       return existing;
     }
-    existing?.dispose();
+    if (existing != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => existing.dispose());
+    }
     final quantizedScale = scaleBucket / 20.0;
     final invScale = 1.0 / quantizedScale;
     final halfLength = length * 0.5;

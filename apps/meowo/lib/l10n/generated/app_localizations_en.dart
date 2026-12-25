@@ -2462,6 +2462,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'Audio recording is supported on Android devices.';
 
   @override
+  String get audioRecordInterrupted =>
+      'Recording was interrupted. You can retry saving or discard it.';
+
+  @override
   String get audioPermissionDenied =>
       'Microphone permission is required to record audio notes.';
 

@@ -776,6 +776,7 @@ extension _EditorControllerReader on EditorController {
         _readerAnchorGeneration++;
         _scrollWindow.clear();
         _scrollRasters.retain(const {});
+        _clearScrollZoomTiles();
         _readerScrollAnchorCandidatePageId = null;
         final page = _page;
         if (page != null) {
@@ -924,6 +925,8 @@ extension _EditorControllerReader on EditorController {
   void _releaseBackgroundResourcesImpl() {
     if (_disposed) return;
     _readingPace.pause();
+    _vectorGeneration++;
+    _scrollVectorGeneration++;
     _rasters.clear();
     _scrollRasters.clear();
     _thumbnails.clear();

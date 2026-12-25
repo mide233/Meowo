@@ -412,8 +412,36 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
   }
 
   void zoomBy(double factor) {
-    final next = (_zoom * factor).clamp(1.0, 4.0);
-    _transform.value = Matrix4.diagonal3Values(next, next, 1.0);
+    final prev = _zoom;
+    final next = (prev * factor).clamp(1.0, 4.0);
+    if ((next - prev).abs() < 1e-4) return;
+    if (next <= 1.001) {
+      resetZoom();
+      return;
+    }
+    final size = context.size;
+    if (size != null && !size.isEmpty) {
+      final center = Offset(size.width * 0.5, size.height * 0.5);
+      final cur = _transform.value;
+      final tx = cur.storage[12];
+      final ty = cur.storage[13];
+      final scaleRatio = next / math.max(prev, 1e-4);
+      final nextTx = center.dx - (center.dx - tx) * scaleRatio;
+      final nextTy = center.dy - (center.dy - ty) * scaleRatio;
+      final minTx = size.width * (1.0 - next);
+      final minTy = size.height * (1.0 - next);
+      final m = Matrix4.identity()
+        ..translateByDouble(
+          nextTx.clamp(minTx, 0.0).toDouble(),
+          nextTy.clamp(minTy, 0.0).toDouble(),
+          0.0,
+          1.0,
+        )
+        ..scaleByDouble(next, next, 1.0, 1.0);
+      _transform.value = m;
+    } else {
+      _transform.value = Matrix4.diagonal3Values(next, next, 1.0);
+    }
     _zoom = next;
     _scheduleSettledZoomTiles();
     final nextZoomed = next > 1.05;
@@ -513,6 +541,15 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
       _loadedById[summary.id] = controller.page!;
       _loadErrors.remove(summary.id);
       return;
+    }
+    final peekIdx = controller.pages.indexWhere((p) => p.id == summary.id);
+    if (peekIdx >= 0) {
+      final peeked = controller.peekReaderPage(peekIdx);
+      if (peeked != null) {
+        _loadedById[summary.id] = peeked;
+        _loadErrors.remove(summary.id);
+        return;
+      }
     }
     if (_loadedById.containsKey(summary.id) ||
         _loadingIds.contains(summary.id) ||

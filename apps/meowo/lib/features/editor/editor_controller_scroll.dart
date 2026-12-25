@@ -507,6 +507,7 @@ extension _EditorControllerScroll on EditorController {
     if (!_isScrollReaderActive) return false;
     if (index < 0 || index >= _pages.length) return false;
     if (_pages[index].id != model.id) return false;
+    _commitLiveGestures();
     final normalized = _normalizedIndex(model, index);
     _readerScrollAnchorCandidatePageId = _pages[index].id;
     final alreadyCurrent =

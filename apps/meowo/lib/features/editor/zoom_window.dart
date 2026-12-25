@@ -59,10 +59,20 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
 
   EditorController get controller => widget.controller;
 
+  void _retireStaticPicture(ui.Picture? picture) {
+    if (picture == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      picture.dispose();
+    });
+  }
+
   @override
   void didUpdateWidget(covariant ZoomWindowPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
+      if (_erasing && !oldWidget.controller.isDisposed) {
+        oldWidget.controller.eraseEnd();
+      }
       _quickShapeTimer?.cancel();
       _quickShapeTimer = null;
       _autoAdvanceTimer?.cancel();
@@ -78,7 +88,7 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
       _snappedPoints = null;
       _quickShapeMatch = null;
       _lastLocal = null;
-      _staticPicture?.dispose();
+      _retireStaticPicture(_staticPicture);
       _staticPicture = null;
       _staticKey = null;
       _syncLiveInk();
@@ -87,9 +97,12 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
 
   @override
   void dispose() {
+    if (_erasing && !controller.isDisposed) {
+      controller.eraseEnd();
+    }
     _quickShapeTimer?.cancel();
     _autoAdvanceTimer?.cancel();
-    _staticPicture?.dispose();
+    _retireStaticPicture(_staticPicture);
     _staticPicture = null;
     _liveInk.dispose();
     super.dispose();
@@ -119,7 +132,7 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
       revealedSig,
     );
     if (_staticPicture != null && _staticKey == key) return _staticPicture!;
-    _staticPicture?.dispose();
+    _retireStaticPicture(_staticPicture);
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
     paintPagedContent(

@@ -340,7 +340,7 @@ class EditorScreenState extends State<EditorScreen>
       oldWidget.controller.notice.removeListener(_onNotice);
       _detachAudioListener(oldWidget.controller);
       oldWidget.controller.onElementCommitted = null;
-      oldWidget.controller.setAudioDimmedElementIds(const {});
+      oldWidget.controller.setAudioDimmedElementIds(const {}, notify: false);
       widget.controller.ensureForegroundResources();
       widget.controller.notice.addListener(_onNotice);
       _audioBarOpen = false;
@@ -411,7 +411,9 @@ class EditorScreenState extends State<EditorScreen>
     _noteSearchFocus.dispose();
     _detachAudioListener(controller);
     controller.onElementCommitted = null;
-    if (!controller.isDisposed) controller.setAudioDimmedElementIds(const {});
+    if (!controller.isDisposed) {
+      controller.setAudioDimmedElementIds(const {}, notify: false);
+    }
     final audio = _audioNotes;
     _audioNotes = null;
     if (audio != null) {

@@ -150,12 +150,12 @@ class _CanvasPainter extends CustomPainter {
       );
       canvas.drawRRect(
         haloRRect,
-        Paint()..color = const Color(0xFFB4692A).withValues(alpha: 0.16),
+        Paint()..color = AppColors.accent.withValues(alpha: 0.16),
       );
       canvas.drawRRect(
         haloRRect,
         Paint()
-          ..color = const Color(0xFFB4692A).withValues(alpha: 0.92)
+          ..color = AppColors.accent.withValues(alpha: 0.92)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 2.6 / math.max(scale, 0.5),
       );

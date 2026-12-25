@@ -792,7 +792,6 @@ extension _EditorControllerContent on EditorController {
       _updateSummaryForPage(normalizedTarget);
       _pending.absorb(diffPage(normalizedOther, normalizedTarget));
       _scheduleSave();
-      _notify();
     }
     _pushHistory(
       _HistoryEntry(

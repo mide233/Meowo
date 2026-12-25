@@ -4,9 +4,6 @@ extension _CanvasViewOverlays on CanvasViewState {
   Widget _buildCanvas(BuildContext context) {
     final page = controller.page;
     if (page == null) return const SizedBox.expand();
-    if (_fittedPageId != null && _fittedPageId != page.id) {
-      _resetViewForNewPage(keepZoom: controller.readerMode);
-    }
     final handHandleDragging =
         controller.tool == EditorTool.hand &&
         controller.readerMode &&
@@ -960,7 +957,7 @@ extension _CanvasViewOverlays on CanvasViewState {
                       onTap: () {
                         unawaited(HapticFeedback.selectionClick());
                         final n = controller.connectSelectedCards(
-                          color: const Color(0xFFB4692A),
+                          color: scheme.primary,
                         );
                         if (n > 0) {
                           _showFeedbackBadge(l10n.connectedCardsNotice(n));
