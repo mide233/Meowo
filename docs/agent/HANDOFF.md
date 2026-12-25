@@ -8,8 +8,8 @@
 |---|---|
 | 存储 | Storage vNext：单 `workspace.sqlite`（schema v5，自动无损迁移 v4）+ `blobs/` + ZIP vault；新增 `outline_pages` 与 `outline_page_blobs` |
 | 平台 | Android arm64（主力）、Linux x64；Windows 工程就绪但未在真实 Windows 验证 |
-| 门禁 | C++ GTest **189/189**（15 suites）；`flutter analyze` 无问题；Flutter **756/756**；`check_android_bridge.py` 通过；Android `libmeowo_core.so` 已同步重编（尚未打新 APK） |
-| 设备 | Pixel 3 XL（Android 15）为自动化调试设备；用户平板/手机仅人工查看 |
+| 门禁 | C++ GTest **192/192**（15 suites）；`flutter analyze` 无问题；Flutter **759/759**（全量 758/759 + 修正新测试输入后 `outline_test.dart` 31/31）；`check_android_bridge.py` 通过；arm64 Release APK **33.4 MB**（`33,371,470 bytes`） |
+| 设备 | Pixel 3 XL（`8AFY0K01A`，Android 15）已安装最新 Release APK 并完成冷启动/tab/大纲查找/设置版本冒烟（**0 崩溃/异常**）；用户平板/手机仅人工查看 |
 | 同步 | 仅数据层就绪（HLC、`local_seq`、墓碑、blob 状态），无传输层/UI |
 
 ## 2. 分支
@@ -27,7 +27,8 @@
 ### fix/qa-hardening-curated（基于 `16c83ba`）
 
 - **核心存储、同步与阅读器加固**：精选 107 笔有效修复/架构提交，覆盖同步表补全（bookmarks/progress/annotations/todo_lists/settings/memo 附件与标签）、流式包导入导出、跨文档 ID 归属校验、blob 哈希校验与回滚清理、强制只读 worker 句柄、书籍搜索空白归一化与提取失败检测、EPUB 重排后固定版式恢复、Outline 跨字段查找替换与往返转义、Worker/缓存/音频/分屏/待办/便签生命周期与无障碍加固。
-- **审计 P0/P1 缺陷清零**：修复 `sync_engine.cpp` 与 `blob_store.cpp` 2 处 `SQLITE_STATIC` 悬垂引用 UAF、64 位 ARGB 同步截断、文件夹两阶段同步与可选外键校验、便签/大纲墓碑防复活冲突副本、`package_io.cpp` 去重 blob 回滚误删、事务回滚 `SyncMetaState` 失同步、`document_store.cpp` 移入空图层与非 `pageOrder` 页序号派生索引刷新、`BookSessionCache` 重排失败状态重置；修复 Flutter 侧 `OutlineController` 跨页异步保存覆盖竞态、Unicode 大小写折叠查找越界、Worker 启动中止孤儿句柄清理、音频保存失败返回可放弃与滚动锚点提交、`SpatialMinimap` 延后帧释放 `ui.Picture`、目录计数刷新及 Android SAF 取消状态码。
+- **审计 P0/P1 缺陷清零**：修复 `sync_engine.cpp` 与 `blob_store.cpp` 2 处 `SQLITE_STATIC` 悬垂引用 UAF、64 位 ARGB 同步截断、文件夹两阶段同步与可选外键校验、便签/大纲墓碑防复活冲突副本与远端删除清理、`package_io.cpp` 去重 blob 回滚误删、事务回滚 `SyncMetaState` 失同步、`document_store.cpp` 移入空图层与非 `pageOrder` 页序号派生索引刷新、`BookSessionCache` 重排失败状态重置；修复 Flutter 侧 `OutlineController` 跨页异步保存覆盖竞态、Unicode 大小写折叠查找越界、Worker 启动中止孤儿句柄清理、音频保存失败返回可放弃与滚动锚点提交、`SpatialMinimap` 延后帧释放 `ui.Picture`、目录计数刷新及 Android SAF 取消状态码。
+- **审计 P2 缺陷清理与真机冒烟**：收紧 `package_io.cpp` `blobs_meta` 校验、去重保留 blob 具体 `kind`/`mime`；修复 `AudioNoteBridge.kt` `MediaRecorder.stop()` 异常返回残片与 `MediaPlayer` 泄漏、`home_workspace_host.dart` 监听引用安全释放与搜索范围栏 `setState`、`open_temp_cleanup.dart` `isProtectedAt` 纯查询与清理周期联动、备份恢复失败状态恢复与 tab 切换 `flush` 后二次校验；修复 Outline 查找保焦/自动展开折叠块/`replaceAllMatches` 无操作 undo 保护/控制器归属校验/制表符分隔符转义、宽屏 Todo 详情切换重置与离开前 flush、全局搜索异步跳 Todo 与便签缩略图刷新重试；补充 C++/Flutter 回归测试。注：`sync_engine.cpp` 增量局部 FTS 重建（审计 #20）留待同步传输层里程碑处理。Pixel 3 XL（`8AFY0K01A`）实测 Release APK 冷启动 **392 ms**、主 tab 切换、大纲及页内查找、设置页底部 `版本 · 1.0.0-alpha.27` 正常，logcat 0 异常。
 
 ### feat/outline-notebook（基于 alpha.27）
 
