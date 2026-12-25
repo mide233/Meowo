@@ -281,6 +281,16 @@ class MemoController extends ChangeNotifier {
     refresh();
   }
 
+  /// Atomically updates [selectedTag] and [pinnedOnly] with a single refresh.
+  void setFilter({bool clearTag = false, String? tag, bool? pinnedOnly}) {
+    final nextTag = clearTag ? null : (tag ?? selectedTag);
+    final nextPinned = pinnedOnly ?? this.pinnedOnly;
+    if (nextTag == selectedTag && nextPinned == this.pinnedOnly) return;
+    selectedTag = nextTag;
+    this.pinnedOnly = nextPinned;
+    refresh();
+  }
+
   MemoItemModel? memoById(String id) {
     for (final m in memos) {
       if (m.id == id) return m;

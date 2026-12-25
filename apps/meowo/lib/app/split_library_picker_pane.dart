@@ -102,7 +102,7 @@ class _SplitLibraryPickerPaneState extends State<_SplitLibraryPickerPane> {
               child: MeowoPillSearchField(
                 controller: _search,
                 hintText: l10n.searchHint,
-                clearTooltip: l10n.clearSelection,
+                clearTooltip: l10n.searchClear,
                 onChanged: (v) => setState(() => _query = v),
                 onClear: () {
                   _search.clear();
@@ -121,7 +121,10 @@ class _SplitLibraryPickerPaneState extends State<_SplitLibraryPickerPane> {
                       key: const ValueKey('split-create-companion-btn'),
                       onPressed: () => unawaited(
                         widget.onCreateNote(
-                          '$primaryTitle — ${l10n.splitNotesSuffix}',
+                          truncateUtf8(
+                            '$primaryTitle — ${l10n.splitNotesSuffix}',
+                            500,
+                          ),
                           DocumentKind.paged,
                           PageBackground.cornell,
                         ),
@@ -241,7 +244,7 @@ class _SplitLibraryPickerPaneState extends State<_SplitLibraryPickerPane> {
                                         ),
                                         const SizedBox(height: 2),
                                         Text(
-                                          '${doc.pageCount}p',
+                                          pageCountText(l10n, doc.pageCount),
                                           style: MeowoType.captionStyle(
                                             scheme.onSurfaceVariant,
                                             tabularFigures: true,

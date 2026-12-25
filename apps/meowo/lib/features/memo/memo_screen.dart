@@ -803,8 +803,9 @@ class MemoScreenState extends State<MemoScreen> {
 
   Widget _buildPinFilterSwitch(BuildContext context) {
     final l10n = context.l10n;
+    final scale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 2.0);
     return SizedBox(
-      width: 132,
+      width: (132.0 * scale).clamp(132.0, 220.0),
       child: MeowoSegmentedControl<bool>(
         height: 32,
         value: memoController.pinnedOnly,
@@ -1248,8 +1249,8 @@ class MemoScreenState extends State<MemoScreen> {
                       Expanded(
                         child: Text(
                           memoController.pinnedOnly
-                              ? '${l10n.memoPinnedOnly} · ${memoCountText(l10n, memos.length)}'
-                              : memoCountText(l10n, memos.length),
+                              ? '${l10n.memoPinnedOnly} · ${memoCountText(l10n, memoController.total)}'
+                              : memoCountText(l10n, memoController.total),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: MeowoType.labelStyle(
@@ -1571,7 +1572,7 @@ class MemoScreenState extends State<MemoScreen> {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              memoCountText(l10n, memos.length),
+                              memoCountText(l10n, memoController.total),
                               style: MeowoType.captionStyle(
                                 scheme.onSurfaceVariant,
                                 tabularFigures: true,

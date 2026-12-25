@@ -70,6 +70,7 @@ class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
       if (mounted) {
         setState(() {
           _loading = false;
+          _error = null;
           _docs = const [];
           _todos = const [];
           _memos = const [];
@@ -99,10 +100,8 @@ class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
         _error = null;
         _docs = docs.take(20).toList(growable: false);
         _todos = todos.items.take(20).toList(growable: false);
-        _memos = memos.memos
+        _memos = memos.memos.reversed
             .take(20)
-            .toList(growable: false)
-            .reversed
             .toList(growable: false);
       });
     } catch (error) {

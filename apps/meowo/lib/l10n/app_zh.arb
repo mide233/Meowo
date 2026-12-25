@@ -950,6 +950,9 @@
   "audioEmpty": "边写笔记边录音，回放时墨迹将随声音逐笔点亮，点选笔迹即可秒跳对应瞬间。",
   "audioUnsupported": "语音录制当前仅支持 Android 真机。",
   "audioRecordInterrupted": "录音意外中断，可重试保存或放弃。",
+  "memoDiscardTitle": "放弃涂鸦？",
+  "memoDiscardBody": "当前绘制的内容尚未添加到便签。",
+  "memoDiscard": "放弃",
   "audioPermissionDenied": "录制语音笔记需要麦克风权限。",
   "audioDefaultTitle": "录音 {number}",
   "@audioDefaultTitle": {

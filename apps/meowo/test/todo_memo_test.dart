@@ -354,4 +354,19 @@ void main() {
       isTrue,
     );
   });
+
+  test('MemoController.setFilter notifies once atomically', () {
+    final memo = workspace.memoController;
+    memo.refresh();
+    var notifies = 0;
+    memo.addListener(() => notifies++);
+    memo.setFilter(tag: 'alpha', pinnedOnly: true);
+    expect(memo.selectedTag, 'alpha');
+    expect(memo.pinnedOnly, isTrue);
+    expect(notifies, 1);
+    memo.setFilter(clearTag: true, pinnedOnly: false);
+    expect(memo.selectedTag, isNull);
+    expect(memo.pinnedOnly, isFalse);
+    expect(notifies, 2);
+  });
 }

@@ -2405,6 +2405,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get audioRecordInterrupted => '录音意外中断，可重试保存或放弃。';
 
   @override
+  String get memoDiscardTitle => '放弃涂鸦？';
+
+  @override
+  String get memoDiscardBody => '当前绘制的内容尚未添加到便签。';
+
+  @override
+  String get memoDiscard => '放弃';
+
+  @override
   String get audioPermissionDenied => '录制语音笔记需要麦克风权限。';
 
   @override

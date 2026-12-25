@@ -335,11 +335,13 @@ Future<T?> showMeowoAdaptiveSheet<T>({
   double maxChildSize = 0.94,
   double maxDialogHeight = 640,
   bool enableDrag = true,
+  bool isDismissible = true,
 }) {
   final width = MediaQuery.sizeOf(context).width;
   if (width >= 680) {
     return showMeowoDialog<T>(
       context: context,
+      barrierDismissible: isDismissible,
       builder: (dialogContext) {
         final scheme = Theme.of(dialogContext).colorScheme;
         return Dialog(
@@ -376,6 +378,7 @@ Future<T?> showMeowoAdaptiveSheet<T>({
     context: context,
     isScrollControlled: true,
     enableDrag: enableDrag,
+    isDismissible: isDismissible,
     useSafeArea: true,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -914,7 +917,7 @@ Widget _buildSettingsBody(
       const SizedBox(height: 8),
       Material(
         color: scheme.brightness == Brightness.dark
-            ? scheme.surfaceContainer
+            ? MeowoSurface.floatingTileColor(scheme)
             : MeowoSurface.blockColor(scheme),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(MeowoRadius.md),

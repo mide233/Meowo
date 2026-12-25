@@ -957,8 +957,12 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                         onPressed: () {
                           if (!_saveSync()) return;
                           unawaited(HapticFeedback.selectionClick());
-                          final updated = memoController.togglePinned(memo);
-                          setState(() => _memo = updated);
+                          try {
+                            final updated = memoController.togglePinned(memo);
+                            setState(() => _memo = updated);
+                          } catch (error) {
+                            showPlainErrorSnackBar(context, error);
+                          }
                         },
                       ),
                     MeowoAnchoredMenuButton<String>(

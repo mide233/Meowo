@@ -10,12 +10,14 @@ class _HomeWorkspaceHost extends StatefulWidget {
     required this.wide,
     required this.keyboardOpen,
     this.topTabsBar,
+    this.onBackTargetChanged,
   });
 
   final WorkspaceController workspace;
   final bool wide;
   final bool keyboardOpen;
   final Widget? topTabsBar;
+  final VoidCallback? onBackTargetChanged;
 
   @override
   State<_HomeWorkspaceHost> createState() => _HomeWorkspaceHostState();
@@ -30,8 +32,20 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
   bool _visitedTodo = false;
   bool _visitedMemo = false;
   bool _globalSearchScope = false;
+  bool _librarySelecting = false;
   ChangeNotifier? _listenedTodo;
   ChangeNotifier? _listenedMemo;
+
+  bool get hasBackTarget {
+    if (_globalSearchScope) return true;
+    return switch (widget.workspace.homeSection) {
+      HomeSection.library => _librarySelecting,
+      HomeSection.todo => true,
+      HomeSection.memo => true,
+    };
+  }
+
+  void _notifyBackTarget() => widget.onBackTargetChanged?.call();
 
   bool handleBack() {
     if (_globalSearchScope) {
@@ -65,6 +79,7 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
         _globalSearchScope = false;
         _globalQuery = '';
       });
+      _notifyBackTarget();
     }
   }
   String _globalQuery = '';
@@ -338,8 +353,41 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
   };
 
   void _onSectionQueryChanged() {
-    if (!mounted || widget.wide || _globalSearchScope) return;
+    if (!mounted) return;
     final section = widget.workspace.homeSection;
+    if (section != _lastSection) {
+      final reduced = MeowoMotion.reduce(context);
+      _switchDir = section.index >= _lastSection.index ? 1 : -1;
+      _lastSection = section;
+      if (section == HomeSection.todo) _visitedTodo = true;
+      if (section == HomeSection.memo) _visitedMemo = true;
+      _searchDebounce?.cancel();
+      _syncSharedSearchFromSection(section);
+      _activeUserScrollDir = ScrollDirection.idle;
+      _lastUserScrollDir = ScrollDirection.idle;
+      _isUserDrag = false;
+      _upwardDeadzoneAccum = 0.0;
+      _ignoreActiveScroll = false;
+      if (_searchCollapsePx.value > 0.5) {
+        if (reduced) {
+          _searchSnapCtrl.stop();
+          _searchCollapsePx.value = 0.0;
+        } else {
+          _snapFrom = _searchCollapsePx.value;
+          _snapTo = 0.0;
+          _searchSnapCtrl.forward(from: 0.0);
+        }
+      }
+      if (reduced) {
+        _switchCtrl.value = 1.0;
+      } else {
+        _switchCtrl.forward(from: 0.0);
+      }
+      _notifyBackTarget();
+      setState(() {});
+      return;
+    }
+    if (widget.wide || _globalSearchScope) return;
     if (_queryForSection(section) == _sharedSearch.text) return;
     if (_sharedSearchFocus.hasFocus || (_searchDebounce?.isActive ?? false)) {
       return;
@@ -376,6 +424,7 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
         _globalSearchScope = false;
         _globalQuery = '';
       });
+      _notifyBackTarget();
     } else if (hasText != _hasSearchText) {
       setState(() => _hasSearchText = hasText);
     }
@@ -412,6 +461,7 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
         _globalSearchScope = false;
         _globalQuery = '';
       });
+      _notifyBackTarget();
     } else {
       setState(() {});
     }
@@ -432,36 +482,9 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
-    final reduced = MeowoMotion.reduce(context);
     final section = widget.workspace.homeSection;
     if (section == HomeSection.todo) _visitedTodo = true;
     if (section == HomeSection.memo) _visitedMemo = true;
-    if (section != _lastSection) {
-      _switchDir = section.index >= _lastSection.index ? 1 : -1;
-      _lastSection = section;
-      _searchDebounce?.cancel();
-      _syncSharedSearchFromSection(section);
-      _activeUserScrollDir = ScrollDirection.idle;
-      _lastUserScrollDir = ScrollDirection.idle;
-      _isUserDrag = false;
-      _upwardDeadzoneAccum = 0.0;
-      _ignoreActiveScroll = false;
-      if (_searchCollapsePx.value > 0.5) {
-        if (reduced) {
-          _searchSnapCtrl.stop();
-          _searchCollapsePx.value = 0.0;
-        } else {
-          _snapFrom = _searchCollapsePx.value;
-          _snapTo = 0.0;
-          _searchSnapCtrl.forward(from: 0.0);
-        }
-      }
-      if (reduced) {
-        _switchCtrl.value = 1.0;
-      } else {
-        _switchCtrl.forward(from: 0.0);
-      }
-    }
 
     final sharedPortraitChrome = !widget.wide;
     final portraitTopInset = sharedPortraitChrome
@@ -491,6 +514,13 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
                   ? _searchCollapsePx
                   : null,
               bottomContentInset: portraitBottomClearance,
+              ownPopScope: false,
+              onSelectingChanged: (selecting) {
+                if (_librarySelecting != selecting) {
+                  _librarySelecting = selecting;
+                  _notifyBackTarget();
+                }
+              },
             ),
           ),
         ),
@@ -608,14 +638,7 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
       HomeSection.memo => l10n.memoSearchHint,
     };
 
-    return PopScope(
-      canPop: !_globalSearchScope,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _globalSearchScope) {
-          _exitGlobalSearch();
-        }
-      },
-      child: ColoredBox(
+    return ColoredBox(
       color: MeowoSurface.pageColor(scheme),
       child: SafeArea(
         bottom: false,
@@ -785,6 +808,7 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
                                                             _sharedSearch.text
                                                                 .trim();
                                                       });
+                                                      _notifyBackTarget();
                                                       if (!all) {
                                                         _onSharedSearchChanged(
                                                           section,
@@ -889,7 +913,6 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
           ),
         ],
         ),
-      ),
       ),
     );
   }

@@ -2466,6 +2466,16 @@ class AppLocalizationsEn extends AppLocalizations {
       'Recording was interrupted. You can retry saving or discard it.';
 
   @override
+  String get memoDiscardTitle => 'Discard sketch?';
+
+  @override
+  String get memoDiscardBody =>
+      'Your drawn strokes have not been attached yet.';
+
+  @override
+  String get memoDiscard => 'Discard';
+
+  @override
   String get audioPermissionDenied =>
       'Microphone permission is required to record audio notes.';
 

@@ -44,10 +44,7 @@ class _LibraryDestinationSwitcher extends StatelessWidget {
             final move = animation.drive(
               CurveTween(curve: Curves.easeOutCubic),
             );
-            Widget inner = ScaleTransition(
-              scale: Tween<double>(begin: 0.988, end: 1.0).animate(move),
-              child: RepaintBoundary(child: widget),
-            );
+            Widget inner = RepaintBoundary(child: widget);
             if (dir != 0.0) {
               inner = SlideTransition(
                 position: Tween<Offset>(

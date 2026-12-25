@@ -14,8 +14,10 @@ import '../features/editor/editor_screen.dart';
 import '../features/library/library_screen.dart';
 import '../features/memo/memo_screen.dart';
 import '../features/todo/todo_screen.dart';
+import '../l10n/count_text.dart';
 import '../l10n/error_text.dart';
 import '../l10n/l10n.dart';
+import '../ui/text_limits.dart';
 import '../platform/dynamic_color.dart';
 import '../platform/open_temp_cleanup.dart';
 import '../ui/anchored_menu.dart';
@@ -1302,6 +1304,9 @@ class _MeowoShellState extends State<MeowoShell>
                 topTabsBar: libTabs,
                 wide: viewportWidth >= 760 && viewportWidth > viewportHeight,
                 keyboardOpen: keyboardOpen,
+                onBackTargetChanged: () {
+                  if (mounted) setState(() {});
+                },
               ),
             ),
           );
@@ -1369,11 +1374,14 @@ class _MeowoShellState extends State<MeowoShell>
                 )
               : libraryContent;
 
+          final homeHasBackTarget =
+              _homeHostKey.currentState?.hasBackTarget ?? false;
           return PopScope(
             canPop:
                 currentTab == null &&
                 !importing &&
-                workspace.homeSection == HomeSection.library,
+                workspace.homeSection == HomeSection.library &&
+                !homeHasBackTarget,
             onPopInvokedWithResult: (didPop, _) {
               if (didPop || importing) return;
               if (currentTab != null) {
@@ -1383,10 +1391,10 @@ class _MeowoShellState extends State<MeowoShell>
                 unawaited(_guard(workspace.showLibrary));
                 return;
               }
+              if (_homeHostKey.currentState?.handleBack() ?? false) {
+                return;
+              }
               if (workspace.homeSection != HomeSection.library) {
-                if (_homeHostKey.currentState?.handleBack() ?? false) {
-                  return;
-                }
                 workspace.setHomeSection(HomeSection.library);
               }
             },

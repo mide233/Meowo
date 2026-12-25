@@ -695,6 +695,13 @@ extension _WorkspaceControllerStudy on WorkspaceController {
             throw MeowoException('save_failed', 'Unable to save the secondary document.');
           }
         }
+        if (_disposed ||
+            tab.isDisposed ||
+            !_tabs.contains(tab) ||
+            !isSplitScreen ||
+            identical(tab, activeTab)) {
+          return;
+        }
         secondaryTab = tab;
         tab.ensureForegroundResources();
         _notifyShell();

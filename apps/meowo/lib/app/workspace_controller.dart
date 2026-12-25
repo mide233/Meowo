@@ -467,6 +467,8 @@ class WorkspaceController extends ChangeNotifier {
     }
   }
 
+  bool _creatingSecondary = false;
+
   /// Explicitly creates a new document requested by the user inside the empty
   /// split-screen picker pane and mounts it directly into [secondaryTab].
   Future<void> createDocumentInSecondaryPane({
@@ -474,17 +476,23 @@ class WorkspaceController extends ChangeNotifier {
     required DocumentKind kind,
     PageBackground background = PageBackground.blank,
   }) async {
-    if (_disposed || readOnly || activeTab == null) return;
-    await _flushSecondaryBeforeReplace();
-    final opened = repository.createDocument(
-      title: title,
-      kind: kind,
-      background: background,
-    );
-    if (_disposed) return;
-    final controller = _makeController(opened);
-    if (!await _initializeSecondaryController(controller)) return;
-    unawaited(refresh(reloadReadingProgress: false));
+    if (_disposed || readOnly || activeTab == null || _creatingSecondary) return;
+    _creatingSecondary = true;
+    try {
+      await _flushSecondaryBeforeReplace();
+      if (_disposed || activeTab == null) return;
+      final opened = repository.createDocument(
+        title: title,
+        kind: kind,
+        background: background,
+      );
+      if (_disposed) return;
+      final controller = _makeController(opened);
+      if (!await _initializeSecondaryController(controller)) return;
+      unawaited(refresh(reloadReadingProgress: false));
+    } finally {
+      _creatingSecondary = false;
+    }
   }
 
   Future<void> toggleSplitScreen({String notesSuffix = 'Notes'}) async {

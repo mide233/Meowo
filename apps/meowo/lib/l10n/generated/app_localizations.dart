@@ -4592,6 +4592,24 @@ abstract class AppLocalizations {
   /// **'Recording was interrupted. You can retry saving or discard it.'**
   String get audioRecordInterrupted;
 
+  /// No description provided for @memoDiscardTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Discard sketch?'**
+  String get memoDiscardTitle;
+
+  /// No description provided for @memoDiscardBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Your drawn strokes have not been attached yet.'**
+  String get memoDiscardBody;
+
+  /// No description provided for @memoDiscard.
+  ///
+  /// In en, this message translates to:
+  /// **'Discard'**
+  String get memoDiscard;
+
   /// No description provided for @audioPermissionDenied.
   ///
   /// In en, this message translates to:

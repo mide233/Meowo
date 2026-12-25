@@ -29,13 +29,15 @@ Future<void> showWorkspaceHealthDialog(
   BuildContext context,
   WorkspaceController workspace,
 ) {
-  final isPhone = MediaQuery.sizeOf(context).width < 600;
+  final isPhone = MediaQuery.sizeOf(context).width < 680;
   if (isPhone) {
     return showMeowoAdaptiveSheet<void>(
       context: context,
       initialChildSize: 0.82,
       minChildSize: 0.5,
       maxChildSize: 0.94,
+      enableDrag: false,
+      isDismissible: false,
       builder: (sheetContext, scrollController) => _WorkspaceHealthDialog(
         workspace: workspace,
         scrollController: scrollController,
@@ -44,6 +46,7 @@ Future<void> showWorkspaceHealthDialog(
   }
   return showMeowoDialog<void>(
     context: context,
+    barrierDismissible: false,
     builder: (_) => _WorkspaceHealthDialog(workspace: workspace),
   );
 }
@@ -503,10 +506,13 @@ class _WorkspaceHealthDialogState extends State<_WorkspaceHealthDialog> {
                   20,
                   14 + MediaQuery.paddingOf(context).bottom,
                 ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
+                child: Wrap(
+                  alignment: WrapAlignment.end,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
-                    if (!widget.workspace.readOnly) ...[
+                    if (!widget.workspace.readOnly)
                       OutlinedButton.icon(
                         key: const ValueKey('workspace-health-optimize-btn'),
                         onPressed: _busy ? null : () => unawaited(_optimize()),
@@ -524,8 +530,6 @@ class _WorkspaceHealthDialogState extends State<_WorkspaceHealthDialog> {
                               ),
                         label: Text(l10n.workspaceHealthOptimize),
                       ),
-                      const SizedBox(width: 8),
-                    ],
                     FilledButton(
                       onPressed: _busy
                           ? null
@@ -594,7 +598,7 @@ class _StorageBar extends StatelessWidget {
       child: Container(
         height: 10,
         color: scheme.brightness == Brightness.dark
-            ? scheme.surfaceContainer
+            ? MeowoSurface.floatingTileColor(scheme)
             : MeowoSurface.blockColor(scheme),
         child: Row(
           children: [

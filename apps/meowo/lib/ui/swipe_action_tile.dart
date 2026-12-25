@@ -72,6 +72,18 @@ class _MeowoSwipeActionTileState extends State<MeowoSwipeActionTile>
   }
 
   @override
+  void didUpdateWidget(covariant MeowoSwipeActionTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final noActions = widget.startAction == null && widget.endAction == null;
+    if (noActions && (_dx != 0.0 || _armed || _settleCtrl.isAnimating)) {
+      _settleCtrl.stop();
+      _dx = 0.0;
+      _rawDrag = 0.0;
+      _armed = false;
+    }
+  }
+
+  @override
   void dispose() {
     _settleCtrl
       ..removeListener(_onSettleTick)

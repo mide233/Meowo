@@ -458,7 +458,6 @@ class _TabsBarState extends State<_TabsBar> {
             constraints: BoxConstraints(
               maxWidth: maxWidth,
               minHeight: MeowoControl.tabHeight,
-              maxHeight: MeowoControl.tabHeight,
             ),
             padding: const EdgeInsetsDirectional.only(start: 10, end: 2),
             decoration: BoxDecoration(

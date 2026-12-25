@@ -186,10 +186,14 @@ class _MemoBubbleCard extends StatelessWidget {
                               : (next) {
                                   if (selectionMode) return;
                                   unawaited(HapticFeedback.selectionClick());
-                                  controller.updateMemo(
-                                    id: memo.id,
-                                    basicMarkdown: next,
-                                  );
+                                  try {
+                                    controller.updateMemo(
+                                      id: memo.id,
+                                      basicMarkdown: next,
+                                    );
+                                  } catch (error) {
+                                    showPlainErrorSnackBar(context, error);
+                                  }
                                 },
                           styleSheet: styleSheet,
                         ),

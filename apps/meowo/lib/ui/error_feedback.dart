@@ -30,7 +30,9 @@ void showPlainErrorSnackBar(BuildContext context, Object error) {
 void showErrorSnackBar(BuildContext context, String message) {
   if (!context.mounted) return;
   final scheme = Theme.of(context).colorScheme;
-  ScaffoldMessenger.of(context)
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  if (messenger == null) return;
+  messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(
       SnackBar(

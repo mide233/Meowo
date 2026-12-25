@@ -380,6 +380,11 @@ extension _WorkspaceControllerIo on WorkspaceController {
       if (_disposed) return result;
       await refresh(reloadReadingProgress: false);
       if (_disposed) return result;
+      if (filter != LibraryFilter.all ||
+          selectedFolderId != null ||
+          query.trim().isNotEmpty) {
+        unawaited(_refreshCatalogSummaryCounts());
+      }
       if (openAfterImport) {
         await openDocument(result.id);
       }

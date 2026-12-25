@@ -46,6 +46,8 @@ class LibraryScreen extends StatefulWidget {
     this.topContentInset = 0.0,
     this.topHeaderCollapseOffset,
     this.bottomContentInset = 0.0,
+    this.ownPopScope = true,
+    this.onSelectingChanged,
   });
 
   final WorkspaceController workspace;
@@ -56,6 +58,8 @@ class LibraryScreen extends StatefulWidget {
   final double topContentInset;
   final ValueListenable<double>? topHeaderCollapseOffset;
   final double bottomContentInset;
+  final bool ownPopScope;
+  final ValueChanged<bool>? onSelectingChanged;
 
   @override
   State<LibraryScreen> createState() => LibraryScreenState();
@@ -82,12 +86,47 @@ class LibraryScreenState extends State<LibraryScreen> {
 
   WorkspaceController get workspace => widget.workspace;
 
+  bool _lastNotifiedSelecting = false;
+
+  void _emitSelectingChanged() {
+    if (_selecting == _lastNotifiedSelecting) return;
+    _lastNotifiedSelecting = _selecting;
+    widget.onSelectingChanged?.call(_selecting);
+  }
+
+  void _onCatalogChanged() {
+    if (!mounted) return;
+    var needsSetState = false;
+    if (_lastWorkspaceEpoch != workspace.workspaceEpoch) {
+      _lastWorkspaceEpoch = workspace.workspaceEpoch;
+      _coverCache.reset();
+      _customCovers.clear();
+      if (_selecting || _selected.isNotEmpty) {
+        _selecting = false;
+        _selected.clear();
+        _emitSelectingChanged();
+        needsSetState = true;
+      }
+    }
+    final nextDestKey = _loadedDestKey;
+    if (_lastLoadedDestKey != null && nextDestKey != _lastLoadedDestKey) {
+      if (_selecting || _selected.isNotEmpty) {
+        _selecting = false;
+        _selected.clear();
+        _emitSelectingChanged();
+        needsSetState = true;
+      }
+    }
+    if (needsSetState) setState(() {});
+  }
+
   bool handleBack() {
     if (_selecting) {
       setState(() {
         _selecting = false;
         _selected.clear();
       });
+      _emitSelectingChanged();
       return true;
     }
     return false;
@@ -146,6 +185,7 @@ class LibraryScreenState extends State<LibraryScreen> {
     _lastWorkspaceEpoch = workspace.workspaceEpoch;
     _coverCache = DocumentCoverCache(repository: workspace.repository);
     widget.openLocationsSignal?.addListener(_onExternalOpenLocations);
+    workspace.catalogListenable.addListener(_onCatalogChanged);
   }
 
   void _onExternalOpenLocations() {
@@ -155,6 +195,10 @@ class LibraryScreenState extends State<LibraryScreen> {
   @override
   void didUpdateWidget(covariant LibraryScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.workspace != workspace) {
+      oldWidget.workspace.catalogListenable.removeListener(_onCatalogChanged);
+      workspace.catalogListenable.addListener(_onCatalogChanged);
+    }
     if (oldWidget.openLocationsSignal != widget.openLocationsSignal) {
       oldWidget.openLocationsSignal?.removeListener(_onExternalOpenLocations);
       widget.openLocationsSignal?.addListener(_onExternalOpenLocations);
@@ -183,6 +227,7 @@ class LibraryScreenState extends State<LibraryScreen> {
 
   @override
   void dispose() {
+    workspace.catalogListenable.removeListener(_onCatalogChanged);
     widget.openLocationsSignal?.removeListener(_onExternalOpenLocations);
     _coverCache.dispose();
     _search.dispose();
@@ -196,6 +241,7 @@ class LibraryScreenState extends State<LibraryScreen> {
       _selecting = false;
       _selected.clear();
     });
+    _emitSelectingChanged();
   }
 
   void _startSelection([String? id]) {
@@ -204,6 +250,7 @@ class LibraryScreenState extends State<LibraryScreen> {
       _selected.clear();
       if (id != null) _selected.add(id);
     });
+    _emitSelectingChanged();
   }
 
   void _toggleSelection(String id) {
@@ -211,6 +258,7 @@ class LibraryScreenState extends State<LibraryScreen> {
       if (!_selected.add(id)) _selected.remove(id);
       if (_selected.isEmpty) _selecting = false;
     });
+    _emitSelectingChanged();
   }
 
   void _selectAll() {
@@ -281,23 +329,11 @@ class LibraryScreenState extends State<LibraryScreen> {
     return ListenableBuilder(
       listenable: workspace.catalogListenable,
       builder: (context, _) {
-        if (_lastWorkspaceEpoch != workspace.workspaceEpoch) {
-          _lastWorkspaceEpoch = workspace.workspaceEpoch;
-          _coverCache.reset();
-          _customCovers.clear();
-          _selecting = false;
-          _selected.clear();
-        }
         _syncDestinationMotion();
         final width = MediaQuery.sizeOf(context).width;
         final wide = !widget.showWideSidebar || width >= 900;
         final reduced = MeowoMotion.reduce(context);
-        final content = PopScope(
-          canPop: !_selecting,
-          onPopInvokedWithResult: (didPop, _) {
-            if (!didPop && _selecting) handleBack();
-          },
-          child: Stack(
+        final stack = Stack(
           children: [
             ExcludeFocus(
               excluding: workspace.importing,
@@ -321,9 +357,15 @@ class LibraryScreenState extends State<LibraryScreen> {
                     ),
             ),
           ],
-          ),
         );
-        return content;
+        if (!widget.ownPopScope) return stack;
+        return PopScope(
+          canPop: !_selecting,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && _selecting) handleBack();
+          },
+          child: stack,
+        );
       },
     );
   }

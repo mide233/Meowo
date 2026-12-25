@@ -417,8 +417,11 @@ class MeowoFadeThrough extends StatelessWidget {
               curve: const Interval(0.30, 1.0, curve: Curves.easeOutCubic),
             ),
           );
-          final scale = animation.drive(
-            Tween<double>(begin: 0.965, end: 1.0).chain(
+          final slide = animation.drive(
+            Tween<Offset>(
+              begin: const Offset(0, 0.02),
+              end: Offset.zero,
+            ).chain(
               CurveTween(
                 curve: const Interval(0.30, 1.0, curve: MeowoMotion.standard),
               ),
@@ -426,7 +429,7 @@ class MeowoFadeThrough extends StatelessWidget {
           );
           return FadeTransition(
             opacity: opacity,
-            child: ScaleTransition(scale: scale, child: widget),
+            child: SlideTransition(position: slide, child: widget),
           );
         }
         final outOpacity = animation.drive(

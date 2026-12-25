@@ -15,6 +15,7 @@ import '../../ui/error_feedback.dart';
 import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
+import '../../ui/confirm_dialog.dart';
 import '../editor/ink_geometry.dart';
 import '../editor/ink_smoother.dart';
 import '../editor/page_painter.dart';
@@ -281,6 +282,25 @@ class _MemoSketchSheetState extends State<_MemoSketchSheet> {
     }
   }
 
+  Future<void> _requestClose() async {
+    if (_exporting) return;
+    if (_strokes.isEmpty) {
+      Navigator.of(context).pop();
+      return;
+    }
+    final l10n = context.l10n;
+    final discard = await showConfirmDialog(
+      context,
+      title: l10n.memoDiscardTitle,
+      content: Text(l10n.memoDiscardBody),
+      confirmLabel: l10n.memoDiscard,
+      destructive: true,
+    );
+    if (discard && mounted && !_exporting) {
+      Navigator.of(context).pop();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
@@ -290,6 +310,11 @@ class _MemoSketchSheetState extends State<_MemoSketchSheet> {
 
     return PopScope(
       canPop: _strokes.isEmpty && !_exporting,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !_exporting && _strokes.isNotEmpty) {
+          unawaited(_requestClose());
+        }
+      },
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
       child: Column(
@@ -302,7 +327,7 @@ class _MemoSketchSheetState extends State<_MemoSketchSheet> {
                 key: const ValueKey('memo-sketch-close'),
                 tooltip: l10n.close,
                 visualDensity: VisualDensity.compact,
-                onPressed: () => Navigator.of(context).pop(),
+                onPressed: _exporting ? null : () => unawaited(_requestClose()),
                 icon: const Icon(Icons.close, size: 20),
               ),
               const SizedBox(width: 4),

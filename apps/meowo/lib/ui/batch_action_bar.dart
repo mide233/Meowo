@@ -33,7 +33,9 @@ class MeowoBatchActionBar extends StatelessWidget {
           radius: 20,
         ),
         child: MeowoHorizontalFade(
-          fadeColor: MeowoSurface.cardColor(scheme),
+          fadeColor: floating
+              ? MeowoSurface.floatingColor(scheme)
+              : MeowoSurface.cardColor(scheme),
           leadingWidth: 14,
           trailingWidth: 20,
           child: SingleChildScrollView(

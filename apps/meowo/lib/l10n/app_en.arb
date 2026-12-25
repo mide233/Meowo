@@ -950,6 +950,9 @@
   "audioEmpty": "Record voice notes while writing — tap any stroke during playback to jump straight to that moment.",
   "audioUnsupported": "Audio recording is supported on Android devices.",
   "audioRecordInterrupted": "Recording was interrupted. You can retry saving or discard it.",
+  "memoDiscardTitle": "Discard sketch?",
+  "memoDiscardBody": "Your drawn strokes have not been attached yet.",
+  "memoDiscard": "Discard",
   "audioPermissionDenied": "Microphone permission is required to record audio notes.",
   "audioDefaultTitle": "Recording {number}",
   "@audioDefaultTitle": {

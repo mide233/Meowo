@@ -101,13 +101,16 @@ class _MeowoSegmentedControlState<T> extends State<MeowoSegmentedControl<T>>
     super.dispose();
   }
 
+  double _effectiveHeight = 36.0;
+
   Rect get _thumbRect {
     final stretch = springStretch.clamp(0.88, 1.18);
-    final thumbHeight = math.max(12.0, widget.height - _inset * 2);
+    final h = _effectiveHeight;
+    final thumbHeight = math.max(12.0, h - _inset * 2);
     final width = math.max(8.0, springSlotWidth * stretch);
     final height = thumbHeight / math.sqrt(stretch);
     return Rect.fromCenter(
-      center: Offset(springX, widget.height / 2),
+      center: Offset(springX, h / 2),
       width: width,
       height: height,
     );
@@ -144,6 +147,7 @@ class _MeowoSegmentedControlState<T> extends State<MeowoSegmentedControl<T>>
       widget.height,
       textScaler.scale(MeowoType.label) * 1.35 + _inset * 2 + 8.0,
     );
+    _effectiveHeight = effectiveHeight;
     return SizedBox(
       height: effectiveHeight,
       child: LayoutBuilder(

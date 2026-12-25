@@ -516,7 +516,7 @@ extension _LibraryScreenActions on LibraryScreenState {
             child: Row(
               children: [
                 Text(
-                  l10n.selectedCount(_selected.length),
+                  l10n.selectedCount(docs.length),
                   style: Theme.of(context).textTheme.labelLarge,
                 ),
                 const SizedBox(width: 8),
@@ -976,7 +976,7 @@ extension _LibraryScreenActions on LibraryScreenState {
           });
         }
       }
-      if (isBatch && mounted) {
+      if (isBatch && mounted && (succeeded > 0 || failed > 0)) {
         final message = failed == 0
             ? l10n.importBatchSuccess(succeeded)
             : l10n.importBatchPartial(

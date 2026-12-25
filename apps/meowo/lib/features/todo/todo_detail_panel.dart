@@ -728,6 +728,10 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                                 ChoiceChip(
                                   label: Text(l10n.todoTasks),
                                   selected: item.listId == null,
+                                  backgroundColor: _modalChipBackground(scheme),
+                                  side: item.listId == null
+                                      ? null
+                                      : _modalChipSide(scheme),
                                   onSelected: (_) => _runSafely(() {
                                     _cachedItem = widget.controller.updateTask(
                                       id: item.id,
@@ -739,6 +743,11 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                                   ChoiceChip(
                                     label: Text(list.name),
                                     selected: item.listId == list.id,
+                                    backgroundColor:
+                                        _modalChipBackground(scheme),
+                                    side: item.listId == list.id
+                                        ? null
+                                        : _modalChipSide(scheme),
                                     onSelected: (_) => _runSafely(() {
                                       _cachedItem = widget.controller
                                           .updateTask(

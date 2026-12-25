@@ -10,6 +10,7 @@ import '../features/library/library_screen.dart';
 import '../features/todo/todo_controller.dart';
 import '../l10n/l10n.dart';
 import 'controls.dart';
+import 'error_feedback.dart';
 import 'home_chrome.dart';
 import 'input_dialog.dart';
 import 'motion.dart';
@@ -425,12 +426,16 @@ class _TodoContextPane extends StatelessWidget {
       context,
       title: l10n.todoNewList,
       labelText: l10n.titleLabel,
-      maxLength: 80,
-      maxUtf8Bytes: 160,
+      maxLength: 60,
+      maxUtf8Bytes: 120,
       emptyErrorText: l10n.titleRequired,
     );
-    if (name == null || name.trim().isEmpty) return;
-    todo.createList(name: name.trim());
+    if (name == null || name.trim().isEmpty || !context.mounted) return;
+    try {
+      todo.createList(name: name.trim());
+    } catch (error) {
+      if (context.mounted) showPlainErrorSnackBar(context, error);
+    }
   }
 }
 
@@ -469,8 +474,7 @@ class _MemoContextPane extends StatelessWidget {
                       selected: primaryIdx == 0,
                       height: stride,
                       onTap: () {
-                        memo.setTag(null);
-                        memo.setPinnedOnly(false);
+                        memo.setFilter(clearTag: true, pinnedOnly: false);
                       },
                     ),
                     _SidebarRow(
@@ -481,8 +485,7 @@ class _MemoContextPane extends StatelessWidget {
                       selected: primaryIdx == 1,
                       height: stride,
                       onTap: () {
-                        memo.setTag(null);
-                        memo.setPinnedOnly(true);
+                        memo.setFilter(clearTag: true, pinnedOnly: true);
                       },
                     ),
                   ],
