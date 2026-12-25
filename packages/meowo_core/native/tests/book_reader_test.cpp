@@ -1164,6 +1164,13 @@ TEST(BookReader, SearchesCrossLineCaseFullwidthAndTruncates) {
                                    {"documentId", id},
                                    {"query", "absent_term"}});
   EXPECT_TRUE(fts_miss["matches"].empty());
+  const json indexed_cross = core.call(
+      {{"op", "search_book_text"}, {"documentId", id},
+       {"query", "  hello world  "}});
+  EXPECT_EQ(indexed_cross["mode"], "vector");
+  ASSERT_FALSE(indexed_cross["matches"].empty());
+  EXPECT_EQ(indexed_cross["matches"][0]["index"], 0);
+  EXPECT_FALSE(indexed_cross["matches"][0]["quads"].empty());
 
   const fs::path cancel_path = temp.path / "cancel-search";
   const std::set<std::string> temp_before = reader_temp_entries();
@@ -2002,6 +2009,16 @@ TEST(BookReader, StoredTextSearchWorksAfterIncrementalIndexing) {
                                {"mode", "stored_text"}});
   ASSERT_EQ(hit1["matches"].size(), 1u);
   EXPECT_EQ(hit1["matches"][0]["index"], 1);
+  set_book_page_text(temp.path, id, 0, "Hello\n   World");
+  const json whitespace_stored = core.call(
+      {{"op", "search_book_text"}, {"documentId", id},
+       {"query", "  hello   world  "}, {"mode", "stored_text"}});
+  ASSERT_EQ(whitespace_stored["matches"].size(), 1u);
+  EXPECT_EQ(whitespace_stored["matches"][0]["index"], 0);
+  EXPECT_NE(whitespace_stored["matches"][0]["snippet"]
+                .get<std::string>()
+                .find("Hello World"),
+            std::string::npos);
 
   // Literal LIKE/regex characters, non-overlapping matching, and 200-match cap.
   set_book_page_text(temp.path, id, 0,
