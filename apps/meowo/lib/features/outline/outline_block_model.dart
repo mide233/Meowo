@@ -173,6 +173,7 @@ class OutlineBlock {
   bool get isVoid => kind.isVoid;
 
   String get plainTextForSearch {
+    if (kind.isVoid) return '';
     if (kind == OutlineBlockKind.table) {
       return rows.map((r) => r.join(' ')).join('\n');
     }

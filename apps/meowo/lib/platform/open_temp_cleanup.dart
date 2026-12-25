@@ -505,6 +505,7 @@ const List<String> orphanWorkDirPrefixes = <String>[
   'meowo-pdf-export-',
   'meowo-clip-',
   'meowo-sketch-',
+  'meowo-outline-blobs',
 ];
 
 /// Default age threshold before sweeping orphaned work directories.

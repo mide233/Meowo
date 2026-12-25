@@ -1295,5 +1295,6 @@
   "outlineInlineTocTitle": "Table of Contents",
   "outlineInlineTocEmpty": "No headings yet.",
   "outlineQuoteHint": "Quote...",
-  "outlineListHint": "List item..."
+  "outlineListHint": "List item...",
+  "outlinePageLoadFailed": "Unable to open page"
 }

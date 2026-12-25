@@ -1550,5 +1550,91 @@ final greeting = 'hello';
         expect(rich.overflow, TextOverflow.ellipsis);
       },
     );
+
+    test(
+      'Round-2: 1-column table round-trip, CRLF cell strip, and multiline paste',
+      () {
+        final oneCol = OutlineBlock(
+          kind: OutlineBlockKind.table,
+          rows: [
+            ['OnlyCol\r\nTitle'],
+            ['Val\r1'],
+          ],
+          alignments: const [TableColumnAlign.center],
+        );
+        final md = serializeOutlineBlocks([oneCol]);
+        final reparsed = parseOutlineMarkdown(md);
+        expect(reparsed, hasLength(1));
+        expect(reparsed.first.kind, OutlineBlockKind.table);
+        expect(reparsed.first.rows[0], hasLength(1));
+        expect(reparsed.first.rows[0][0], 'OnlyCol Title');
+        expect(reparsed.first.rows[1][0], 'Val 1');
+
+        // Void blocks expose empty plainTextForSearch.
+        final div = OutlineBlock(kind: OutlineBlockKind.divider, text: 'stale');
+        expect(div.plainTextForSearch, isEmpty);
+      },
+    );
+
+    test(
+      'Round-2: initialize+selectPage race clears loading, cascade trash/search/undo/multiline',
+      () async {
+        final opened = repo.createDocument(
+          title: 'Round2 Outline',
+          kind: DocumentKind.outline,
+        );
+        final ctrl = OutlineController(
+          repository: repo,
+          meta: opened.document,
+          readOnly: false,
+        );
+        final parent = await ctrl.createPage(
+          title: 'Parent',
+          contentMarkdown: 'Parent body',
+        );
+        final child = await ctrl.createPage(
+          parentId: parent!.id,
+          title: 'Child',
+          contentMarkdown: 'Child body',
+        );
+        // Fire initialize and immediately selectPage (simulating backlink open).
+        final initF = ctrl.initialize();
+        final selOk = await ctrl.selectPage(child!.id);
+        await initF;
+        expect(selOk, isTrue);
+        expect(ctrl.loading, isFalse);
+        expect(ctrl.activePage?.id, child.id);
+
+        // Mobile sidebar search bumps treeNotifier.
+        final beforeTree = ctrl.treeNotifier.value;
+        await ctrl.setSidebarSearchQuery('Parent');
+        expect(ctrl.treeNotifier.value, greaterThan(beforeTree));
+        await ctrl.setSidebarSearchQuery('');
+
+        // Multiline paste splits cleanly across blocks.
+        ctrl.insertMultilineText(0, 'L1\r\nL2\nL3', 5);
+        expect(ctrl.blocks.map((b) => b.text).toList(), ['L1', 'L2', 'L3']);
+
+        // Undo title syncs _allPages summary title immediately.
+        final beforeTitle = ctrl.title;
+        ctrl.updateTitle('Renamed Child');
+        expect(
+          ctrl.allPages.firstWhere((p) => p.id == child.id).title,
+          'Renamed Child',
+        );
+        ctrl.undo();
+        expect(ctrl.title, beforeTitle);
+        expect(
+          ctrl.allPages.firstWhere((p) => p.id == child.id).title,
+          beforeTitle,
+        );
+
+        // Trashing parent while child is active switches off trashed descendant.
+        ctrl.updateBlockText(0, 'Edited before parent trash');
+        await ctrl.trashPage(parent.id);
+        expect(ctrl.activePage?.id, isNot(child.id));
+        ctrl.dispose();
+      },
+    );
   });
 }

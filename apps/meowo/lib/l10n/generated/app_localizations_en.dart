@@ -3142,4 +3142,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get outlineListHint => 'List item...';
+
+  @override
+  String get outlinePageLoadFailed => 'Unable to open page';
 }

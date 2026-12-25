@@ -3068,4 +3068,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get outlineListHint => '列表项...';
+
+  @override
+  String get outlinePageLoadFailed => '无法打开页面';
 }

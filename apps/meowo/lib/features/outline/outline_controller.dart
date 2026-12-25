@@ -478,6 +478,8 @@ class OutlineController extends ChangeNotifier {
   void _applyLoadedPage(OutlinePage page) {
     if (_disposed) return;
     _cancelTimers();
+    _loading = false;
+    _loadError = null;
     _activePage = page;
     _title = page.title;
     _blocks = parseOutlineMarkdown(page.contentMarkdown);
@@ -510,12 +512,16 @@ class OutlineController extends ChangeNotifier {
       if (!ok) return false;
     }
     try {
+      if (_allPages.isEmpty) {
+        await _reloadPageList();
+        if (_disposed) return false;
+      }
       final ok = await _openPageInternal(pageId);
       if (!_disposed && ok) _notify();
       return ok;
     } catch (e) {
       if (!_disposed) {
-        _saveError = e.toString();
+        _loadError = e.toString();
         _notify();
       }
       return false;
@@ -564,14 +570,17 @@ class OutlineController extends ChangeNotifier {
     final gen = ++_sidebarSearchGen;
     if (q.isEmpty) {
       _sidebarSearchHits = const [];
+      _bumpTree();
       _notify();
       return;
     }
+    _bumpTree();
     _notify();
     try {
       final hits = await repository.searchOutlinePagesAsync(documentId, q);
       if (_disposed || gen != _sidebarSearchGen) return;
       _sidebarSearchHits = hits;
+      _bumpTree();
       _notify();
     } catch (_) {}
   }
@@ -834,6 +843,15 @@ class OutlineController extends ChangeNotifier {
     return copy;
   }
 
+  bool _isSameOrDescendant(String? candidateId, String ancestorId) {
+    if (candidateId == null || candidateId.isEmpty) return false;
+    if (candidateId == ancestorId) return true;
+    for (final a in outlineAncestors(_allPages, candidateId)) {
+      if (a.id == ancestorId) return true;
+    }
+    return false;
+  }
+
   Future<void> archivePage(String pageId, {required bool archived}) async {
     if (readOnly) return;
     if ((_dirty || _flushInflight != null) &&
@@ -845,8 +863,13 @@ class OutlineController extends ChangeNotifier {
     repository.archiveOutlinePage(documentId, pageId, archived: archived);
     await _reloadPageList();
     if (_disposed) return;
-    if (archived && _activePage?.id == pageId && activePages.isNotEmpty) {
-      await selectPage(activePages.first.id);
+    final activeId = _activePage?.id;
+    if (archived && activeId != null && _isSameOrDescendant(activeId, pageId)) {
+      if (activePages.isNotEmpty) {
+        await _openPageInternal(activePages.first.id);
+      } else {
+        _clearActivePageState();
+      }
     }
     _notify();
   }
@@ -854,7 +877,7 @@ class OutlineController extends ChangeNotifier {
   Future<void> trashPage(String pageId) async {
     if (readOnly) return;
     if ((_dirty || _flushInflight != null) &&
-        (_dirtyPageId ?? _activePage?.id) == pageId) {
+        _isSameOrDescendant(_dirtyPageId ?? _activePage?.id, pageId)) {
       final flushed = await flush();
       if (!flushed) {
         _notify();
@@ -865,7 +888,10 @@ class OutlineController extends ChangeNotifier {
     repository.trashOutlinePage(documentId, pageId);
     await _reloadPageList();
     if (_disposed) return;
-    if (_activePage?.id == pageId) {
+    final activeId = _activePage?.id;
+    if (activeId != null &&
+        (_isSameOrDescendant(activeId, pageId) ||
+            !_allPages.any((p) => p.id == activeId && !p.isTrashed))) {
       if (activePages.isNotEmpty) {
         await _openPageInternal(activePages.first.id);
       } else {
@@ -885,11 +911,23 @@ class OutlineController extends ChangeNotifier {
 
   Future<void> purgePage(String pageId) async {
     if (readOnly) return;
+    if ((_dirty || _flushInflight != null) &&
+        _isSameOrDescendant(_dirtyPageId ?? _activePage?.id, pageId)) {
+      final flushed = await flush();
+      if (!flushed) {
+        _notify();
+        return;
+      }
+    }
+    if (_disposed) return;
     await repository.purgeOutlinePageAsync(documentId, pageId);
     if (_disposed) return;
     await _reloadPageList();
     if (_disposed) return;
-    if (_activePage?.id == pageId) {
+    final activeId = _activePage?.id;
+    if (activeId != null &&
+        (_isSameOrDescendant(activeId, pageId) ||
+            !_allPages.any((p) => p.id == activeId))) {
       if (activePages.isNotEmpty) {
         await _openPageInternal(activePages.first.id);
       } else {
@@ -907,6 +945,8 @@ class OutlineController extends ChangeNotifier {
 
   bool isBlobFileFailed(String sha256) =>
       _blobFileFailed.contains(sha256) && !_blobFileCache.containsKey(sha256);
+
+  bool isOwnedBlobFile(String sha256) => _ownedBlobShas.contains(sha256);
 
   void evictCachedBlob(String sha256, {bool markFailed = false}) {
     final cached = _blobFileCache.remove(sha256);
@@ -961,12 +1001,13 @@ class OutlineController extends ChangeNotifier {
     if (inflight != null) return inflight;
     final ext = _extForBlob(fileName: fileName, mime: mime);
     final future = () async {
+      String? outPath;
       try {
         final dir = await getTemporaryDirectory();
         if (_disposed) return null;
         final outDir = Directory('${dir.path}/meowo-outline-blobs');
         if (!outDir.existsSync()) outDir.createSync(recursive: true);
-        final outPath = '${outDir.path}/$sha256$ext';
+        outPath = '${outDir.path}/$sha256$ext';
         if (!File(outPath).existsSync()) {
           await repository.extractAssetAsync(documentId, sha256, outPath);
         }
@@ -977,6 +1018,13 @@ class OutlineController extends ChangeNotifier {
         _notify();
         return outPath;
       } catch (_) {
+        if (outPath != null && File(outPath).existsSync() && !_disposed) {
+          _blobFileFailed.remove(sha256);
+          _blobFileCache[sha256] = outPath;
+          _ownedBlobShas.add(sha256);
+          _notify();
+          return outPath;
+        }
         _blobFileFailed.add(sha256);
         _notify();
         return null;

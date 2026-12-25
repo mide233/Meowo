@@ -316,18 +316,20 @@ class _OutlineCodeBlockWidgetState extends State<OutlineCodeBlockWidget> {
             child: _wrapLines
                 ? _buildEditor(dark, scheme, l10n)
                 : LayoutBuilder(
-                    builder: (context, constraints) => SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          minWidth: constraints.maxWidth,
-                          maxWidth: constraints.maxWidth > 2400
-                              ? constraints.maxWidth
-                              : 2400,
+                    builder: (context, constraints) {
+                      final longestLine = widget.code
+                          .split('\n')
+                          .fold<int>(0, (m, l) => l.length > m ? l.length : m);
+                      final estimatedW = (longestLine * 8.6 + 32.0)
+                          .clamp(constraints.maxWidth, 2400.0);
+                      return SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: SizedBox(
+                          width: estimatedW,
+                          child: _buildEditor(dark, scheme, l10n),
                         ),
-                        child: _buildEditor(dark, scheme, l10n),
-                      ),
-                    ),
+                      );
+                    },
                   ),
           ),
         ],

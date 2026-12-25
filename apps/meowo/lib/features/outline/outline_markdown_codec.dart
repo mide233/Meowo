@@ -601,8 +601,10 @@ String serializeOutlineBlocks(List<OutlineBlock> blocks) {
                 ['', ''],
               ]
             : b.rows;
-        final cols = rows.fold<int>(2, (m, r) => math.max(m, r.length));
-        String fmtCell(String c) => c.replaceAll('|', r'\|').replaceAll('\n', ' ');
+        final cols = rows.fold<int>(1, (m, r) => math.max(m, r.length));
+        String fmtCell(String c) => c
+            .replaceAll('|', r'\|')
+            .replaceAll(RegExp(r'\r\n|\r|\n'), ' ');
         out.write('| ');
         out.write(
           List.generate(cols, (c) => fmtCell(c < rows[0].length ? rows[0][c] : '')).join(' | '),

@@ -31,6 +31,9 @@ class OutlineBlockRow extends StatefulWidget {
     required this.onOpenAttachment,
     required this.onCopyFeedback,
     required this.onActiveControllerChanged,
+    this.onJumpToBlock,
+    this.onOverlayNavigate,
+    this.onOverlaySelect,
   });
 
   final int index;
@@ -48,6 +51,9 @@ class OutlineBlockRow extends StatefulWidget {
     OutlineTextEditingController? next, {
     OutlineTextEditingController? previous,
   }) onActiveControllerChanged;
+  final ValueChanged<String>? onJumpToBlock;
+  final ValueChanged<int>? onOverlayNavigate;
+  final bool Function()? onOverlaySelect;
 
   @override
   State<OutlineBlockRow> createState() => _OutlineBlockRowState();
@@ -56,9 +62,21 @@ class OutlineBlockRow extends StatefulWidget {
 class _OutlineBlockRowState extends State<OutlineBlockRow> {
   late final OutlineTextEditingController _textCtrl;
   OutlineTextEditingController? _toggleBodyCtrl;
+  FocusNode? _toggleBodyFocus;
   late final FocusNode _focusNode;
   int _lastVer = -1;
   bool _editingMath = false;
+
+  void _onToggleBodyFocusChanged() {
+    final fn = _toggleBodyFocus;
+    final tc = _toggleBodyCtrl;
+    if (fn == null || tc == null) return;
+    if (fn.hasFocus) {
+      widget.onActiveControllerChanged(tc);
+    } else {
+      widget.onActiveControllerChanged(null, previous: tc);
+    }
+  }
 
   OutlineTextEditingController _ensureToggleBodyCtrl() {
     final existing = _toggleBodyCtrl;
@@ -68,6 +86,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
         widget.controller.findOpen ? widget.controller.findQuery : '';
     created.setFindHighlight(findQuery, isActiveBlock: widget.isActiveFind);
     _toggleBodyCtrl = created;
+    _toggleBodyFocus = FocusNode()..addListener(_onToggleBodyFocusChanged);
     return created;
   }
 
@@ -223,6 +242,14 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
       ctrl.dismissOverlays();
       return KeyEventResult.handled;
     }
+    if ((ctrl.slashTrigger != null || ctrl.wikiTrigger != null) &&
+        (key == LogicalKeyboardKey.arrowDown ||
+            key == LogicalKeyboardKey.arrowUp)) {
+      widget.onOverlayNavigate?.call(
+        key == LogicalKeyboardKey.arrowDown ? 1 : -1,
+      );
+      return KeyEventResult.handled;
+    }
     if (key == LogicalKeyboardKey.tab && widget.block.isList) {
       if (shift) {
         ctrl.outdentBlock(widget.index);
@@ -242,7 +269,9 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
         !shift &&
         !cmdOrCtrl &&
         (ctrl.slashTrigger != null || ctrl.wikiTrigger != null)) {
-      return KeyEventResult.handled;
+      final consumed = widget.onOverlaySelect?.call() ?? false;
+      if (consumed) return KeyEventResult.handled;
+      ctrl.dismissOverlays();
     }
     if (key == LogicalKeyboardKey.enter &&
         !shift &&
@@ -277,6 +306,11 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
   @override
   void dispose() {
     widget.onActiveControllerChanged(null, previous: _textCtrl);
+    if (_toggleBodyCtrl != null) {
+      widget.onActiveControllerChanged(null, previous: _toggleBodyCtrl);
+    }
+    _toggleBodyFocus?.removeListener(_onToggleBodyFocusChanged);
+    _toggleBodyFocus?.dispose();
     _focusNode.removeListener(_onFocusChanged);
     _focusNode.dispose();
     _textCtrl.dispose();
@@ -308,8 +342,9 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
   Widget _buildGutter(BuildContext context, ColorScheme scheme) {
     final ctrl = widget.controller;
     final l10n = context.l10n;
+    final canTurnInto = widget.block.isTextual;
     return SizedBox(
-      width: 44,
+      width: 54,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -385,16 +420,18 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
                   label: l10n.outlineMoveDown,
                 ),
               ),
-              const PopupMenuDivider(),
-              PopupMenuItem(value: 'p', child: MeowoMenuRow(icon: Icons.notes_rounded, label: l10n.outlineTurnInto(l10n.outlineSlashText))),
-              PopupMenuItem(value: 'h1', child: MeowoMenuRow(icon: Icons.looks_one_outlined, label: l10n.outlineTurnInto(l10n.outlineSlashH1))),
-              PopupMenuItem(value: 'h2', child: MeowoMenuRow(icon: Icons.looks_two_outlined, label: l10n.outlineTurnInto(l10n.outlineSlashH2))),
-              PopupMenuItem(value: 'h3', child: MeowoMenuRow(icon: Icons.looks_3_outlined, label: l10n.outlineTurnInto(l10n.outlineSlashH3))),
-              PopupMenuItem(value: 'bullet', child: MeowoMenuRow(icon: Icons.format_list_bulleted_rounded, label: l10n.outlineTurnInto(l10n.outlineSlashBulletList))),
-              PopupMenuItem(value: 'todo', child: MeowoMenuRow(icon: Icons.check_box_outlined, label: l10n.outlineTurnInto(l10n.outlineSlashChecklist))),
-              PopupMenuItem(value: 'quote', child: MeowoMenuRow(icon: Icons.format_quote_rounded, label: l10n.outlineTurnInto(l10n.outlineSlashQuote))),
-              PopupMenuItem(value: 'callout', child: MeowoMenuRow(icon: Icons.info_outline_rounded, label: l10n.outlineTurnInto(l10n.outlineSlashNoticeInfo))),
-              PopupMenuItem(value: 'toggle', child: MeowoMenuRow(icon: Icons.arrow_right_rounded, label: l10n.outlineTurnInto(l10n.outlineSlashToggle))),
+              if (canTurnInto) ...[
+                const PopupMenuDivider(),
+                PopupMenuItem(value: 'p', child: MeowoMenuRow(icon: Icons.notes_rounded, label: l10n.outlineTurnInto(l10n.outlineSlashText))),
+                PopupMenuItem(value: 'h1', child: MeowoMenuRow(icon: Icons.looks_one_outlined, label: l10n.outlineTurnInto(l10n.outlineSlashH1))),
+                PopupMenuItem(value: 'h2', child: MeowoMenuRow(icon: Icons.looks_two_outlined, label: l10n.outlineTurnInto(l10n.outlineSlashH2))),
+                PopupMenuItem(value: 'h3', child: MeowoMenuRow(icon: Icons.looks_3_outlined, label: l10n.outlineTurnInto(l10n.outlineSlashH3))),
+                PopupMenuItem(value: 'bullet', child: MeowoMenuRow(icon: Icons.format_list_bulleted_rounded, label: l10n.outlineTurnInto(l10n.outlineSlashBulletList))),
+                PopupMenuItem(value: 'todo', child: MeowoMenuRow(icon: Icons.check_box_outlined, label: l10n.outlineTurnInto(l10n.outlineSlashChecklist))),
+                PopupMenuItem(value: 'quote', child: MeowoMenuRow(icon: Icons.format_quote_rounded, label: l10n.outlineTurnInto(l10n.outlineSlashQuote))),
+                PopupMenuItem(value: 'callout', child: MeowoMenuRow(icon: Icons.info_outline_rounded, label: l10n.outlineTurnInto(l10n.outlineSlashNoticeInfo))),
+                PopupMenuItem(value: 'toggle', child: MeowoMenuRow(icon: Icons.arrow_right_rounded, label: l10n.outlineTurnInto(l10n.outlineSlashToggle))),
+              ],
               const PopupMenuDivider(),
               PopupMenuItem(
                 value: 'del',
@@ -422,8 +459,8 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
                 button: true,
                 label: l10n.outlineDragHandle,
                 child: SizedBox(
-                  width: 14,
-                  height: 32,
+                  width: 24,
+                  height: 36,
                   child: Icon(
                     Icons.drag_indicator_rounded,
                     size: MeowoIconSize.xs,
@@ -572,9 +609,33 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
         }
         if (!_isComposing &&
             _splitsOnEnter &&
-            widget.controller.slashTrigger == null &&
-            widget.controller.wikiTrigger == null &&
-            logicalText.contains('\n')) {
+            (logicalText.contains('\n') || logicalText.contains('\r'))) {
+          final hasOverlay =
+              widget.controller.slashTrigger != null ||
+              widget.controller.wikiTrigger != null;
+          if (hasOverlay) {
+            final cleaned = logicalText.replaceAll(RegExp(r'[\r\n]'), '');
+            final cleanedOff = logicalOffset.clamp(0, cleaned.length);
+            _textCtrl.setLogicalText(cleaned, collapsedOffset: cleanedOff);
+            widget.controller.updateBlockText(
+              widget.index,
+              cleaned,
+              cursorOffset: cleanedOff,
+              applyInputRules: false,
+            );
+            return;
+          }
+          final normalized =
+              logicalText.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+          final newlineCount = '\n'.allMatches(normalized).length;
+          if (newlineCount > 1) {
+            widget.controller.insertMultilineText(
+              widget.index,
+              logicalText,
+              logicalOffset,
+            );
+            return;
+          }
           final selBase = logicalOffset.clamp(0, logicalText.length);
           int nlIdx = -1;
           if (selBase > 0 &&
@@ -953,6 +1014,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
                     )
                   : TextField(
                       controller: _ensureToggleBodyCtrl(),
+                      focusNode: _toggleBodyFocus,
                       maxLines: null,
                       style: style,
                       decoration: MeowoSurface.borderlessInputDecoration(
@@ -1074,7 +1136,11 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
               fit: BoxFit.contain,
               errorBuilder: (_, _, _) {
                 WidgetsBinding.instance.addPostFrameCallback((_) {
-                  ctrl.evictCachedBlob(sha, markFailed: true);
+                  final owned = ctrl.isOwnedBlobFile(sha);
+                  ctrl.evictCachedBlob(sha, markFailed: owned);
+                  if (!owned) {
+                    ctrl.resolveBlobFilePath(sha, forceRetry: true);
+                  }
                 });
                 return const Icon(Icons.broken_image_outlined, size: 42);
               },
@@ -1352,7 +1418,13 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
           else
             for (final h in headings)
               InkWell(
-                onTap: () => widget.controller.focusBlock(h.blockId),
+                onTap: () {
+                  if (widget.onJumpToBlock != null) {
+                    widget.onJumpToBlock!(h.blockId);
+                  } else {
+                    widget.controller.focusBlock(h.blockId);
+                  }
+                },
                 child: Padding(
                   padding: EdgeInsetsDirectional.only(
                     start: ((h.level - 1) * 14.0).clamp(0.0, 42.0),

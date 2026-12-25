@@ -208,11 +208,14 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
                                           Icons.play_arrow_rounded,
                                         ),
                                         onPressed: () async {
-                                          final p = await ctrl
-                                              .instantiatePageTemplate(t.id);
-                                          if (p != null) {
-                                            widget.onSelectPage(p.id);
-                                          }
+                                          try {
+                                            final p = await ctrl
+                                                .instantiatePageTemplate(t.id);
+                                            if (!mounted) return;
+                                            if (p != null) {
+                                              widget.onSelectPage(p.id);
+                                            }
+                                          } catch (_) {}
                                         },
                                       ),
                                 onTap: () => widget.onSelectPage(t.id),

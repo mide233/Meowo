@@ -73,7 +73,11 @@ class OutlineTableBlockWidget extends StatelessWidget {
             ),
             clipBehavior: Clip.antiAlias,
             child: Table(
-              defaultColumnWidth: const FixedColumnWidth(160),
+              columnWidths: {
+                for (var c = 0; c < colCount; c++) c: const FixedColumnWidth(160),
+                if (!readOnly && rows.length > 2)
+                  colCount: const FixedColumnWidth(40),
+              },
               border: TableBorder(
                 horizontalInside: BorderSide(color: borderColor),
                 verticalInside: BorderSide(color: borderColor),
@@ -111,12 +115,23 @@ class OutlineTableBlockWidget extends StatelessWidget {
                                 : TableColumnAlign.left,
                           ),
                           canRemoveCol: colCount > 1,
-                          canRemoveRow: rows.length > 2 && r > 0 && c == colCount - 1,
+                          canRemoveRow: false,
                           onChanged: (v) => onCellChanged(r, c, v),
                           onCycleAlign: () => onCycleAlign(c),
                           onRemoveCol: () => onRemoveColumn(c),
                           onRemoveRow: () => onRemoveRow(r),
                         ),
+                      if (!readOnly && rows.length > 2)
+                        r > 0
+                            ? Center(
+                                child: _TableIconAction(
+                                  label: l10n.outlineTableRemoveRow,
+                                  onTap: () => onRemoveRow(r),
+                                  icon: Icons.delete_outline_rounded,
+                                  color: scheme.error.withValues(alpha: 0.72),
+                                ),
+                              )
+                            : const SizedBox.shrink(),
                     ],
                   ),
               ],
@@ -311,8 +326,8 @@ class _TableIconAction extends StatelessWidget {
           onTap: onTap,
           customBorder: const CircleBorder(),
           child: SizedBox(
-            width: 36,
-            height: 36,
+            width: 28,
+            height: 28,
             child: Icon(icon, size: 15, color: color),
           ),
         ),

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
@@ -58,6 +59,8 @@ class OutlineScreenState extends State<OutlineScreen> {
   final Map<String, GlobalKey> _blockKeys = <String, GlobalKey>{};
   String? _lastRevealedBlockId;
   int _lastPrunedBufferVersion = -1;
+  int _overlaySelectedIndex = 0;
+  String? _lastOverlayKey;
   final TextEditingController _findCtrl = TextEditingController();
   final TextEditingController _replaceCtrl = TextEditingController();
   final FocusNode _findFocus = FocusNode();
@@ -186,6 +189,13 @@ class OutlineScreenState extends State<OutlineScreen> {
     if (!ctrl.findOpen && _findCtrl.text.isNotEmpty) {
       _findCtrl.clear();
     }
+    final overlayKey = ctrl.slashTrigger != null
+        ? 's:${ctrl.slashTrigger!.query}'
+        : (ctrl.wikiTrigger != null ? 'w:${ctrl.wikiTrigger!.query}' : null);
+    if (overlayKey != _lastOverlayKey) {
+      _lastOverlayKey = overlayKey;
+      _overlaySelectedIndex = 0;
+    }
     if (ctrl.bufferVersion != _lastPrunedBufferVersion) {
       _lastPrunedBufferVersion = ctrl.bufferVersion;
       final liveIds = {for (final b in ctrl.blocks) b.id};
@@ -231,6 +241,20 @@ class OutlineScreenState extends State<OutlineScreen> {
     });
   }
 
+  void _revealActiveFindMatch() {
+    if (ctrl.findMatches.isEmpty) return;
+    final safeIdx = ctrl.findActiveIndex.clamp(0, ctrl.findMatches.length - 1);
+    final m = ctrl.findMatches[safeIdx];
+    if (m.blockIndex < 0 || m.blockIndex >= ctrl.blocks.length) return;
+    final b = ctrl.blocks[m.blockIndex];
+    if (b.kind == OutlineBlockKind.toggle &&
+        b.collapsed &&
+        m.field == OutlineFindField.secondaryText) {
+      ctrl.toggleCollapseBlock(m.blockIndex);
+    }
+    _revealBlock(b.id);
+  }
+
   void _focusFindMatch(bool forward) {
     final m = forward ? ctrl.nextFindMatch() : ctrl.prevFindMatch();
     if (m == null || m.blockIndex < 0 || m.blockIndex >= ctrl.blocks.length) {
@@ -243,6 +267,107 @@ class OutlineScreenState extends State<OutlineScreen> {
       ctrl.toggleCollapseBlock(m.blockIndex);
     }
     _revealBlock(b.id);
+  }
+
+  void _jumpToBlock(String blockId) {
+    _revealBlock(blockId);
+    if (!ctrl.readMode && !ctrl.readOnly) {
+      ctrl.focusBlock(blockId, offset: 0);
+    }
+  }
+
+  Future<void> _selectPageWithFeedback(
+    String pageId, {
+    bool warnIfTrashedOrMissing = false,
+  }) async {
+    if (warnIfTrashedOrMissing) {
+      final match = ctrl.allPages.where((p) => p.id == pageId).firstOrNull;
+      if (match == null) {
+        if (mounted) {
+          showErrorSnackBar(context, context.l10n.outlinePageLoadFailed);
+        }
+        return;
+      }
+      if (match.isTrashed && mounted) {
+        showPlainSnackBar(context, context.l10n.outlineSectionTrash(1));
+      }
+    }
+    final ok = await ctrl.selectPage(pageId);
+    if (!ok && mounted) {
+      showErrorSnackBar(
+        context,
+        ctrl.saveError ?? ctrl.loadError ?? context.l10n.outlinePageLoadFailed,
+      );
+    }
+  }
+
+  void _navigateOverlay(int delta) {
+    final slash = ctrl.slashTrigger;
+    final wiki = ctrl.wikiTrigger;
+    final int count;
+    if (slash != null) {
+      count = filterSlashItems(slash.query).length;
+    } else if (wiki != null) {
+      final q = wiki.query.trim().toLowerCase();
+      final matches = ctrl.activePages
+          .where((p) =>
+              p.title.trim().isNotEmpty &&
+              (q.isEmpty || p.title.toLowerCase().contains(q)))
+          .take(8)
+          .length;
+      count = matches + (wiki.query.trim().isNotEmpty ? 1 : 0);
+    } else {
+      return;
+    }
+    if (count <= 0) return;
+    setState(() {
+      _overlaySelectedIndex = (_overlaySelectedIndex + delta) % count;
+      if (_overlaySelectedIndex < 0) _overlaySelectedIndex += count;
+    });
+  }
+
+  bool _selectHighlightedOverlay() {
+    final slash = ctrl.slashTrigger;
+    if (slash != null) {
+      final items = filterSlashItems(slash.query);
+      if (items.isEmpty) return false;
+      final idx = _overlaySelectedIndex.clamp(0, items.length - 1);
+      unawaited(_handleSlashSelect(items[idx]));
+      return true;
+    }
+    final wiki = ctrl.wikiTrigger;
+    if (wiki != null) {
+      final q = wiki.query.trim().toLowerCase();
+      final matches = ctrl.activePages
+          .where((p) =>
+              p.title.trim().isNotEmpty &&
+              (q.isEmpty || p.title.toLowerCase().contains(q)))
+          .take(8)
+          .toList();
+      final cleanQ = wiki.query.trim();
+      final total = matches.length + (cleanQ.isNotEmpty ? 1 : 0);
+      if (total <= 0) return false;
+      final idx = _overlaySelectedIndex.clamp(0, total - 1);
+      if (idx < matches.length) {
+        ctrl.applyWikiSuggestion(matches[idx].title);
+      } else {
+        unawaited(_createAndApplyWikiSuggestion(cleanQ));
+      }
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> _createAndApplyWikiSuggestion(String title) async {
+    final parentId = ctrl.activePage?.id;
+    if (parentId == null) return;
+    final created = await ctrl.createPage(
+      parentId: parentId,
+      title: title,
+      openAfter: false,
+    );
+    if (!mounted || ctrl.isDisposed || created == null) return;
+    ctrl.applyWikiSuggestion(created.title);
   }
 
   bool handleBack() {
@@ -288,15 +413,15 @@ class OutlineScreenState extends State<OutlineScreen> {
       controller: widget.editorController,
       initialTab: _navPanelTab,
       onTabChanged: _rememberNavTab,
-      onSelectOutlinePage: (id) => unawaited(ctrl.selectPage(id)),
+      onSelectOutlinePage: (id) => unawaited(_selectPageWithFeedback(id)),
       onJumpOutlineBlock: (idx) {
         if (idx >= 0 && idx < ctrl.blocks.length) {
-          ctrl.focusBlock(ctrl.blocks[idx].id, offset: 0);
+          _jumpToBlock(ctrl.blocks[idx].id);
         }
       },
       onOpenOutlineBacklink: (docId, outlinePageId) {
         if (docId == ctrl.documentId && outlinePageId != null) {
-          unawaited(ctrl.selectPage(outlinePageId));
+          unawaited(_selectPageWithFeedback(outlinePageId));
         } else if (outlinePageId != null) {
           unawaited(widget.workspace.openOutlinePage(docId, outlinePageId));
         } else {
@@ -332,8 +457,9 @@ class OutlineScreenState extends State<OutlineScreen> {
 
   Future<void> _insertLinkDialog() async {
     if (ctrl.readOnly || ctrl.readMode) return;
-    final l10n = context.l10n;
     final targetBlockId = ctrl.focusedBlockId;
+    if (targetBlockId == null) return;
+    final l10n = context.l10n;
     final capturedValue = _activeTextCtrl?.logicalValue;
     final url = await showTextInputDialog(
       context,
@@ -341,8 +467,13 @@ class OutlineScreenState extends State<OutlineScreen> {
       hintText: 'https://...',
       confirmLabel: l10n.outlineInsert,
     );
-    if (url == null || url.trim().isEmpty || !mounted || targetBlockId == null) {
+    if (url == null || url.trim().isEmpty || !mounted || ctrl.isDisposed) {
       return;
+    }
+    var normalizedUrl = url.trim();
+    if (!normalizedUrl.contains('://') &&
+        !normalizedUrl.toLowerCase().startsWith('mailto:')) {
+      normalizedUrl = 'https://$normalizedUrl';
     }
     final idx = ctrl.blocks.indexWhere((b) => b.id == targetBlockId);
     if (idx < 0 || !ctrl.blocks[idx].isTextual) return;
@@ -353,7 +484,7 @@ class OutlineScreenState extends State<OutlineScreen> {
             offset: ctrl.blocks[idx].text.length,
           ),
         );
-    final next = applyInlineLink(baseValue, url.trim());
+    final next = applyInlineLink(baseValue, normalizedUrl);
     ctrl.applyTextReplacement(idx, next.text, next.selection.baseOffset);
   }
 
@@ -394,7 +525,10 @@ class OutlineScreenState extends State<OutlineScreen> {
             hintText: l10n.outlinePageTitleHint,
             confirmLabel: l10n.create,
           );
-          if (title != null && title.trim().isNotEmpty) {
+          if (title != null &&
+              title.trim().isNotEmpty &&
+              mounted &&
+              !ctrl.isDisposed) {
             await ctrl.insertSubPageEmbed(afterIdx, title.trim());
           }
       }
@@ -633,10 +767,33 @@ class OutlineScreenState extends State<OutlineScreen> {
           }
           return;
         }
+        var hasExistingContent = false;
+        try {
+          for (final entity in Directory(dir).listSync(followLinks: false)) {
+            final name = entity.uri.pathSegments
+                .where((s) => s.isNotEmpty)
+                .lastOrNull ?? '';
+            if (name == 'assets' || name.toLowerCase().endsWith('.md')) {
+              hasExistingContent = true;
+              break;
+            }
+          }
+        } catch (_) {}
+        if (hasExistingContent) {
+          if (!mounted) return;
+          final confirmed = await showConfirmDialog(
+            context,
+            title: l10n.exportOverwriteTitle,
+            content: SelectableText(l10n.exportOverwriteBody(dir)),
+            confirmLabel: l10n.replace,
+            destructive: false,
+          );
+          if (!confirmed || !mounted) return;
+        }
         final res = await ctrl.repository.exportOutlineMarkdownTreeAsync(
           ctrl.documentId,
           dir,
-          overwrite: true,
+          overwrite: hasExistingContent,
         );
         if (mounted) {
           showPlainSnackBar(
@@ -695,115 +852,16 @@ class OutlineScreenState extends State<OutlineScreen> {
     final l10n = context.l10n;
     final canMutate = !ctrl.readOnly && !ctrl.readMode;
 
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyS, control: true): () =>
-            unawaited(ctrl.flush()),
-        const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () =>
-            unawaited(ctrl.flush()),
-        const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false):
-            () {
-              if (_titleFocus.hasFocus) {
-                _titleFocus.unfocus();
-                return;
-              }
-              handleBack();
-            },
-        const SingleActivator(LogicalKeyboardKey.keyF, control: true): () {
-          ctrl.setFindOpen(true);
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _findFocus.requestFocus();
-          });
-        },
-        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): () {
-          ctrl.setFindOpen(true);
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _findFocus.requestFocus();
-          });
-        },
-        if (!_isFindInputFocused) ...{
-          const SingleActivator(LogicalKeyboardKey.keyB, control: true): () {
-            if (canMutate) _applyFormatMarker('**');
-          },
-          const SingleActivator(LogicalKeyboardKey.keyB, meta: true): () {
-            if (canMutate) _applyFormatMarker('**');
-          },
-          const SingleActivator(LogicalKeyboardKey.keyI, control: true): () {
-            if (canMutate) _applyFormatMarker('*');
-          },
-          const SingleActivator(LogicalKeyboardKey.keyI, meta: true): () {
-            if (canMutate) _applyFormatMarker('*');
-          },
-          const SingleActivator(LogicalKeyboardKey.keyE, control: true): () {
-            if (canMutate) _applyFormatMarker('`');
-          },
-          const SingleActivator(LogicalKeyboardKey.keyE, meta: true): () {
-            if (canMutate) _applyFormatMarker('`');
-          },
-          const SingleActivator(LogicalKeyboardKey.keyK, control: true): () {
-            if (canMutate) unawaited(_insertLinkDialog());
-          },
-          const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () {
-            if (canMutate) unawaited(_insertLinkDialog());
-          },
-          const SingleActivator(
-            LogicalKeyboardKey.keyS,
-            control: true,
-            shift: true,
-          ): () {
-            if (canMutate) _applyFormatMarker('~~');
-          },
-          const SingleActivator(
-            LogicalKeyboardKey.keyS,
-            meta: true,
-            shift: true,
-          ): () {
-            if (canMutate) _applyFormatMarker('~~');
-          },
-          const SingleActivator(
-            LogicalKeyboardKey.keyH,
-            control: true,
-            shift: true,
-          ): () {
-            if (canMutate) _applyFormatMarker('==');
-          },
-          const SingleActivator(
-            LogicalKeyboardKey.keyH,
-            meta: true,
-            shift: true,
-          ): () {
-            if (canMutate) _applyFormatMarker('==');
-          },
-          const SingleActivator(LogicalKeyboardKey.keyZ, control: true): () {
-            if (canMutate) ctrl.undo();
-          },
-          const SingleActivator(LogicalKeyboardKey.keyZ, meta: true): () {
-            if (canMutate) ctrl.undo();
-          },
-          const SingleActivator(
-            LogicalKeyboardKey.keyZ,
-            control: true,
-            shift: true,
-          ): () {
-            if (canMutate) ctrl.redo();
-          },
-          const SingleActivator(
-            LogicalKeyboardKey.keyZ,
-            meta: true,
-            shift: true,
-          ): () {
-            if (canMutate) ctrl.redo();
-          },
-          const SingleActivator(LogicalKeyboardKey.keyY, control: true): () {
-            if (canMutate) ctrl.redo();
-          },
-        },
-      },
-      child: LayoutBuilder(
+    bool isOutlineBlockFocused() {
+      if (_isFindInputFocused) return false;
+      return ctrl.focusedBlockId != null;
+    }
+
+    return LayoutBuilder(
         builder: (context, constraints) {
           _lastLayoutWidth = constraints.maxWidth;
           final availableWidth = constraints.maxWidth;
-          final wide = availableWidth >= 880;
+          final screenWidth = MediaQuery.sizeOf(context).width;
           final canDock = _canDockNavPanel(availableWidth);
           final navOpen =
               canDock && _effectiveNavPanelOpen(availableWidth: availableWidth);
@@ -813,6 +871,17 @@ class OutlineScreenState extends State<OutlineScreen> {
               ? MediaQuery.paddingOf(context).right
               : MediaQuery.paddingOf(context).left;
           final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+          final wide = availableWidth >= 880;
+          final focusedIdx = ctrl.focusedBlockId == null
+              ? -1
+              : ctrl.blocks.indexWhere((b) => b.id == ctrl.focusedBlockId);
+          final focusedBlock =
+              focusedIdx >= 0 ? ctrl.blocks[focusedIdx] : null;
+          final canFormat = focusedBlock != null && focusedBlock.isTextual;
+          final canIndent =
+              focusedBlock != null && focusedBlock.isList && focusedBlock.indent < 5;
+          final canOutdent =
+              focusedBlock != null && focusedBlock.isList && focusedBlock.indent > 0;
 
           final dockedNavPanel = canDock
               ? MeowoReveal(
@@ -832,16 +901,16 @@ class OutlineScreenState extends State<OutlineScreen> {
                           active: navOpen,
                           onTabChanged: _rememberNavTab,
                           onSelectOutlinePage: (id) =>
-                              unawaited(ctrl.selectPage(id)),
+                              unawaited(_selectPageWithFeedback(id)),
                           onJumpOutlineBlock: (idx) {
                             if (idx >= 0 && idx < ctrl.blocks.length) {
-                              ctrl.focusBlock(ctrl.blocks[idx].id, offset: 0);
+                              _jumpToBlock(ctrl.blocks[idx].id);
                             }
                           },
                           onOpenOutlineBacklink: (docId, outlinePageId) {
                             if (docId == ctrl.documentId &&
                                 outlinePageId != null) {
-                              unawaited(ctrl.selectPage(outlinePageId));
+                              unawaited(_selectPageWithFeedback(outlinePageId));
                             } else if (outlinePageId != null) {
                               unawaited(
                                 widget.workspace.openOutlinePage(
@@ -897,13 +966,127 @@ class OutlineScreenState extends State<OutlineScreen> {
 
           final showInlineBreadcrumbStrip =
               widget.leadingTabsSlot != null && ctrl.breadcrumbs.length > 1;
-          final editorColumn = Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (showInlineBreadcrumbStrip)
-                _buildBreadcrumbStrip(context, scheme, l10n),
-              Expanded(child: _buildEditorBody(context, l10n)),
-            ],
+          final editorColumn = CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.keyS, control: true):
+                  () => unawaited(ctrl.flush()),
+              const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () =>
+                  unawaited(ctrl.flush()),
+              const SingleActivator(
+                LogicalKeyboardKey.escape,
+                includeRepeats: false,
+              ): () {
+                if (_titleFocus.hasFocus) {
+                  _titleFocus.unfocus();
+                  return;
+                }
+                handleBack();
+              },
+              const SingleActivator(LogicalKeyboardKey.keyF, control: true):
+                  () {
+                ctrl.setFindOpen(true);
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) _findFocus.requestFocus();
+                });
+              },
+              const SingleActivator(LogicalKeyboardKey.keyF, meta: true): () {
+                ctrl.setFindOpen(true);
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) _findFocus.requestFocus();
+                });
+              },
+              if (isOutlineBlockFocused()) ...{
+                const SingleActivator(LogicalKeyboardKey.keyB, control: true):
+                    () {
+                  if (canMutate) _applyFormatMarker('**');
+                },
+                const SingleActivator(LogicalKeyboardKey.keyB, meta: true): () {
+                  if (canMutate) _applyFormatMarker('**');
+                },
+                const SingleActivator(LogicalKeyboardKey.keyI, control: true):
+                    () {
+                  if (canMutate) _applyFormatMarker('*');
+                },
+                const SingleActivator(LogicalKeyboardKey.keyI, meta: true): () {
+                  if (canMutate) _applyFormatMarker('*');
+                },
+                const SingleActivator(LogicalKeyboardKey.keyE, control: true):
+                    () {
+                  if (canMutate) _applyFormatMarker('`');
+                },
+                const SingleActivator(LogicalKeyboardKey.keyE, meta: true): () {
+                  if (canMutate) _applyFormatMarker('`');
+                },
+                const SingleActivator(LogicalKeyboardKey.keyK, control: true):
+                    () {
+                  if (canMutate) unawaited(_insertLinkDialog());
+                },
+                const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () {
+                  if (canMutate) unawaited(_insertLinkDialog());
+                },
+                const SingleActivator(
+                  LogicalKeyboardKey.keyS,
+                  control: true,
+                  shift: true,
+                ): () {
+                  if (canMutate) _applyFormatMarker('~~');
+                },
+                const SingleActivator(
+                  LogicalKeyboardKey.keyS,
+                  meta: true,
+                  shift: true,
+                ): () {
+                  if (canMutate) _applyFormatMarker('~~');
+                },
+                const SingleActivator(
+                  LogicalKeyboardKey.keyH,
+                  control: true,
+                  shift: true,
+                ): () {
+                  if (canMutate) _applyFormatMarker('==');
+                },
+                const SingleActivator(
+                  LogicalKeyboardKey.keyH,
+                  meta: true,
+                  shift: true,
+                ): () {
+                  if (canMutate) _applyFormatMarker('==');
+                },
+                const SingleActivator(LogicalKeyboardKey.keyZ, control: true):
+                    () {
+                  if (canMutate) ctrl.undo();
+                },
+                const SingleActivator(LogicalKeyboardKey.keyZ, meta: true): () {
+                  if (canMutate) ctrl.undo();
+                },
+                const SingleActivator(
+                  LogicalKeyboardKey.keyZ,
+                  control: true,
+                  shift: true,
+                ): () {
+                  if (canMutate) ctrl.redo();
+                },
+                const SingleActivator(
+                  LogicalKeyboardKey.keyZ,
+                  meta: true,
+                  shift: true,
+                ): () {
+                  if (canMutate) ctrl.redo();
+                },
+                const SingleActivator(LogicalKeyboardKey.keyY, control: true):
+                    () {
+                  if (canMutate) ctrl.redo();
+                },
+              },
+            },
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (showInlineBreadcrumbStrip)
+                  _buildBreadcrumbStrip(context, scheme, l10n),
+                Expanded(child: _buildEditorBody(context, l10n)),
+              ],
+            ),
           );
 
           final mainWorkspace = Row(
@@ -949,7 +1132,7 @@ class OutlineScreenState extends State<OutlineScreen> {
                         : mainWorkspace,
                   ),
                   MeowoReveal(
-                    visible: canMutate && (keyboardOpen || !wide),
+                    visible: canMutate && (keyboardOpen || screenWidth < 880),
                     slideOffset: const Offset(0, 0.14),
                     alignment: Alignment.bottomCenter,
                     enterDuration: MeowoMotion.enterFast,
@@ -958,6 +1141,9 @@ class OutlineScreenState extends State<OutlineScreen> {
                       child: OutlineFormatToolbar(
                       canUndo: ctrl.canUndo,
                       canRedo: ctrl.canRedo,
+                      canFormat: canFormat,
+                      canIndent: canIndent,
+                      canOutdent: canOutdent,
                       onUndo: ctrl.undo,
                       onRedo: ctrl.redo,
                       onInsertSlash: () {
@@ -986,6 +1172,7 @@ class OutlineScreenState extends State<OutlineScreen> {
                       },
                       onPickBlockType: () async {
                         final targetBlockId = ctrl.focusedBlockId;
+                        if (targetBlockId == null) return;
                         final picked =
                             await showMeowoAdaptiveSheet<OutlineSlashItem>(
                               context: context,
@@ -1029,20 +1216,18 @@ class OutlineScreenState extends State<OutlineScreen> {
                                 ],
                               ),
                             );
-                        if (!mounted || picked == null || targetBlockId == null) {
+                        if (!mounted || picked == null) {
                           return;
                         }
                         final idx = ctrl.blocks.indexWhere(
                           (b) => b.id == targetBlockId,
                         );
                         if (idx >= 0) {
-                          ctrl.convertBlockKind(idx, picked.kind);
-                          if (picked.calloutVariant != null) {
-                            ctrl.setCalloutVariant(
-                              idx,
-                              picked.calloutVariant!,
-                            );
-                          }
+                          ctrl.convertBlockKind(
+                            idx,
+                            picked.kind,
+                            calloutVariant: picked.calloutVariant,
+                          );
                         }
                       },
                     ),
@@ -1053,8 +1238,7 @@ class OutlineScreenState extends State<OutlineScreen> {
             ),
           );
         },
-      ),
-    );
+      );
   }
 
   Widget _buildBreadcrumbStrip(
@@ -1461,7 +1645,10 @@ class OutlineScreenState extends State<OutlineScreen> {
                       borderSide: BorderSide.none,
                     ),
                   ),
-                  onChanged: ctrl.setFindQuery,
+                  onChanged: (q) {
+                    ctrl.setFindQuery(q);
+                    _revealActiveFindMatch();
+                  },
                   onSubmitted: (_) => _focusFindMatch(true),
                 ),
               ),
@@ -1695,7 +1882,8 @@ class OutlineScreenState extends State<OutlineScreen> {
                     OutlineSubPagesStrip(
                       childrenPages: ctrl.childPagesOf(page.id),
                       readOnly: ctrl.readOnly || ctrl.readMode,
-                      onOpenPage: (id) => unawaited(ctrl.selectPage(id)),
+                      onOpenPage: (id) =>
+                          unawaited(_selectPageWithFeedback(id)),
                       onAddSubPage: () =>
                           unawaited(ctrl.createPage(parentId: page.id)),
                     ),
@@ -1733,11 +1921,19 @@ class OutlineScreenState extends State<OutlineScreen> {
                         isActiveFind: activeFindBlockIdx == i,
                         onWikiLinkTap: (t) => unawaited(_handleWikiLinkTap(t)),
                         onLinkTap: (u) => unawaited(_handleLinkTap(u)),
-                        onOpenPage: (id) => unawaited(ctrl.selectPage(id)),
+                        onOpenPage: (id) => unawaited(
+                          _selectPageWithFeedback(
+                            id,
+                            warnIfTrashedOrMissing: true,
+                          ),
+                        ),
                         onOpenAttachment: (u, n, m) =>
                             unawaited(_openAttachment(u, n, m)),
                         onCopyFeedback: () =>
                             showPlainSnackBar(context, l10n.outlineCodeCopied),
+                        onJumpToBlock: _jumpToBlock,
+                        onOverlayNavigate: _navigateOverlay,
+                        onOverlaySelect: _selectHighlightedOverlay,
                         onActiveControllerChanged: (tc, {previous}) {
                           if (tc != null) {
                             _activeTextCtrl = tc;
@@ -1772,6 +1968,7 @@ class OutlineScreenState extends State<OutlineScreen> {
                 child: TextFieldTapRegion(
                   child: OutlineSlashPalette(
                     query: ctrl.slashTrigger?.query ?? '',
+                    selectedIndex: _overlaySelectedIndex,
                     onSelect: (item) => unawaited(_handleSlashSelect(item)),
                     onDismiss: ctrl.dismissOverlays,
                   ),
@@ -1799,17 +1996,10 @@ class OutlineScreenState extends State<OutlineScreen> {
                   child: OutlineWikiPopup(
                     query: ctrl.wikiTrigger?.query ?? '',
                     pages: ctrl.activePages,
+                    selectedIndex: _overlaySelectedIndex,
                     onSelect: ctrl.applyWikiSuggestion,
-                    onCreate: (title) async {
-                      final created = await ctrl.createPage(
-                        parentId: page.id,
-                        title: title,
-                        openAfter: false,
-                      );
-                      if (created != null) {
-                        ctrl.applyWikiSuggestion(created.title);
-                      }
-                    },
+                    onCreate: (title) =>
+                        unawaited(_createAndApplyWikiSuggestion(title)),
                   ),
                 ),
               ),

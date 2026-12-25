@@ -115,7 +115,11 @@ extension _WorkspaceControllerStudy on WorkspaceController {
     }
     final outline = tab.outlineController;
     if (outline != null && !outline.isDisposed) {
-      await outline.selectPage(outlinePageId);
+      if (outline.loading || outline.activePage == null) {
+        await outline.initialize(initialPageId: outlinePageId);
+      } else {
+        await outline.selectPage(outlinePageId);
+      }
     }
   }
 

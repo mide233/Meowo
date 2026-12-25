@@ -870,7 +870,14 @@ Future<bool> openEmbeddedTaskSource({
     if (task.sourceKind == EmbeddedTaskSourceKind.outlinePage &&
         task.pageId != null &&
         task.pageId!.isNotEmpty) {
-      await active.outlineController?.selectPage(task.pageId!);
+      final outline = active.outlineController;
+      if (outline != null && !outline.isDisposed) {
+        if (outline.loading || outline.activePage == null) {
+          await outline.initialize(initialPageId: task.pageId!);
+        } else {
+          await outline.selectPage(task.pageId!);
+        }
+      }
       return true;
     }
     if (task.elementId != null) {

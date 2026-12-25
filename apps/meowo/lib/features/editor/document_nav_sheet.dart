@@ -364,6 +364,7 @@ class DocumentNavPanel extends StatelessWidget {
                             onOpenMemo?.call(memoId);
                             if (!docked) onClose();
                           },
+                          onToggleTodo: onToggleTodo,
                         ),
                       ),
                     ],
@@ -772,11 +773,13 @@ class _OutlineLinksTab extends StatelessWidget {
     required this.controller,
     required this.onOpenBacklink,
     required this.onOpenMemo,
+    this.onToggleTodo,
   });
 
   final OutlineController controller;
   final void Function(String docId, String? outlinePageId) onOpenBacklink;
   final ValueChanged<String> onOpenMemo;
+  final ValueChanged<TodoItemModel>? onToggleTodo;
 
   @override
   Widget build(BuildContext context) {
@@ -844,6 +847,32 @@ class _OutlineLinksTab extends StatelessWidget {
               style: MeowoType.captionStyle(scheme.onSurface),
             ),
             onTap: () => onOpenMemo(memo.id),
+          ),
+        for (final todo in bl.todos)
+          ListTile(
+            dense: true,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            leading: Icon(
+              todo.completed
+                  ? Icons.check_circle_rounded
+                  : Icons.radio_button_unchecked_rounded,
+              size: 16,
+              color: todo.completed
+                  ? scheme.primary
+                  : scheme.onSurfaceVariant,
+            ),
+            title: Text(
+              todo.title.trim().isEmpty ? l10n.navTodo : todo.title.trim(),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: MeowoType.captionStyle(
+                todo.completed ? scheme.onSurfaceVariant : scheme.onSurface,
+              ).copyWith(
+                decoration:
+                    todo.completed ? TextDecoration.lineThrough : null,
+              ),
+            ),
+            onTap: onToggleTodo != null ? () => onToggleTodo!(todo) : null,
           ),
       ],
     );

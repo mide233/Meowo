@@ -252,11 +252,13 @@ class OutlineSlashPalette extends StatelessWidget {
     required this.query,
     required this.onSelect,
     required this.onDismiss,
+    this.selectedIndex = 0,
   });
 
   final String query;
   final ValueChanged<OutlineSlashItem> onSelect;
   final VoidCallback onDismiss;
+  final int selectedIndex;
 
   @override
   Widget build(BuildContext context) {
@@ -301,9 +303,13 @@ class OutlineSlashPalette extends StatelessWidget {
                 itemCount: items.length,
                 itemBuilder: (context, i) {
                   final item = items[i];
+                  final selected = i == selectedIndex.clamp(0, items.length - 1);
                   return InkWell(
                     onTap: () => onSelect(item),
-                    child: Padding(
+                    child: Container(
+                      color: selected
+                          ? scheme.primaryContainer.withValues(alpha: 0.55)
+                          : null,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 12,
                         vertical: 9,
@@ -313,13 +319,19 @@ class OutlineSlashPalette extends StatelessWidget {
                           Icon(
                             item.icon,
                             size: MeowoIconSize.sm,
-                            color: scheme.onSurfaceVariant,
+                            color: selected
+                                ? scheme.onPrimaryContainer
+                                : scheme.onSurfaceVariant,
                           ),
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
                               item.labelFor(l10n),
-                              style: MeowoType.bodyStyle(scheme.onSurface),
+                              style: MeowoType.bodyStyle(
+                                selected
+                                    ? scheme.onPrimaryContainer
+                                    : scheme.onSurface,
+                              ),
                             ),
                           ),
                         ],
@@ -340,23 +352,30 @@ class OutlineWikiPopup extends StatelessWidget {
     required this.pages,
     required this.onSelect,
     required this.onCreate,
+    this.selectedIndex = 0,
   });
 
   final String query;
   final List<OutlinePageSummary> pages;
   final ValueChanged<String> onSelect;
   final ValueChanged<String> onCreate;
+  final int selectedIndex;
 
   @override
   Widget build(BuildContext context) {
     final q = query.trim().toLowerCase();
     final matches = [
       for (final p in pages)
-        if (q.isEmpty || p.title.toLowerCase().contains(q)) p,
+        if (p.title.trim().isNotEmpty &&
+            (q.isEmpty || p.title.toLowerCase().contains(q)))
+          p,
     ].take(8).toList();
     final scheme = Theme.of(context).colorScheme;
     final l10n = context.l10n;
     final cleanQ = query.trim();
+    final totalOptions = matches.length + (cleanQ.isNotEmpty ? 1 : 0);
+    final safeSelected =
+        totalOptions > 0 ? selectedIndex.clamp(0, totalOptions - 1) : -1;
 
     return Container(
       constraints: const BoxConstraints(maxWidth: 320, maxHeight: 260),
@@ -373,12 +392,13 @@ class OutlineWikiPopup extends StatelessWidget {
           shrinkWrap: true,
           padding: const EdgeInsets.symmetric(vertical: 6),
           children: [
-            for (final p in matches)
+            for (var i = 0; i < matches.length; i++)
               InkWell(
-                onTap: () => onSelect(
-                  p.title.isEmpty ? l10n.outlineUntitledPage : p.title,
-                ),
-                child: Padding(
+                onTap: () => onSelect(matches[i].title),
+                child: Container(
+                  color: i == safeSelected
+                      ? scheme.primaryContainer.withValues(alpha: 0.55)
+                      : null,
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,
                     vertical: 9,
@@ -386,16 +406,20 @@ class OutlineWikiPopup extends StatelessWidget {
                   child: Row(
                     children: [
                       Text(
-                        p.icon.isEmpty ? '📄' : p.icon,
+                        matches[i].icon.isEmpty ? '📄' : matches[i].icon,
                         style: const TextStyle(fontSize: 15),
                       ),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          p.title.isEmpty ? l10n.untitled : p.title,
+                          matches[i].title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: MeowoType.bodyStyle(scheme.onSurface),
+                          style: MeowoType.bodyStyle(
+                            i == safeSelected
+                                ? scheme.onPrimaryContainer
+                                : scheme.onSurface,
+                          ),
                         ),
                       ),
                     ],
@@ -405,7 +429,10 @@ class OutlineWikiPopup extends StatelessWidget {
             if (cleanQ.isNotEmpty)
               InkWell(
                 onTap: () => onCreate(cleanQ),
-                child: Padding(
+                child: Container(
+                  color: safeSelected == matches.length
+                      ? scheme.primaryContainer.withValues(alpha: 0.55)
+                      : null,
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,
                     vertical: 9,
@@ -452,6 +479,9 @@ class OutlineFormatToolbar extends StatelessWidget {
     required this.onIndent,
     required this.onOutdent,
     required this.onPickBlockType,
+    this.canFormat = true,
+    this.canIndent = true,
+    this.canOutdent = true,
   });
 
   final bool canUndo;
@@ -464,6 +494,9 @@ class OutlineFormatToolbar extends StatelessWidget {
   final VoidCallback onIndent;
   final VoidCallback onOutdent;
   final VoidCallback onPickBlockType;
+  final bool canFormat;
+  final bool canIndent;
+  final bool canOutdent;
 
   @override
   Widget build(BuildContext context) {
@@ -513,47 +546,47 @@ class OutlineFormatToolbar extends StatelessWidget {
                 _ToolBtn(
                   icon: Icons.format_bold_rounded,
                   tooltip: l10n.outlineBold,
-                  onPressed: () => onFormatMarker('**'),
+                  onPressed: canFormat ? () => onFormatMarker('**') : null,
                 ),
                 _ToolBtn(
                   icon: Icons.format_italic_rounded,
                   tooltip: l10n.outlineItalic,
-                  onPressed: () => onFormatMarker('*'),
+                  onPressed: canFormat ? () => onFormatMarker('*') : null,
                 ),
                 _ToolBtn(
                   icon: Icons.format_strikethrough_rounded,
                   tooltip: l10n.outlineStrikethrough,
-                  onPressed: () => onFormatMarker('~~'),
+                  onPressed: canFormat ? () => onFormatMarker('~~') : null,
                 ),
                 _ToolBtn(
                   icon: Icons.highlight_rounded,
                   tooltip: l10n.outlineHighlight,
-                  onPressed: () => onFormatMarker('=='),
+                  onPressed: canFormat ? () => onFormatMarker('==') : null,
                 ),
                 _ToolBtn(
                   icon: Icons.code_rounded,
                   tooltip: l10n.outlineInlineCode,
-                  onPressed: () => onFormatMarker('`'),
+                  onPressed: canFormat ? () => onFormatMarker('`') : null,
                 ),
                 _ToolBtn(
                   icon: Icons.functions_rounded,
                   tooltip: l10n.outlineInlineMath,
-                  onPressed: () => onFormatMarker(r'$'),
+                  onPressed: canFormat ? () => onFormatMarker(r'$') : null,
                 ),
                 _ToolBtn(
                   icon: Icons.link_rounded,
                   tooltip: l10n.outlineInsertLink,
-                  onPressed: onInsertLink,
+                  onPressed: canFormat ? onInsertLink : null,
                 ),
                 _ToolBtn(
                   icon: Icons.format_indent_decrease_rounded,
                   tooltip: l10n.outlineOutdent,
-                  onPressed: onOutdent,
+                  onPressed: canOutdent ? onOutdent : null,
                 ),
                 _ToolBtn(
                   icon: Icons.format_indent_increase_rounded,
                   tooltip: l10n.outlineIndent,
-                  onPressed: onIndent,
+                  onPressed: canIndent ? onIndent : null,
                 ),
               ],
             ),

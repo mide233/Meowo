@@ -5857,6 +5857,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'List item...'**
   String get outlineListHint;
+
+  /// No description provided for @outlinePageLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Unable to open page'**
+  String get outlinePageLoadFailed;
 }
 
 class _AppLocalizationsDelegate

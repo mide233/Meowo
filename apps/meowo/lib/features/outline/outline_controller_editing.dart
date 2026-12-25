@@ -71,12 +71,16 @@ extension OutlineControllerEditing on OutlineController {
   }
 
   void _restoreFocusAfterHistory(String? targetId) {
-    if (targetId != null && _blocks.any((b) => b.id == targetId)) {
+    if (targetId == null) {
+      // If focus was already null (e.g. non-textual editor like table, code,
+      // math, caption, or toggle body), do not steal focus or scroll to top.
+      if (_focusedBlockId == null) return;
+      if (_blocks.any((b) => b.id == _focusedBlockId)) return;
+    } else if (_blocks.any((b) => b.id == targetId)) {
       _focusedBlockId = targetId;
       _pendingFocusOffset = -1;
       return;
-    }
-    if (_focusedBlockId != null &&
+    } else if (_focusedBlockId != null &&
         _blocks.any((b) => b.id == _focusedBlockId)) {
       return;
     }
@@ -86,6 +90,15 @@ extension OutlineControllerEditing on OutlineController {
         );
     _focusedBlockId = fallback?.id;
     _pendingFocusOffset = fallback != null ? fallback.text.length : -1;
+  }
+
+  void _syncActiveSummaryTitle(String nextTitle) {
+    final active = _activePage;
+    if (active == null) return;
+    _allPages = [
+      for (final p in _allPages)
+        if (p.id == active.id) p.copyWith(title: nextTitle) else p,
+    ];
   }
 
   void undo() {
@@ -102,6 +115,7 @@ extension OutlineControllerEditing on OutlineController {
     final prev = _undoStack.removeLast();
     _blocks = List<OutlineBlock>.from(prev.blocks);
     _title = prev.title;
+    _syncActiveSummaryTitle(_title);
     _restoreFocusAfterHistory(prev.focusedBlockId);
     _bufferVersion++;
     _invalidateBlockCaches();
@@ -129,6 +143,7 @@ extension OutlineControllerEditing on OutlineController {
     final next = _redoStack.removeLast();
     _blocks = List<OutlineBlock>.from(next.blocks);
     _title = next.title;
+    _syncActiveSummaryTitle(_title);
     _restoreFocusAfterHistory(next.focusedBlockId);
     _bufferVersion++;
     _invalidateBlockCaches();
@@ -259,10 +274,16 @@ extension OutlineControllerEditing on OutlineController {
     if (readOnly || _blocks.isEmpty) return;
     var targetIdx = index.clamp(0, _blocks.length - 1);
     if (!_blocks[targetIdx].isTextual) {
-      final p = OutlineBlock(kind: OutlineBlockKind.paragraph);
       _pushUndo(null);
-      _blocks.insert(targetIdx + 1, p);
-      targetIdx++;
+      if (targetIdx + 1 < _blocks.length &&
+          _blocks[targetIdx + 1].kind == OutlineBlockKind.paragraph &&
+          _blocks[targetIdx + 1].text.isEmpty) {
+        targetIdx++;
+      } else {
+        final p = OutlineBlock(kind: OutlineBlockKind.paragraph);
+        _blocks.insert(targetIdx + 1, p);
+        targetIdx++;
+      }
     } else {
       _pushUndo(null);
     }
@@ -643,10 +664,17 @@ extension OutlineControllerEditing on OutlineController {
     }
   }
 
-  void convertBlockKind(int index, OutlineBlockKind targetKind) {
+  void convertBlockKind(
+    int index,
+    OutlineBlockKind targetKind, {
+    CalloutVariant? calloutVariant,
+  }) {
     if (readOnly || index < 0 || index >= _blocks.length) return;
     final cur = _blocks[index];
-    if (cur.kind == targetKind) return;
+    if (cur.kind == targetKind &&
+        (calloutVariant == null || cur.calloutVariant == calloutVariant)) {
+      return;
+    }
     _pushUndo(null);
     if (targetKind == OutlineBlockKind.table) {
       _blocks[index] = OutlineBlock(
@@ -658,13 +686,110 @@ extension OutlineControllerEditing on OutlineController {
         ],
         alignments: const [TableColumnAlign.left, TableColumnAlign.left],
       );
+      if (cur.kind == OutlineBlockKind.toggle && cur.secondaryText.isNotEmpty) {
+        _blocks.insert(
+          index + 1,
+          OutlineBlock(
+            kind: OutlineBlockKind.paragraph,
+            text: cur.secondaryText,
+          ),
+        );
+      }
+    } else if (targetKind.isVoid) {
+      _blocks[index] = cur.copyWith(
+        kind: targetKind,
+        text: '',
+        secondaryText: '',
+        indent: 0,
+      );
+      if (cur.kind == OutlineBlockKind.toggle && cur.secondaryText.isNotEmpty) {
+        final trailing = OutlineBlock(
+          kind: OutlineBlockKind.paragraph,
+          text: cur.secondaryText,
+        );
+        _blocks.insert(index + 1, trailing);
+        _focusedBlockId = trailing.id;
+        _pendingFocusOffset = trailing.text.length;
+      } else if (index == _blocks.length - 1) {
+        final trailing = OutlineBlock(kind: OutlineBlockKind.paragraph);
+        _blocks.add(trailing);
+        _focusedBlockId = trailing.id;
+        _pendingFocusOffset = 0;
+      } else {
+        final next = _blocks[index + 1];
+        _focusedBlockId = next.isTextual ? next.id : null;
+        _pendingFocusOffset = next.isTextual ? 0 : -1;
+      }
     } else {
+      final wasToggleWithBody =
+          cur.kind == OutlineBlockKind.toggle &&
+          targetKind != OutlineBlockKind.toggle &&
+          cur.secondaryText.isNotEmpty;
       _blocks[index] = cur.copyWith(
         kind: targetKind,
         indent: targetKind.isList ? cur.indent : 0,
+        secondaryText:
+            targetKind == OutlineBlockKind.toggle ? cur.secondaryText : '',
+        calloutVariant: calloutVariant ?? cur.calloutVariant,
       );
+      if (wasToggleWithBody) {
+        _blocks.insert(
+          index + 1,
+          OutlineBlock(
+            kind: OutlineBlockKind.paragraph,
+            text: cur.secondaryText,
+          ),
+        );
+      }
     }
     _bufferVersion++;
+    _onBlockContentChanged();
+    _markDirty();
+    _notify();
+  }
+
+  /// Splits multi-line pasted text into separate blocks cleanly so headings,
+  /// list items, and paragraphs never retain raw embedded newlines.
+  void insertMultilineText(int index, String text, int cursorOffset) {
+    if (readOnly || index < 0 || index >= _blocks.length) return;
+    final cur = _blocks[index];
+    final normalized = text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+    final lines = normalized.split('\n');
+    if (lines.length <= 1) {
+      updateBlockText(index, normalized, cursorOffset: cursorOffset);
+      return;
+    }
+    final safeCursor = cursorOffset.clamp(0, text.length);
+    final beforeCursorNorm = text
+        .substring(0, safeCursor)
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n');
+    final cursorLineIdx =
+        '\n'.allMatches(beforeCursorNorm).length.clamp(0, lines.length - 1);
+    final lastNl = beforeCursorNorm.lastIndexOf('\n');
+    final cursorCol = (lastNl < 0
+            ? beforeCursorNorm.length
+            : beforeCursorNorm.length - lastNl - 1)
+        .clamp(0, lines[cursorLineIdx].length);
+
+    _pushUndo(null);
+    _blocks[index] = cur.copyWith(text: lines.first);
+    final nextKind = cur.isList ? cur.kind : OutlineBlockKind.paragraph;
+    final nextIndent = cur.isList ? cur.indent : 0;
+    final inserted = <OutlineBlock>[];
+    for (var i = 1; i < lines.length; i++) {
+      inserted.add(
+        OutlineBlock(kind: nextKind, indent: nextIndent, text: lines[i]),
+      );
+    }
+    _blocks.insertAll(index + 1, inserted);
+    final targetBlock =
+        cursorLineIdx == 0 ? _blocks[index] : inserted[cursorLineIdx - 1];
+    _focusedBlockId = targetBlock.id;
+    _pendingFocusOffset = cursorCol;
+    _bufferVersion++;
+    _slashTrigger = null;
+    _wikiTrigger = null;
     _onBlockContentChanged();
     _markDirty();
     _notify();
@@ -934,7 +1059,10 @@ extension OutlineControllerEditing on OutlineController {
   void removeTableRow(int blockIndex, int row) {
     if (readOnly || blockIndex < 0 || blockIndex >= _blocks.length) return;
     final cur = _blocks[blockIndex];
-    if (cur.kind != OutlineBlockKind.table || cur.rows.length <= 2 || row <= 0) {
+    if (cur.kind != OutlineBlockKind.table ||
+        cur.rows.length <= 2 ||
+        row <= 0 ||
+        row >= cur.rows.length) {
       return;
     }
     _pushUndo(null);
@@ -969,7 +1097,9 @@ extension OutlineControllerEditing on OutlineController {
     final cur = _blocks[blockIndex];
     if (cur.kind != OutlineBlockKind.table ||
         cur.rows.isEmpty ||
-        cur.rows.first.length <= 1) {
+        cur.rows.first.length <= 1 ||
+        col < 0 ||
+        col >= cur.rows.first.length) {
       return;
     }
     _pushUndo(null);
@@ -1009,13 +1139,14 @@ extension OutlineControllerEditing on OutlineController {
   }
 
   Future<void> insertSubPageEmbed(int afterIndex, String childTitle) async {
-    if (readOnly || _activePage == null) return;
+    final pageId = _activePage?.id;
+    if (readOnly || pageId == null) return;
     final child = await createPage(
-      parentId: _activePage!.id,
+      parentId: pageId,
       title: childTitle,
       openAfter: false,
     );
-    if (child == null) return;
+    if (child == null || _disposed || _activePage?.id != pageId) return;
     _pushUndo(null);
     final idx = (afterIndex + 1).clamp(0, _blocks.length);
     _blocks.insert(

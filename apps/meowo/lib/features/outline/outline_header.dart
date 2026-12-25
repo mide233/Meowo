@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -259,7 +260,16 @@ class _OutlinePageHeaderState extends State<OutlinePageHeader> {
           fit: BoxFit.cover,
           errorBuilder: (_, _, _) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              ctrl.evictCachedBlob(cover.value, markFailed: true);
+              final owned = ctrl.isOwnedBlobFile(cover.value);
+              ctrl.evictCachedBlob(cover.value, markFailed: owned);
+              if (!owned) {
+                unawaited(
+                  ctrl.resolveBlobFilePath(
+                    cover.value,
+                    forceRetry: true,
+                  ),
+                );
+              }
             });
             return ColoredBox(color: MeowoSurface.insetColor(scheme));
           },
