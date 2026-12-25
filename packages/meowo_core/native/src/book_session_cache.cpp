@@ -730,6 +730,12 @@ MuPdfPageReaderBatch BookSessionCache::read_page_reader_data(
     return out;
   }
 
+  if (!impl_->ensure_epub_fixed_layout(s, em)) {
+    out.status = MuPdfReaderOpenStatus::kOpenFailed;
+    out.error = em;
+    return out;
+  }
+
   out.status = MuPdfReaderOpenStatus::kOk;
   std::unordered_map<int, MuPdfPageReaderData> fetched;
   std::vector<int> misses;
@@ -791,6 +797,13 @@ MuPdfBookSearchResult BookSessionCache::search_pages(
     r.error = em;
     return r;
   }
+  if (!impl_->ensure_epub_fixed_layout(s, em)) {
+    MuPdfBookSearchResult r;
+    r.status = MuPdfReaderOpenStatus::kOpenFailed;
+    r.error = em;
+    return r;
+  }
+
   const int eff_count = std::max(page_count, s->page_count);
   return search_book_text_doc(s->ctx, s->doc, query, candidate_pages, eff_count,
                               cancel_path);
@@ -807,6 +820,8 @@ std::vector<BookPageTextRangeEntry> BookSessionCache::extract_page_texts_range(
   BookSession* s = impl_->get_or_open_locked(blob_path, document_id, sha256,
                                              format, password, ec, em);
   if (!s) return out;
+
+  if (!impl_->ensure_epub_fixed_layout(s, em)) return out;
 
   const int end = std::min(s->page_count, start_page + count);
   for (int i = std::max(0, start_page); i < end; ++i) {
@@ -832,6 +847,11 @@ bool BookSessionCache::render_page_png_bytes(
     error_out = em;
     return false;
   }
+  if (!impl_->ensure_epub_fixed_layout(s, em)) {
+    error_out = em;
+    return false;
+  }
+
   if (page_index < 0 || page_index >= s->page_count) {
     error_out = "Page index out of range";
     return false;
