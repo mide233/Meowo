@@ -9,7 +9,7 @@
 | 存储 | Storage vNext：单 `workspace.sqlite`（schema v5，自动无损迁移 v4）+ `blobs/` + ZIP vault；新增 `outline_pages` 与 `outline_page_blobs` |
 | 平台 | Android arm64（主力）、Linux x64；Windows 工程就绪但未在真实 Windows 验证 |
 | 门禁 | C++ GTest **194/194**（15 suites）；`flutter analyze` 无问题；Flutter **768/768**（全量实测 767/768 + 更新随手画丢弃确认断言后 `tablet_feedback_fixes_test.dart` 16/16）；`check_android_bridge.py` 通过；arm64 Release APK **33.4 MB**（`33,408,894 bytes`，静态校验通过） |
-| 设备 | Pixel 3 XL（`8AFY0K01A`，Android 15）此前 `c67dfa8` 实测冷启动 `402 ms` 与 Gboard 退格删空行 **0 崩溃/异常**；**最新 `16d510d` Release APK 构建时设备已断开，待重连后实测** |
+| 设备 | Pixel 3 XL（`8AFY0K01A`，Android 15）已安装 `16d510d` Release APK 并实测冷启动 **`439 ms`**、全局搜索返回保页、随手画返回丢弃确认、浅/深色设置与健康检查（`数据库完整性校验通过`）、Outline 工具栏 `+`/块类型/650ms 内连续回车与退格删空行（**0 崩溃/异常**）；用户平板/手机仅人工查看 |
 | 同步 | 仅数据层就绪（HLC、`local_seq`、墓碑、blob 状态），无传输层/UI |
 
 ## 2. 分支
