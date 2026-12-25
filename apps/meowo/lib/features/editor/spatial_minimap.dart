@@ -221,8 +221,9 @@ class _SpatialMinimapState extends State<SpatialMinimap> {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final world = _worldBounds();
+    final contentBounds = _cachedContentBounds;
     final staticPicture = _staticPictureFor(
-      worldBounds: world,
+      worldBounds: contentBounds,
       primaryColor: scheme.primary,
       strokeColor: scheme.onSurfaceVariant,
     );
@@ -258,6 +259,7 @@ class _SpatialMinimapState extends State<SpatialMinimap> {
                     painter: _SpatialMinimapPainter(
                       staticPicture: staticPicture,
                       worldBounds: world,
+                      contentBounds: contentBounds,
                       visibleWorldRect: widget.visibleWorldRect,
                       primaryColor: scheme.primary,
                     ),
@@ -305,16 +307,44 @@ class _SpatialMinimapPainter extends CustomPainter {
     required this.worldBounds,
     required this.visibleWorldRect,
     required this.primaryColor,
+    required this.contentBounds,
   });
 
   final ui.Picture staticPicture;
   final Rect worldBounds;
   final Rect visibleWorldRect;
   final Color primaryColor;
+  final Rect contentBounds;
 
   @override
   void paint(Canvas canvas, Size size) {
+    const pad = SpatialMinimap._pad;
+    final innerW = math.max(1.0, size.width - pad * 2);
+    final innerH = math.max(1.0, size.height - pad * 2);
+    final scaleC = math.min(
+      innerW / math.max(1.0, contentBounds.width),
+      innerH / math.max(1.0, contentBounds.height),
+    );
+    final originCX = pad + (innerW - contentBounds.width * scaleC) * 0.5;
+    final originCY = pad + (innerH - contentBounds.height * scaleC) * 0.5;
+    final scaleF = math.min(
+      innerW / math.max(1.0, worldBounds.width),
+      innerH / math.max(1.0, worldBounds.height),
+    );
+    final originFX = pad + (innerW - worldBounds.width * scaleF) * 0.5;
+    final originFY = pad + (innerH - worldBounds.height * scaleF) * 0.5;
+    final ratio = scaleF / math.max(1e-6, scaleC);
+    final tx = originFX +
+        (contentBounds.left - worldBounds.left) * scaleF -
+        originCX * ratio;
+    final ty = originFY +
+        (contentBounds.top - worldBounds.top) * scaleF -
+        originCY * ratio;
+    canvas.save();
+    canvas.translate(tx, ty);
+    canvas.scale(ratio);
     canvas.drawPicture(staticPicture);
+    canvas.restore();
 
     // Live camera viewport frame!
     if (visibleWorldRect.isFinite && !visibleWorldRect.isEmpty) {
@@ -357,6 +387,7 @@ class _SpatialMinimapPainter extends CustomPainter {
     return !identical(oldDelegate.staticPicture, staticPicture) ||
         oldDelegate.worldBounds != worldBounds ||
         oldDelegate.visibleWorldRect != visibleWorldRect ||
-        oldDelegate.primaryColor != primaryColor;
+        oldDelegate.primaryColor != primaryColor ||
+        oldDelegate.contentBounds != contentBounds;
   }
 }
