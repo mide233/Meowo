@@ -29,6 +29,12 @@ struct BlobRecord {
   bool deduplicated = false;
 };
 
+struct StagedBlob {
+  std::filesystem::path temp_path;
+  std::string sha256;
+  int64_t size = 0;
+};
+
 struct BlobGcStats {
   int64_t removed_count = 0;
   int64_t reclaimed_bytes = 0;
@@ -103,6 +109,11 @@ class BlobStore {
                           const std::filesystem::path& target,
                           bool overwrite) const;
 
+  // Streams |source| in 1 MiB chunks to tmp/, computes SHA-256, and fsyncs
+  // without touching SQLite (safe to call outside BEGIN IMMEDIATE).
+  StagedBlob stage_file_to_temp(const std::filesystem::path& source,
+                                const std::string& kind) const;
+
   // Reads a bounded blob into memory (e.g., small image/preview).
   std::string read_bytes(std::string_view sha256, int64_t max_bytes) const;
 
@@ -132,8 +143,10 @@ class BlobStore {
   static void remove_deferred_unlinks(
       std::vector<std::filesystem::path>& deferred_unlinks);
 
-  // Cleans orphaned temp files inside <root>/tmp/ (called on writable open).
-  void cleanup_tmp_dir() const;
+  // Cleans orphaned temp files inside <root>/tmp/. Pass min_age_ms=0 only at
+  // startup while holding the exclusive lock; use a conservative threshold
+  // (e.g. 1h) during live optimize_workspace calls.
+  void cleanup_tmp_dir(int64_t min_age_ms = 0) const;
 
   // Collects all blob SHA-256 hashes referenced by audioNotes.* settings so
   // orphan GC and delete_asset never destroy recorded voice notes.

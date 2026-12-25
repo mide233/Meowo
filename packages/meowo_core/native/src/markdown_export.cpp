@@ -325,7 +325,7 @@ int64_t write_markdown_notes_export(Database& db,
       db,
       "SELECT e.kind, COUNT(*) FROM elements e "
       "JOIN layers l ON l.id = e.layer_id "
-      "WHERE e.page_id = ? AND e.deleted_at IS NULL "
+      "WHERE l.page_id = ? AND e.page_id = l.page_id AND e.deleted_at IS NULL "
       "  AND l.deleted_at IS NULL AND l.visible != 0 "
       "GROUP BY e.kind;");
 
@@ -333,7 +333,7 @@ int64_t write_markdown_notes_export(Database& db,
       db,
       "SELECT e.id, e.data_json FROM elements e "
       "JOIN layers l ON l.id = e.layer_id "
-      "WHERE e.page_id = ? AND e.kind = 'text' AND e.deleted_at IS NULL "
+      "WHERE l.page_id = ? AND e.page_id = l.page_id AND e.kind = 'text' AND e.deleted_at IS NULL "
       "  AND l.deleted_at IS NULL AND l.visible != 0;");
 
   int64_t expected_page_index = 0;

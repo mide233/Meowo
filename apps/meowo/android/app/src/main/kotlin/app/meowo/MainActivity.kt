@@ -58,6 +58,7 @@ class MainActivity : FlutterActivity() {
     private var pendingOpenResult: MethodChannel.Result? = null
     private var pendingOpenMultipleResult: MethodChannel.Result? = null
     private val pendingAsyncResults: MutableSet<MethodChannel.Result> = mutableSetOf()
+    private var engineOwnerToken: Long = 0L
 
     override fun provideFlutterEngine(context: Context): FlutterEngine {
         return (application as MeowoApplication).getOrCreateFlutterEngine()
@@ -75,6 +76,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        engineOwnerToken = (application as? MeowoApplication)?.claimActivityOwner() ?: 0L
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
         filesChannel = channel
         channel.setMethodCallHandler { call, result ->
@@ -196,16 +198,22 @@ class MainActivity : FlutterActivity() {
         for (future in activeCopyFutures.values) {
             future.cancel(true)
         }
-        audioBridge.dispose()
+        val app = application as? MeowoApplication
+        val ownsEngineChannels = app == null || app.isCurrentActivityOwner(engineOwnerToken)
+        if (ownsEngineChannels) {
+            audioBridge.dispose()
+        } else {
+            audioBridge.dispose(clearChannel = false)
+        }
         activeCopyFutures.clear()
         cancelledCopyUris.clear()
         // Detach this Activity from the process-wide FlutterEngine MethodChannel
-        // and hand off orphan SAF cleanup to MeowoApplication so this Activity
-        // is never leaked and post-destroy deleteDocument calls succeed.
+        // and hand off orphan SAF cleanup to MeowoApplication only if a newer
+        // MainActivity has not already rebound the shared engine channels.
         val channel = filesChannel
         filesChannel = null
-        if (channel != null) {
-            (application as? MeowoApplication)?.installDetachedFilesChannelHandler(channel)
+        if (channel != null && ownsEngineChannels) {
+            app?.installDetachedFilesChannelHandler(channel)
                 ?: channel.setMethodCallHandler(null)
         }
         ioExecutor.shutdownNow()
@@ -693,37 +701,75 @@ class MainActivity : FlutterActivity() {
             result.error("invalid_argument", "Missing image path.", null)
             return
         }
+        if (isDestroyed || isFinishing) {
+            result.error("activity_destroyed", "Activity is no longer available.", null)
+            return
+        }
         val source = File(path)
         if (!source.isFile) {
             result.error("file_not_found", "Screenshot file not found.", null)
             return
         }
+        val canonicalSource = try {
+            source.canonicalFile
+        } catch (error: Exception) {
+            result.error("clipboard_failed", error.message ?: "Invalid image path.", null)
+            return
+        }
+        if (!isAppPrivate(canonicalSource)) {
+            result.error("invalid_argument", "Image path must be inside app storage.", null)
+            return
+        }
+        pendingAsyncResults.add(result)
         try {
-            val clipDir = File(File(cacheDir, OPEN_DIR_NAME), "clipboard")
-            if (!clipDir.exists() && !clipDir.mkdirs()) {
-                result.error("io_failed", "Unable to prepare clipboard cache.", null)
-                return
-            }
-            // Rotate filename slightly so Android/IM apps never serve stale cached URI content.
-            clipDir.listFiles()?.forEach { existing ->
-                if (existing.isFile && existing.name.startsWith("clip-")) {
-                    existing.delete()
+            ioExecutor.execute {
+                try {
+                    val clipDir = File(File(cacheDir, OPEN_DIR_NAME), "clipboard")
+                    if (!clipDir.exists() && !clipDir.mkdirs()) {
+                        mainHandler.post {
+                            if (pendingAsyncResults.remove(result)) {
+                                result.error("io_failed", "Unable to prepare clipboard cache.", null)
+                            }
+                        }
+                        return@execute
+                    }
+                    // Rotate filename with UUID so Android/IM apps never serve stale cached URI content.
+                    clipDir.listFiles()?.forEach { existing ->
+                        if (existing.isFile && existing.name.startsWith("clip-")) {
+                            existing.delete()
+                        }
+                    }
+                    val staged = File(clipDir, "clip-${UUID.randomUUID()}.png")
+                    canonicalSource.copyTo(staged, overwrite = true)
+                    mainHandler.post {
+                        if (!pendingAsyncResults.remove(result)) return@post
+                        try {
+                            val uri = FileProvider.getUriForFile(
+                                this,
+                                "$packageName.fileprovider",
+                                staged,
+                            )
+                            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(
+                                ClipData.newUri(contentResolver, "Meowo Screenshot", uri),
+                            )
+                            result.success(true)
+                        } catch (error: Exception) {
+                            result.error("clipboard_failed", error.message ?: "Unable to copy image.", null)
+                        }
+                    }
+                } catch (error: Exception) {
+                    mainHandler.post {
+                        if (pendingAsyncResults.remove(result)) {
+                            result.error("clipboard_failed", error.message ?: "Unable to copy image.", null)
+                        }
+                    }
                 }
             }
-            val staged = File(clipDir, "clip-${System.currentTimeMillis()}.png")
-            source.copyTo(staged, overwrite = true)
-            val uri = FileProvider.getUriForFile(
-                this,
-                "$packageName.fileprovider",
-                staged,
-            )
-            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(
-                ClipData.newUri(contentResolver, "Meowo Screenshot", uri),
-            )
-            result.success(true)
         } catch (error: Exception) {
-            result.error("clipboard_failed", error.message ?: "Unable to copy image.", null)
+            if (pendingAsyncResults.remove(result)) {
+                result.error("clipboard_failed", error.message ?: "Unable to copy image.", null)
+            }
         }
     }
 

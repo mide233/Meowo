@@ -555,7 +555,7 @@ void ZipReader::open(const fs::path& path) {
   // Check ZIP64 EOCD Locator immediately preceding EOCD.
   if (eocd_pos >= 20 && get_le32(&tail[eocd_pos - 20]) == kSigZip64Locator) {
     const uint64_t z64_eocd_off = get_le64(&tail[eocd_pos - 20 + 8]);
-    if (z64_eocd_off + 56 > file_size) {
+    if (file_size < 56 || z64_eocd_off > file_size - 56) {
       throw CoreError("invalid_document_format", "Corrupt ZIP64 EOCD offset");
     }
     uint8_t z64[56];

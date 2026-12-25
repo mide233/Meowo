@@ -23,11 +23,21 @@ class MeowoApplication : Application() {
     private var cachedFlutterEngine: FlutterEngine? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val pickedCleanupRunning = AtomicBoolean(false)
+    @Volatile
+    private var activeActivityOwnerToken: Long = 0L
+
+    @Synchronized
+    fun claimActivityOwner(): Long {
+        activeActivityOwnerToken += 1L
+        return activeActivityOwnerToken
+    }
+
+    fun isCurrentActivityOwner(token: Long): Boolean = activeActivityOwnerToken == token
 
     /// Process-scoped background executor for SAF/temp cleanup that must
     /// survive Activity destruction (e.g. deleting an orphan SAF export URI
     /// after MainActivity.onDestroy).
-    val backgroundCleanupExecutor: ExecutorService = Executors.newCachedThreadPool()
+    val backgroundCleanupExecutor: ExecutorService = Executors.newFixedThreadPool(2)
 
     @Synchronized
     fun getOrCreateFlutterEngine(): FlutterEngine {
@@ -102,9 +112,12 @@ class MeowoApplication : Application() {
                     if (!pickedRoot.isDirectory) return@execute
                     val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
                     val entries = pickedRoot.listFiles() ?: return@execute
+                    var scanned = 0
                     var deleted = 0
                     for (entry in entries) {
-                        if (deleted >= 32) break
+                        if (scanned >= 128 || deleted >= 32) break
+                        scanned++
+                        if (java.nio.file.Files.isSymbolicLink(entry.toPath())) continue
                         if (!entry.isDirectory || !entry.name.startsWith("meowo-picked-")) continue
                         if (entry.lastModified() in 1L..cutoff) {
                             if (entry.deleteRecursively()) deleted++

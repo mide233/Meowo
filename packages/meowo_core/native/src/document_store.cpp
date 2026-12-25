@@ -219,9 +219,8 @@ std::string serialize_stroke_metadata_without_points(const json& data) {
     if (it.key() == "points") continue;
     if (!first) out.push_back(',');
     first = false;
-    out.push_back('"');
-    out.append(it.key());
-    out.append("\":");
+    out.append(json(it.key()).dump());
+    out.push_back(':');
     const json& val = it.value();
     if (val.is_string()) {
       out.append(val.dump());
@@ -1173,6 +1172,15 @@ json load_document_meta_in_db(Database& db, const std::string& document_id) {
         stmt.is_null(8) ? std::string() : stmt.column_text(8);
     const std::string source_name =
         stmt.is_null(9) ? std::string() : stmt.column_text(9);
+    int source_page_count = stmt.column_int(13);
+    if (kind == "book") {
+      Statement sc(
+          db,
+          "SELECT COUNT(*) FROM pages "
+          "WHERE document_id = ? AND deleted_at IS NULL AND is_note_page = 0;");
+      sc.bind_text_static(1, document_id);
+      if (sc.step_row()) source_page_count = sc.column_int(0);
+    }
     json book{
         {"format", fmt},
         {"mime", fmt == "epub" ? "application/epub+zip" : "application/pdf"},
@@ -1181,7 +1189,7 @@ json load_document_meta_in_db(Database& db, const std::string& document_id) {
         {"title", stmt.column_text(11)},
         {"author", stmt.column_text(10)},
         {"encrypted", stmt.column_int(12) != 0},
-        {"pageCount", stmt.column_int(13)},
+        {"pageCount", source_page_count},
         {"vector", "rgba"},
     };
     meta["book"] = std::move(book);
@@ -2027,6 +2035,10 @@ SaveDocumentResult save_document_in_db(
         if (had_active_prev) {
           if (prev_lid != layer_id) {
             touched_layers.insert(prev_lid);
+            auto prev_it = layer_cache.find(prev_lid);
+            if (prev_it != layer_cache.end()) {
+              prev_it->second.pure_append_or_inplace = false;
+            }
             linfo.pure_append_or_inplace = false;
           } else if (prev_idx != index) {
             linfo.pure_append_or_inplace = false;

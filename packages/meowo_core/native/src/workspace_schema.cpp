@@ -342,6 +342,15 @@ CREATE VIRTUAL TABLE search_fts USING fts5(
   tokenize = 'trigram'
 );
 
+CREATE TABLE IF NOT EXISTS search_fts_map (
+  entity_kind TEXT NOT NULL,
+  entity_id   TEXT NOT NULL,
+  document_id TEXT,
+  fts_rowid   INTEGER NOT NULL,
+  PRIMARY KEY (entity_kind, entity_id)
+);
+CREATE INDEX IF NOT EXISTS search_fts_map_doc_idx ON search_fts_map(document_id);
+
 CREATE TABLE wikilinks (
   source_kind       TEXT NOT NULL CHECK(source_kind IN ('element_text','memo','epub_ann','outline_page')),
   source_id         TEXT NOT NULL,
@@ -791,6 +800,24 @@ void ensure_workspace_vnext_additive_columns(Database& db) {
   db.exec(
       "CREATE INDEX IF NOT EXISTS memos_created_desc_idx "
       "ON memos(deleted_at, created_at DESC, id DESC);");
+  if (!table_exists(db, "search_fts_map")) {
+    db.exec(R"SQL(
+CREATE TABLE IF NOT EXISTS search_fts_map (
+  entity_kind TEXT NOT NULL,
+  entity_id   TEXT NOT NULL,
+  document_id TEXT,
+  fts_rowid   INTEGER NOT NULL,
+  PRIMARY KEY (entity_kind, entity_id)
+);
+CREATE INDEX IF NOT EXISTS search_fts_map_doc_idx ON search_fts_map(document_id);
+)SQL");
+    if (table_exists(db, "search_fts")) {
+      db.exec(
+          "INSERT OR IGNORE INTO search_fts_map("
+          "entity_kind, entity_id, document_id, fts_rowid) "
+          "SELECT entity_kind, entity_id, document_id, rowid FROM search_fts;");
+    }
+  }
   if (table_exists(db, "outline_pages")) {
     db.exec(
         "CREATE INDEX IF NOT EXISTS outline_pages_doc_parent_idx "
@@ -842,6 +869,21 @@ SyncMetaState load_sync_meta(Database& db, bool read_only) {
 }
 
 SyncStamp next_sync_stamp(Database& db, SyncMetaState& state, int64_t ts_ms) {
+  // Always synchronize against local_meta inside the active BEGIN IMMEDIATE
+  // transaction so multiple persistent worker handles never regress seq/HLC.
+  if (auto seq_str = get_local_meta(db, "next_local_seq")) {
+    try {
+      const int64_t db_seq = std::max<int64_t>(1, std::stoll(*seq_str));
+      state.next_local_seq = std::max(state.next_local_seq, db_seq);
+    } catch (...) {
+    }
+  }
+  if (auto last = get_local_meta(db, "hlc_last"); last && !last->empty()) {
+    try {
+      state.hlc.receive(*last, ts_ms);
+    } catch (...) {
+    }
+  }
   SyncStamp stamp;
   stamp.hlc = state.hlc.tick(ts_ms);
   stamp.local_seq = state.next_local_seq++;
@@ -850,8 +892,68 @@ SyncStamp next_sync_stamp(Database& db, SyncMetaState& state, int64_t ts_ms) {
   return stamp;
 }
 
+namespace {
+
+void insert_fts_row_direct(Database& db, std::string_view entity_kind,
+                           std::string_view entity_id,
+                           std::optional<std::string_view> document_id,
+                           std::optional<int> page_index,
+                           std::string_view content,
+                           bool has_map) {
+  if (content.empty()) return;
+  Statement ins(
+      db,
+      "INSERT INTO search_fts(entity_kind, entity_id, document_id, page_index, "
+      "content) VALUES(?, ?, ?, ?, ?);");
+  ins.bind_text_static(1, entity_kind);
+  ins.bind_text_static(2, entity_id);
+  if (document_id) ins.bind_text_static(3, *document_id);
+  else ins.bind_null(3);
+  if (page_index) ins.bind_int(4, *page_index);
+  else ins.bind_null(4);
+  ins.bind_text_static(5, content);
+  ins.step_done();
+  if (has_map) {
+    const int64_t rid = sqlite3_last_insert_rowid(db.get());
+    Statement map_ins(
+        db,
+        "INSERT INTO search_fts_map(entity_kind, entity_id, document_id, fts_rowid) "
+        "VALUES(?, ?, ?, ?) "
+        "ON CONFLICT(entity_kind, entity_id) DO UPDATE SET "
+        "document_id=excluded.document_id, fts_rowid=excluded.fts_rowid;");
+    map_ins.bind_text_static(1, entity_kind);
+    map_ins.bind_text_static(2, entity_id);
+    if (document_id) map_ins.bind_text_static(3, *document_id);
+    else map_ins.bind_null(3);
+    map_ins.bind_int64(4, rid);
+    map_ins.step_done();
+  }
+}
+
+}  // namespace
+
 void delete_fts_row(Database& db, std::string_view entity_kind,
                     std::string_view entity_id) {
+  if (table_exists(db, "search_fts_map")) {
+    Statement sel(db,
+                  "SELECT fts_rowid FROM search_fts_map "
+                  "WHERE entity_kind = ? AND entity_id = ? LIMIT 1;");
+    sel.bind_text_static(1, entity_kind);
+    sel.bind_text_static(2, entity_id);
+    if (sel.step_row()) {
+      const int64_t rid = sel.column_int64(0);
+      Statement del_fts(db, "DELETE FROM search_fts WHERE rowid = ?;");
+      del_fts.bind_int64(1, rid);
+      del_fts.step_done();
+      Statement del_map(db,
+                        "DELETE FROM search_fts_map "
+                        "WHERE entity_kind = ? AND entity_id = ?;");
+      del_map.bind_text_static(1, entity_kind);
+      del_map.bind_text_static(2, entity_id);
+      del_map.step_done();
+    }
+    return;
+  }
   Statement del(db,
                 "DELETE FROM search_fts WHERE entity_kind = ? AND entity_id = ?;");
   del.bind_text_static(1, entity_kind);
@@ -866,21 +968,34 @@ void upsert_fts_row(Database& db, std::string_view entity_kind,
                     std::string_view content) {
   delete_fts_row(db, entity_kind, entity_id);
   if (content.empty()) return;
-  Statement ins(
-      db,
-      "INSERT INTO search_fts(entity_kind, entity_id, document_id, page_index, "
-      "content) VALUES(?, ?, ?, ?, ?);");
-  ins.bind_text_static(1, entity_kind);
-  ins.bind_text_static(2, entity_id);
-  if (document_id) ins.bind_text_static(3, *document_id);
-  else ins.bind_null(3);
-  if (page_index) ins.bind_int(4, *page_index);
-  else ins.bind_null(4);
-  ins.bind_text_static(5, content);
-  ins.step_done();
+  insert_fts_row_direct(db, entity_kind, entity_id, document_id, page_index,
+                        content, table_exists(db, "search_fts_map"));
 }
 
 void delete_fts_for_document(Database& db, std::string_view document_id) {
+  if (table_exists(db, "search_fts_map")) {
+    std::vector<int64_t> rowids;
+    {
+      Statement sel(
+          db,
+          "SELECT fts_rowid FROM search_fts_map WHERE document_id = ?;");
+      sel.bind_text_static(1, document_id);
+      while (sel.step_row()) rowids.push_back(sel.column_int64(0));
+    }
+    if (!rowids.empty()) {
+      Statement del_fts(db, "DELETE FROM search_fts WHERE rowid = ?;");
+      for (int64_t rid : rowids) {
+        del_fts.reset();
+        del_fts.bind_int64(1, rid);
+        del_fts.step_done();
+      }
+      Statement del_map(db,
+                        "DELETE FROM search_fts_map WHERE document_id = ?;");
+      del_map.bind_text_static(1, document_id);
+      del_map.step_done();
+    }
+    return;
+  }
   Statement del(db, "DELETE FROM search_fts WHERE document_id = ?;");
   del.bind_text_static(1, document_id);
   del.step_done();
@@ -1172,6 +1287,9 @@ void recreate_search_index(Database& db) {
 
 void rebuild_all_derived_indexes(Database& db) {
   db.exec("DELETE FROM search_fts;");
+  if (table_exists(db, "search_fts_map")) {
+    db.exec("DELETE FROM search_fts_map;");
+  }
   db.exec("DELETE FROM wikilinks;");
   db.exec("DELETE FROM embedded_tasks;");
   rebuild_all_memo_tags(db);

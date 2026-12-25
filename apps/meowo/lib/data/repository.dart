@@ -634,7 +634,7 @@ class MeowoRepository {
   void deleteDocument(String id) => _call('delete_document', {'id': id});
   void restoreDocument(String id) => _call('restore_document', {'id': id});
   void purgeDocument(String id) {
-    unawaited(_renderWorker?.evictBookSession(id));
+    unawaited(evictBookSession(id));
     _call('purge_document', {'id': id});
   }
 
@@ -644,17 +644,17 @@ class MeowoRepository {
       'action': action,
       'folderId': ?folderId,
     });
-    return readInt(result['updated']);
+    return readInt(result['affected'] ?? result['updated']);
   }
 
   List<String> bulkPurgeDocuments(Iterable<String> ids) {
-    unawaited(_renderWorker?.evictBookSession());
+    unawaited(evictBookSession());
     final result = _call('bulk_purge_documents', {'ids': ids.toList()});
     return [for (final raw in asList(result['ids'])) readString(raw)];
   }
 
   List<String> emptyTrash() {
-    unawaited(_renderWorker?.evictBookSession());
+    unawaited(evictBookSession());
     final result = _call('empty_trash');
     return [for (final raw in asList(result['ids'])) readString(raw)];
   }
@@ -987,22 +987,30 @@ class MeowoRepository {
     );
   }
 
-  /// Evicts cached MuPDF sessions on the persistent render worker.
+  /// Evicts cached MuPDF sessions on all spawned workers.
   Future<void> evictBookSession([String? documentId]) async {
-    await _renderWorker?.evictBookSession(documentId);
+    final args = <String, dynamic>{
+      if (documentId != null && documentId.isNotEmpty) 'documentId': documentId,
+    };
+    await Future.wait([
+      if (_renderWorker != null) _renderWorker!.evictBookSession(documentId),
+      if (_dbWorker != null)
+        _dbWorker!.invoke('evict_book_session', args).catchError((_) => <String, dynamic>{}),
+      if (_bgDbWorker != null)
+        _bgDbWorker!.invoke('evict_book_session', args).catchError((_) => <String, dynamic>{}),
+    ]);
   }
 
-  /// Unlocks an encrypted PDF in both the persistent render worker and DB
-  /// worker sessions (password lives in RAM only).
+  /// Unlocks an encrypted PDF in the render, DB, and background export workers
+  /// (password lives in RAM only).
   Future<void> unlockBookSession(String documentId, String password) async {
-    await _ensureRenderWorker().invoke('unlock_book_session', {
+    final args = <String, dynamic>{
       'documentId': documentId,
       'password': password,
-    });
-    await _worker('unlock_book_session', {
-      'documentId': documentId,
-      'password': password,
-    });
+    };
+    await _ensureRenderWorker().invoke('unlock_book_session', args);
+    await _worker('unlock_book_session', args);
+    await _ensureBgDbWorker().invoke('unlock_book_session', args);
   }
 
   /// Advances incremental background full-text indexing for a book.
@@ -1194,6 +1202,20 @@ class MeowoRepository {
     );
   }
 
+  /// Atomically publishes [tempPath] to [targetPath] via the core's safe
+  /// `publish_temp_file` helper (rejects symlinks/dirs/special files).
+  void publishTempFile(
+    String tempPath,
+    String targetPath, {
+    bool overwrite = false,
+  }) {
+    _call('publish_temp_file', {
+      'tempPath': tempPath,
+      'targetPath': targetPath,
+      'overwrite': overwrite,
+    });
+  }
+
   Future<PdfExportResult> exportPdf({
     required String documentId,
     required String targetPath,
@@ -1205,6 +1227,7 @@ class MeowoRepository {
     bool preserveTextLayer = true,
     StudyTapeExportMode studyTapeMode = StudyTapeExportMode.covered,
     Map<String, dynamic>? region,
+    Map<String, Map<String, dynamic>>? regionsByPage,
   }) async {
     final result = await _worker('export_pdf', {
       'documentId': documentId,
@@ -1217,6 +1240,7 @@ class MeowoRepository {
       'preserveTextLayer': preserveTextLayer,
       'studyTapeMode': studyTapeMode.wire,
       'region': ?region,
+      'regionsByPage': ?regionsByPage,
     });
     return PdfExportResult.fromJson(result);
   }

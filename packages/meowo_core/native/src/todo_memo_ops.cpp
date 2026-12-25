@@ -1866,13 +1866,13 @@ json Workspace::update_memo(const json& request) {
   };
   if (request.contains("basicAssets") && !request["basicAssets"].is_null()) {
     const auto assets = parse_memo_assets(request["basicAssets"], "basicAssets");
-    if (!assets.empty()) collect_slot_blobs("basic");
+    collect_slot_blobs("basic");
     write_memo_attachments_tx(*db_, id, "basic", assets);
   }
   if (request.contains("detailAssets") && !request["detailAssets"].is_null()) {
     const auto assets =
         parse_memo_assets(request["detailAssets"], "detailAssets");
-    if (!assets.empty()) collect_slot_blobs("detail");
+    collect_slot_blobs("detail");
     write_memo_attachments_tx(*db_, id, "detail", assets);
   }
   sync_memo_tags_tx(*db_, id, basic_md, detail_md);

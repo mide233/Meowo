@@ -107,6 +107,36 @@ void main() {
     expect(workspace2.importing, isFalse);
     expect(workspace2.importKind, isNull);
   });
+
+  test('bulkDocumentAction returns affected count and publishTempFile publishes atomically', () async {
+    final harness = await createHarness();
+    addTearDown(harness.dispose);
+    final repo = harness.repository;
+    final d1 = repo.createDocument(title: 'Bulk 1', kind: DocumentKind.paged);
+    final d2 = repo.createDocument(title: 'Bulk 2', kind: DocumentKind.paged);
+    final affected = repo.bulkDocumentAction(
+      [d1.document.id, d2.document.id],
+      'trash',
+    );
+    expect(affected, 2);
+
+    final extDir = await Directory.systemTemp.createTemp('meowo_pub_test_');
+    addTearDown(() async {
+      if (await extDir.exists()) await extDir.delete(recursive: true);
+    });
+    final tmp = File('${extDir.path}/src.tmp');
+    final dst = File('${extDir.path}/dst.png');
+    await tmp.writeAsString('v1', flush: true);
+    repo.publishTempFile(tmp.path, dst.path, overwrite: false);
+    expect(await dst.readAsString(), 'v1');
+    await tmp.writeAsString('v2', flush: true);
+    expect(
+      () => repo.publishTempFile(tmp.path, dst.path, overwrite: false),
+      throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'target_exists')),
+    );
+    repo.publishTempFile(tmp.path, dst.path, overwrite: true);
+    expect(await dst.readAsString(), 'v2');
+  });
 }
 
 class _Second {

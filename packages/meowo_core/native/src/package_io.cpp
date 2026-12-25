@@ -1252,12 +1252,18 @@ json import_document_package(
 
   // Schedule background full-text indexing if imported book is unencrypted.
   if (kind == "book") {
+    int source_page_count = 0;
+    for (const auto& p : pages) {
+      if (p.is_object() && !p.value("isNotePage", false)) {
+        ++source_page_count;
+      }
+    }
     Statement job(
         db,
         "INSERT INTO book_index_jobs(document_id, total_pages, indexed_pages, "
         "status, updated_at) VALUES(?, ?, 0, ?, ?);");
     job.bind_text_static(1, new_doc_id);
-    job.bind_int(2, static_cast<int>(pages.size()));
+    job.bind_int(2, source_page_count);
     job.bind_text_static(3, encrypted ? "skipped_encrypted" : "pending");
     job.bind_int64(4, now);
     job.step_done();

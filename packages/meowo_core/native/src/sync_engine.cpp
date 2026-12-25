@@ -2150,10 +2150,11 @@ json Workspace::sync_apply_delta(const json& request) {
 }
 
 json Workspace::sync_status() {
+  const SyncMetaState live_sync = load_sync_meta(*db_, true);
   return json{
-      {"deviceId", sync_.device_id},
-      {"hlc", sync_.hlc.last_hlc()},
-      {"localSeq", sync_.next_local_seq - 1},
+      {"deviceId", live_sync.device_id},
+      {"hlc", live_sync.hlc.last_hlc()},
+      {"localSeq", live_sync.next_local_seq - 1},
   };
 }
 

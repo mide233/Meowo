@@ -194,6 +194,7 @@ class Workspace {
   json import_outline_markdown_tree(const json& request);
 
   // Workspace maintenance & vault backup ops (workspace.cpp).
+  json publish_temp_file_op(const json& request);
   json get_workspace_health();
   json optimize_workspace();
   json export_workspace_backup(const json& request);

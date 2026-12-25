@@ -689,11 +689,86 @@ void BlobStore::remove_deferred_unlinks(
   deferred_unlinks.clear();
 }
 
-void BlobStore::cleanup_tmp_dir() const {
+StagedBlob BlobStore::stage_file_to_temp(const fs::path& source,
+                                          const std::string& kind) const {
+  if (!is_valid_kind(kind)) {
+    throw CoreError("bad_request", "Unknown blob kind: " + kind);
+  }
+  const int64_t limit = max_bytes_for_kind(kind);
+
+  std::string err;
+  int64_t expected_size = 0;
+  if (!regular_file_size(source, expected_size, err)) {
+    throw CoreError("file_not_found", err);
+  }
+  if (expected_size > limit) {
+    throw CoreError("asset_too_large",
+                    "File exceeds maximum allowed blob size");
+  }
+
+  ensure_directory(tmp_dir(), "storage_failed");
+  const fs::path temp_path = tmp_dir() / ("blob-" + new_uuidv7() + ".part");
+  TempPath guard(temp_path);
+
+  std::ifstream in(source, std::ios::binary);
+  if (!in) {
+    throw CoreError("file_not_found",
+                    "Unable to open source file: " + source.string());
+  }
+
+  ExclusiveFile out;
+  if (!out.open_exclusive(temp_path, true, err)) {
+    throw CoreError("storage_failed", "Unable to stage blob file: " + err);
+  }
+
+  Sha256 hasher;
+  std::vector<char> buffer(kAssetCopyChunkBytes);
+  int64_t copied = 0;
+  while (in) {
+    in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+    const std::streamsize got = in.gcount();
+    if (got > 0) {
+      copied += static_cast<int64_t>(got);
+      if (copied > limit) {
+        out.close_quietly();
+        throw CoreError("asset_too_large",
+                        "File grew beyond maximum allowed blob size");
+      }
+      hasher.update(buffer.data(), static_cast<size_t>(got));
+      if (!out.write_all(buffer.data(), static_cast<size_t>(got), err)) {
+        out.close_quietly();
+        throw CoreError("storage_failed", "Unable to write staged blob: " + err);
+      }
+    }
+  }
+  if (in.bad()) {
+    out.close_quietly();
+    throw CoreError("storage_failed", "I/O error reading source file");
+  }
+  if (!out.sync_and_close(err)) {
+    throw CoreError("storage_failed", "Unable to sync staged blob: " + err);
+  }
+
+  StagedBlob staged{temp_path, hasher.final_hex(), copied};
+  guard.release();
+  return staged;
+}
+
+void BlobStore::cleanup_tmp_dir(int64_t min_age_ms) const {
   std::error_code ec;
   if (!fs::exists(tmp_dir(), ec)) return;
+  const auto now_ft = fs::file_time_type::clock::now();
   for (const auto& entry : fs::directory_iterator(tmp_dir(), ec)) {
     if (ec) break;
+    if (min_age_ms > 0) {
+      std::error_code t_ec;
+      const auto mtime = fs::last_write_time(entry.path(), t_ec);
+      if (t_ec) continue;
+      const auto age_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                              now_ft - mtime)
+                              .count();
+      if (age_ms < min_age_ms) continue;
+    }
     remove_tree_quietly(entry.path());
   }
 }

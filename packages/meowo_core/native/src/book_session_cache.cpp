@@ -435,9 +435,15 @@ struct BookSessionCache::Impl {
     fz_irect bbox = full_bbox;
     const bool is_clipped = (clip_w > 0 && clip_h > 0);
     if (is_clipped) {
-      fz_irect req = fz_make_irect(full_bbox.x0 + clip_x, full_bbox.y0 + clip_y,
-                                   full_bbox.x0 + clip_x + clip_w,
-                                   full_bbox.y0 + clip_y + clip_h);
+      const int64_t x0 = static_cast<int64_t>(full_bbox.x0) + clip_x;
+      const int64_t y0 = static_cast<int64_t>(full_bbox.y0) + clip_y;
+      const int64_t x1 = x0 + clip_w;
+      const int64_t y1 = y0 + clip_h;
+      fz_irect req = fz_make_irect(
+          static_cast<int32_t>(std::clamp<int64_t>(x0, full_bbox.x0, full_bbox.x1)),
+          static_cast<int32_t>(std::clamp<int64_t>(y0, full_bbox.y0, full_bbox.y1)),
+          static_cast<int32_t>(std::clamp<int64_t>(x1, full_bbox.x0, full_bbox.x1)),
+          static_cast<int32_t>(std::clamp<int64_t>(y1, full_bbox.y0, full_bbox.y1)));
       bbox = fz_intersect_irect(full_bbox, req);
     }
 

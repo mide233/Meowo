@@ -226,9 +226,9 @@ TEST(AssetStore, ProtectsReferencedAssetsAcrossElementsAndMemos) {
   EXPECT_CORE_ERROR(core.call({{"op", "delete_asset"}, {"documentId", id}, {"assetId", asset_id}}),
                     "asset_in_use");
 
-  // Detach from memo, then delete_asset succeeds and removes the blob cleanly.
+  // Detaching the last attachment from the memo immediately reclaims the
+  // unreferenced blob cleanly without leaving an orphan behind.
   core.call({{"op", "update_memo"}, {"id", memo_id}, {"basicAssets", json::array()}});
-  core.call({{"op", "delete_asset"}, {"documentId", id}, {"assetId", asset_id}});
   EXPECT_TRUE(core.call({{"op", "list_assets"}, {"documentId", id}})["assets"].empty());
   EXPECT_CORE_ERROR(core.call({{"op", "asset_info"}, {"assetId", asset_id}}),
                     "asset_not_found");

@@ -568,7 +568,11 @@ extension _EditorScreenActions on EditorScreenState {
     );
     try {
       await temp.writeAsBytes(bytes, flush: true);
-      await temp.rename(destination.filePath);
+      controller.repository.publishTempFile(
+        temp.path,
+        destination.filePath,
+        overwrite: destination.exists,
+      );
     } catch (_) {
       try {
         if (await temp.exists()) await temp.delete();

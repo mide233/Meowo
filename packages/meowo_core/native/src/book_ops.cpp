@@ -118,7 +118,7 @@ bool file_looks_like_epub(const fs::path& path) {
     if (tail[loc] == 0x50 && tail[loc + 1] == 0x4B && tail[loc + 2] == 0x06 &&
         tail[loc + 3] == 0x07) {
       const uint64_t z64_off = rd_le64(&tail[loc + 8]);
-      if (z64_off + 56 <= file_size) {
+      if (file_size >= 56 && z64_off <= file_size - 56) {
         unsigned char z64[56] = {};
         in.clear();
         in.seekg(static_cast<std::streamoff>(z64_off), std::ios::beg);
@@ -376,10 +376,17 @@ json Workspace::import_book(const json& request) {
   const json paper = paper_from_request(json::object());
   const json brushes = default_brushes();
 
+  // Stream, hash, and fsync the book blob outside BEGIN IMMEDIATE so large
+  // PDF/EPUB imports never stall concurrent saves.
+  StagedBlob staged = blobs_.stage_file_to_temp(src_path, blob_kind);
+  TempPath staged_guard(staged.temp_path);
+
   Transaction tx(*db_);
   BlobStore::PublishRollback blob_rollback;
-  const BlobRecord blob =
-      blobs_.put_file(*db_, src_path, mime, blob_kind, true, &blob_rollback);
+  const BlobRecord blob = blobs_.adopt_temp_file(
+      *db_, staged.temp_path, staged.sha256, staged.size, mime, blob_kind, true,
+      &blob_rollback);
+  staged_guard.release();
   const SyncStamp stamp = next_sync_stamp(*db_, sync_, now);
 
   {
@@ -822,12 +829,19 @@ json Workspace::get_book_reader_info(const json& request) {
     const json parsed = json::parse(stmt.column_text(5), nullptr, false);
     if (parsed.is_array()) page_labels = parsed;
   }
+  Statement sc(
+      *db_,
+      "SELECT COUNT(*) FROM pages "
+      "WHERE document_id = ? AND deleted_at IS NULL AND is_note_page = 0;");
+  sc.bind_text_static(1, doc_id);
+  const int source_page_count =
+      sc.step_row() ? sc.column_int(0) : stmt.column_int(3);
   return json{
       {"documentId", doc_id},
       {"available", unlocked},
       {"reason", unlocked ? "" : "encrypted_pdf"},
       {"format", fmt},
-      {"pageCount", stmt.column_int(3)},
+      {"pageCount", source_page_count},
       {"encrypted", encrypted},
       {"unlocked", unlocked},
       {"textSelectable", unlocked},
@@ -1579,6 +1593,44 @@ json Workspace::export_pdf(const json& request) {
     export_region = reg;
   }
 
+  std::unordered_map<int, ExportRegion> regions_by_page;
+  if (request.contains("regionsByPage") && !request["regionsByPage"].is_null()) {
+    if (!request["regionsByPage"].is_object()) {
+      throw CoreError("bad_request", "regionsByPage must be an object");
+    }
+    for (auto it = request["regionsByPage"].begin();
+         it != request["regionsByPage"].end(); ++it) {
+      if (!it.value().is_object()) {
+        throw CoreError("bad_request", "regionsByPage entries must be objects");
+      }
+      int p_idx = -1;
+      try {
+        size_t pos = 0;
+        p_idx = std::stoi(it.key(), &pos);
+        if (pos != it.key().size() || p_idx < 0) continue;
+      } catch (...) {
+        continue;
+      }
+      const auto& r = it.value();
+      if (!r.contains("x") || !r["x"].is_number() || !r.contains("y") ||
+          !r["y"].is_number() || !r.contains("width") ||
+          !r["width"].is_number() || !r.contains("height") ||
+          !r["height"].is_number()) {
+        throw CoreError("bad_request",
+                        "regionsByPage entry requires numeric x, y, width, height");
+      }
+      ExportRegion reg{r["x"].get<double>(), r["y"].get<double>(),
+                       r["width"].get<double>(), r["height"].get<double>()};
+      if (!std::isfinite(reg.x) || !std::isfinite(reg.y) ||
+          !std::isfinite(reg.width) || !std::isfinite(reg.height) ||
+          reg.width <= 0.0 || reg.height <= 0.0) {
+        throw CoreError("bad_request",
+                        "regionsByPage dimensions must be positive finite numbers");
+      }
+      regions_by_page[p_idx] = reg;
+    }
+  }
+
   StudyTapeExportMode tape_mode = StudyTapeExportMode::Covered;
   if (auto tm = optional_string_field(request, "studyTapeMode")) {
     if (*tm == "revealed") tape_mode = StudyTapeExportMode::Revealed;
@@ -1649,7 +1701,7 @@ json Workspace::export_pdf(const json& request) {
         *db_,
         "SELECT e.data_json, e.points_blob FROM elements e "
         "JOIN layers l ON l.id = e.layer_id "
-        "WHERE e.page_id = ? AND e.kind = 'stroke' AND e.deleted_at IS NULL "
+        "WHERE l.page_id = ? AND e.page_id = l.page_id AND e.kind = 'stroke' AND e.deleted_at IS NULL "
         "  AND l.deleted_at IS NULL AND l.visible != 0 "
         "ORDER BY l.layer_index, e.element_index, e.id;");
 
@@ -1661,9 +1713,14 @@ json Workspace::export_pdf(const json& request) {
       BookExportPage ep;
       ep.pageNumber = pidx + 1;
       ep.documentPageIndex = pidx;
-      const bool apply_region = (kind == "infinite" && export_region.has_value());
-      ep.width = apply_region ? export_region->width : p_stmt.column_double(2);
-      ep.height = apply_region ? export_region->height : p_stmt.column_double(3);
+      const auto reg_it = regions_by_page.find(pidx);
+      const ExportRegion* page_reg =
+          (reg_it != regions_by_page.end())
+              ? &reg_it->second
+              : (export_region ? &*export_region : nullptr);
+      const bool apply_region = (kind == "infinite" && page_reg != nullptr);
+      ep.width = apply_region ? page_reg->width : p_stmt.column_double(2);
+      ep.height = apply_region ? page_reg->height : p_stmt.column_double(3);
       ep.notePage = (kind != "book") || (p_stmt.column_int(4) != 0);
       ep.sourceIndex = p_stmt.is_null(5) ? -1 : p_stmt.column_int(5);
       ep.overlayBelowInk = ep.notePage;
@@ -1726,16 +1783,16 @@ json Workspace::export_pdf(const json& request) {
           const auto [ptr, len] = e_stmt.column_blob_view(1);
           const json pts = unpack_stroke_points_blob(ptr, len);
           st.points.reserve(pts.size());
-          const double ox = apply_region ? export_region->x : 0.0;
-          const double oy = apply_region ? export_region->y : 0.0;
+          const double ox = apply_region ? page_reg->x : 0.0;
+          const double oy = apply_region ? page_reg->y : 0.0;
           for (const auto& pt : pts) {
             st.points.push_back(ExportStrokePoint{
                 pt[0].get<double>() - ox, pt[1].get<double>() - oy,
                 pt.size() >= 3 ? pt[2].get<double>() : 1.0});
           }
         } else if (data.contains("points") && data["points"].is_array()) {
-          const double ox = apply_region ? export_region->x : 0.0;
-          const double oy = apply_region ? export_region->y : 0.0;
+          const double ox = apply_region ? page_reg->x : 0.0;
+          const double oy = apply_region ? page_reg->y : 0.0;
           for (const auto& pt : data["points"]) {
             if (pt.is_array() && pt.size() >= 2) {
               st.points.push_back(ExportStrokePoint{

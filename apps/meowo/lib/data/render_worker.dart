@@ -92,6 +92,7 @@ class NativeRenderWorker {
     ReceivePort? errorPort;
     ReceivePort? exitPort;
     var spawned = false;
+    Future<dynamic>? readyFuture;
     try {
       readyPort = ReceivePort();
       responsePort = ReceivePort();
@@ -135,8 +136,9 @@ class NativeRenderWorker {
         onExit: exitPort.sendPort,
       );
       spawned = true;
+      readyFuture = readyPort.first;
       final handshake = await Future.any<dynamic>([
-        readyPort.first,
+        readyFuture,
         abort.future.then<dynamic>((error) => throw error),
       ]).timeout(_handshakeTimeout);
       readyPort.close();
@@ -174,6 +176,7 @@ class NativeRenderWorker {
       if (spawned && readyPort != null) {
         _retireOrphanedStartup(
           readyPort: readyPort,
+          readyFuture: readyFuture,
           responsePort: responsePort,
           errorPort: errorPort,
           exitPort: exitPort,
@@ -197,6 +200,7 @@ class NativeRenderWorker {
 
   void _retireOrphanedStartup({
     required ReceivePort readyPort,
+    required Future<dynamic>? readyFuture,
     required ReceivePort? responsePort,
     required ReceivePort? errorPort,
     required ReceivePort? exitPort,
@@ -204,9 +208,8 @@ class NativeRenderWorker {
     late final Future<void> cleanup;
     cleanup = () async {
       try {
-        final dynamic handshake = await readyPort.first.timeout(
-          _handshakeTimeout,
-        );
+        final dynamic handshake = await (readyFuture ?? readyPort.first)
+            .timeout(_handshakeTimeout);
         if (handshake is Map && handshake['port'] is SendPort) {
           final ackPort = ReceivePort();
           try {

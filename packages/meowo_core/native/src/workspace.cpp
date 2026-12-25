@@ -392,6 +392,7 @@ json Workspace::info() {
   const int64_t schema_ver = pragma_int(*db_, "user_version");
   const int64_t effective_ver =
       (schema_ver > 0) ? schema_ver : kWorkspaceSchemaVNext;
+  const SyncMetaState live_sync = load_sync_meta(*db_, true);
   return json{
       {"root", root_.string()},
       {"version", kCoreVersion},
@@ -399,8 +400,8 @@ json Workspace::info() {
       {"documentSchema", effective_ver},
       {"readOnly", read_only_},
       {"documentCount", count.column_int64(0)},
-      {"deviceId", sync_.device_id},
-      {"localSeq", sync_.next_local_seq - 1},
+      {"deviceId", live_sync.device_id},
+      {"localSeq", live_sync.next_local_seq - 1},
   };
 }
 
@@ -719,6 +720,7 @@ json Workspace::invoke(const json& request) {
     return import_outline_markdown_tree(request);
   if (op == "get_workspace_health") return get_workspace_health();
   if (op == "optimize_workspace") return optimize_workspace();
+  if (op == "publish_temp_file") return publish_temp_file_op(request);
   if (op == "export_workspace_backup") return export_workspace_backup(request);
   if (op == "inspect_workspace_backup") return inspect_workspace_backup(request);
   if (op == "restore_workspace_backup") return restore_workspace_backup(request);
@@ -2168,18 +2170,36 @@ json Workspace::list_settings(const json& request) {
     }
   } else {
     std::string upper = prefix;
-    upper.back() = static_cast<char>(static_cast<unsigned char>(upper.back()) + 1);
-    Statement stmt(
-        *db_,
-        "SELECT key, value FROM settings WHERE key >= ? AND key < ? "
-        "ORDER BY key ASC LIMIT ? OFFSET ?;");
-    stmt.bind_text_static(1, prefix);
-    stmt.bind_text_static(2, upper);
-    stmt.bind_int64(3, limit + 1);
-    stmt.bind_int64(4, offset);
-    while (stmt.step_row()) {
-      items.push_back(
-          json{{"key", stmt.column_text(0)}, {"value", stmt.column_text(1)}});
+    while (!upper.empty() && static_cast<unsigned char>(upper.back()) == 0xFF) {
+      upper.pop_back();
+    }
+    if (!upper.empty()) {
+      upper.back() =
+          static_cast<char>(static_cast<unsigned char>(upper.back()) + 1);
+      Statement stmt(
+          *db_,
+          "SELECT key, value FROM settings WHERE key >= ? AND key < ? "
+          "ORDER BY key ASC LIMIT ? OFFSET ?;");
+      stmt.bind_text_static(1, prefix);
+      stmt.bind_text_static(2, upper);
+      stmt.bind_int64(3, limit + 1);
+      stmt.bind_int64(4, offset);
+      while (stmt.step_row()) {
+        items.push_back(
+            json{{"key", stmt.column_text(0)}, {"value", stmt.column_text(1)}});
+      }
+    } else {
+      Statement stmt(
+          *db_,
+          "SELECT key, value FROM settings WHERE key >= ? "
+          "ORDER BY key ASC LIMIT ? OFFSET ?;");
+      stmt.bind_text_static(1, prefix);
+      stmt.bind_int64(2, limit + 1);
+      stmt.bind_int64(3, offset);
+      while (stmt.step_row()) {
+        items.push_back(
+            json{{"key", stmt.column_text(0)}, {"value", stmt.column_text(1)}});
+      }
     }
   }
   bool has_more = false;
@@ -2670,11 +2690,15 @@ json Workspace::add_asset_file(const json& request) {
   if (kind.empty() || !BlobStore::is_valid_kind(kind)) {
     kind = BlobStore::infer_kind(mime, name);
   }
+  StagedBlob staged = blobs_.stage_file_to_temp(fs::path(source), kind);
+  TempPath staged_guard(staged.temp_path);
+
   Transaction tx(*db_);
   BlobStore::PublishRollback blob_rollback;
-  const BlobRecord rec =
-      blobs_.put_file(*db_, fs::path(source), mime, kind, false,
-                      &blob_rollback);
+  const BlobRecord rec = blobs_.adopt_temp_file(
+      *db_, staged.temp_path, staged.sha256, staged.size, mime, kind, false,
+      &blob_rollback);
+  staged_guard.release();
   tx.commit();
   blob_rollback.disarm();
   return json{
@@ -3081,6 +3105,30 @@ json Workspace::get_workspace_health() {
   };
 }
 
+json Workspace::publish_temp_file_op(const json& request) {
+  require_writable();
+  const std::string source = require_path_field(request, "tempPath");
+  const std::string target = require_path_field(request, "targetPath");
+  const bool overwrite = optional_bool_field(request, "overwrite", false);
+  const fs::path src_path(source);
+  const fs::path dst_path(target);
+  if (path_is_workspace_internal(dst_path, root_)) {
+    throw CoreError("invalid_path",
+                    "Target path must not be inside workspace storage");
+  }
+  std::string err;
+  const PublishStatus status =
+      publish_temp_file(src_path, dst_path, overwrite, err);
+  if (status == PublishStatus::kExists) {
+    throw CoreError("target_exists", "Target file already exists");
+  }
+  if (status != PublishStatus::kOk) {
+    throw CoreError("storage_export_failed",
+                    "Unable to publish file: " + err);
+  }
+  return json{{"ok", true}, {"path", target}};
+}
+
 json Workspace::optimize_workspace() {
   require_writable();
   const fs::path wal_path(workspace_path_.string() + "-wal");
@@ -3090,11 +3138,14 @@ json Workspace::optimize_workspace() {
   {
     std::vector<fs::path> deferred_unlinks;
     Transaction tx(*db_);
-    gc = blobs_.gc_orphans(*db_, 0, &deferred_unlinks);
+    // Use a 5-minute grace window so concurrent uploads from other workers
+    // that have not yet been linked into a document/memo are never deleted.
+    gc = blobs_.gc_orphans(*db_, 300000, &deferred_unlinks);
     tx.commit();
     BlobStore::remove_deferred_unlinks(deferred_unlinks);
   }
-  blobs_.cleanup_tmp_dir();
+  // Only remove stale temp files (>1h old) during live optimize.
+  blobs_.cleanup_tmp_dir(3600000);
 
   int checkpoint_busy = 0;
   {
@@ -3267,8 +3318,16 @@ json Workspace::restore_workspace_backup(const json& request) {
   if (book_sessions_) book_sessions_->clear();
   session_passwords_.clear();
   if (db_) {
-    Statement cp(*db_, "PRAGMA wal_checkpoint(TRUNCATE);");
-    while (cp.step_row()) {
+    int cp_busy = 0;
+    {
+      Statement cp(*db_, "PRAGMA wal_checkpoint(TRUNCATE);");
+      if (cp.step_row()) cp_busy = cp.column_int(0);
+    }
+    if (cp_busy != 0) {
+      throw CoreError(
+          "storage_busy",
+          "Workspace database is busy with another connection; close active "
+          "tasks and retry restore");
     }
     db_.reset();
   }

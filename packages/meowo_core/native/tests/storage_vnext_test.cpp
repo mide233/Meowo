@@ -5,6 +5,7 @@
 #include "helpers.h"
 #include "meowo_core.h"
 #include "sync_engine.h"
+#include "workspace.h"
 #include "workspace_schema.h"
 
 #include <gtest/gtest.h>
@@ -1867,4 +1868,135 @@ TEST(StorageVNext, P3RemoteOutlineAttachmentFencesAndPackageValidation) {
       "invalid_document_format");
 
   (void)created_page;
+}
+
+TEST(StorageVNext, Wave4SyncSeqFtsMapOptimizeGracePublishAndStrokeKeys) {
+  TempDir dir;
+  TempDir ext_dir;
+  Core primary(dir.path);
+
+  // 1. Live optimize_workspace retains freshly staged unreferenced blobs inside
+  //    the 5-minute grace window so concurrent uploads are never deleted.
+  const fs::path src_blob = ext_dir.path / "fresh.txt";
+  write_binary_file(src_blob, "fresh unreferenced upload");
+  const json added = primary.call({{"op", "add_asset_file"},
+                                   {"sourcePath", src_blob.string()},
+                                   {"name", "fresh.txt"},
+                                   {"mime", "text/plain"}});
+  const std::string fresh_sha = added["sha256"];
+  const json opt = primary.call({{"op", "optimize_workspace"}});
+  EXPECT_EQ(opt["ok"], true);
+  EXPECT_EQ(primary.call({{"op", "asset_info"}, {"assetId", fresh_sha}})["id"],
+            fresh_sha);
+
+  // 2. publish_temp_file op enforces overwrite=false, succeeds on overwrite=true,
+  //    and rejects workspace-internal target paths.
+  const fs::path tmp_export = ext_dir.path / "export.tmp";
+  const fs::path dst_export = ext_dir.path / "export.png";
+  write_binary_file(tmp_export, "png-v1");
+  primary.call({{"op", "publish_temp_file"},
+                {"tempPath", tmp_export.string()},
+                {"targetPath", dst_export.string()},
+                {"overwrite", false}});
+  write_binary_file(tmp_export, "png-v2");
+  EXPECT_CORE_ERROR(primary.call({{"op", "publish_temp_file"},
+                                  {"tempPath", tmp_export.string()},
+                                  {"targetPath", dst_export.string()},
+                                  {"overwrite", false}}),
+                    "target_exists");
+  primary.call({{"op", "publish_temp_file"},
+                {"tempPath", tmp_export.string()},
+                {"targetPath", dst_export.string()},
+                {"overwrite", true}});
+  write_binary_file(tmp_export, "png-v3");
+  EXPECT_CORE_ERROR(
+      primary.call({{"op", "publish_temp_file"},
+                    {"tempPath", tmp_export.string()},
+                    {"targetPath", (dir.path / "blobs" / "evil.png").string()},
+                    {"overwrite", true}}),
+      "invalid_path");
+
+  // 3. Multi-handle next_local_seq monotonicity: mutations across two writable
+  //    handles (main + non-locking worker) must advance localSeq strictly.
+  const json doc_res = primary.call({{"op", "create_document"},
+                                     {"title", "Wave4Doc"},
+                                     {"kind", "paged"}});
+  const std::string doc_id = doc_res["document"]["id"];
+  const int64_t seq_before = primary.call({{"op", "sync_status"}})["localSeq"];
+  {
+    meowo::Workspace secondary(dir.path, /*take_lock=*/false);
+    secondary.invoke(
+        json{{"op", "create_memo"}, {"basicMarkdown", "from secondary"}});
+    const int64_t seq_after_sec =
+        secondary.invoke(json{{"op", "sync_status"}})["localSeq"];
+    EXPECT_GT(seq_after_sec, seq_before);
+    // Primary reads live local_meta even without restarting.
+    EXPECT_GE(primary.call({{"op", "sync_status"}})["localSeq"].get<int64_t>(),
+              seq_after_sec);
+    EXPECT_GE(
+        primary.call({{"op", "workspace_info"}})["localSeq"].get<int64_t>(),
+        seq_after_sec);
+    primary.call({{"op", "create_memo"}, {"basicMarkdown", "from primary"}});
+    EXPECT_GT(primary.call({{"op", "sync_status"}})["localSeq"].get<int64_t>(),
+              seq_after_sec);
+  }
+
+  // 4. Stroke metadata JSON key escaping (quote / backslash keys) survives
+  //    save_document -> get_page cleanly.
+  const json page0 = primary.call(
+      {{"op", "get_page"}, {"documentId", doc_id}, {"pageIndex", 0}});
+  const std::string layer_id = page0["layers"][0]["id"];
+  primary.call({{"op", "save_document"},
+                {"documentId", doc_id},
+                {"upsertElements",
+                 json::array({{{"id", "esc-stroke"},
+                               {"layerId", layer_id},
+                               {"index", 0},
+                               {"data",
+                                {{"id", "esc-stroke"},
+                                 {"type", "stroke"},
+                                 {"color", "#112233"},
+                                 {"width", 2.0},
+                                 {"opacity", 1.0},
+                                 {"highlighter", false},
+                                 {"weird\"key\\x", "ok"},
+                                 {"points", {{1.0, 2.0, 0.5}}}}}}})}});
+  const json reloaded = primary.call(
+      {{"op", "get_page"}, {"documentId", doc_id}, {"pageIndex", 0}});
+  ASSERT_EQ(reloaded["layers"][0]["elements"].size(), 1u);
+  EXPECT_EQ(reloaded["layers"][0]["elements"][0]["weird\"key\\x"], "ok");
+
+  // 5. search_fts_map keeps FTS5 search accurate across upsert/delete.
+  const json m_res = primary.call(
+      {{"op", "create_memo"}, {"basicMarkdown", "FindableZebraToken"}});
+  const std::string memo_id = m_res["memo"]["id"];
+  EXPECT_GE(primary.call({{"op", "list_memos"},
+                          {"query", "FindableZebraToken"}})["memos"]
+                .size(),
+            1u);
+  primary.call({{"op", "update_memo"},
+                {"id", memo_id},
+                {"basicMarkdown", "UpdatedHippoToken"}});
+  EXPECT_EQ(primary.call({{"op", "list_memos"},
+                          {"query", "FindableZebraToken"}})["memos"]
+                .size(),
+            0u);
+  EXPECT_EQ(primary.call({{"op", "list_memos"},
+                          {"query", "UpdatedHippoToken"}})["memos"]
+                .size(),
+            1u);
+  primary.call({{"op", "delete_memo"}, {"id", memo_id}});
+  EXPECT_EQ(primary.call({{"op", "list_memos"},
+                          {"query", "UpdatedHippoToken"}})["memos"]
+                .size(),
+            0u);
+
+  // 6. Verify search_fts_map table exists and matches active search_fts rows.
+  meowo::Database db =
+      meowo::Database::open_readonly(dir.path / "workspace.sqlite");
+  meowo::Statement fts_cnt(db, "SELECT COUNT(*) FROM search_fts;");
+  ASSERT_TRUE(fts_cnt.step_row());
+  meowo::Statement map_cnt(db, "SELECT COUNT(*) FROM search_fts_map;");
+  ASSERT_TRUE(map_cnt.step_row());
+  EXPECT_EQ(fts_cnt.column_int64(0), map_cnt.column_int64(0));
 }

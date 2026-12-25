@@ -1566,6 +1566,11 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
       pdf_obj* form_ref = nullptr;
       fz_buffer* draw_cmd = nullptr;
       pdf_obj* draw_stream_ref = nullptr;
+      pdf_obj* q_open_ref = nullptr;
+      pdf_obj* q_close_ref = nullptr;
+      pdf_obj* new_arr = nullptr;
+      int out_page_idx = -1;
+      bool page_grafted = false;
       char graft_err[512] = {};
       fz_var(source_page);
       fz_var(ann_res);
@@ -1574,6 +1579,11 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
       fz_var(form_ref);
       fz_var(draw_cmd);
       fz_var(draw_stream_ref);
+      fz_var(q_open_ref);
+      fz_var(q_close_ref);
+      fz_var(new_arr);
+      fz_var(out_page_idx);
+      fz_var(page_grafted);
 
       fz_try(ctx) {
         source_page = fz_load_page(ctx, source_doc, page.sourceIndex);
@@ -1586,8 +1596,9 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
         pdf_page_transform(ctx, src_pdf_page, &crop_box, &page_ctm);
         const fz_matrix inverse = fz_invert_matrix(page_ctm);
 
-        const int out_page_idx = pdf_count_pages(ctx, output);
+        out_page_idx = pdf_count_pages(ctx, output);
         pdf_graft_mapped_page(ctx, graft_map, -1, source_pdf, page.sourceIndex);
+        page_grafted = true;
         pdf_obj* dst_page = pdf_lookup_page_obj(ctx, output, out_page_idx);
         if (!dst_page) fz_throw(ctx, FZ_ERROR_ARGUMENT, "嫁接页面读取失败");
         // Preserve source page /Annots (hyperlinks & visible annotations) when
@@ -1676,16 +1687,16 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
               pdf_dict_get(ctx, dst_page, PDF_NAME(Contents));
           fz_buffer* q_open = fz_new_buffer(ctx, 8);
           fz_append_string(ctx, q_open, "q\n");
-          pdf_obj* q_open_ref = pdf_add_stream(ctx, output, q_open, nullptr, 0);
+          q_open_ref = pdf_add_stream(ctx, output, q_open, nullptr, 0);
           fz_drop_buffer(ctx, q_open);
           fz_buffer* q_close = fz_new_buffer(ctx, 8);
           fz_append_string(ctx, q_close, "\nQ\n");
-          pdf_obj* q_close_ref =
-              pdf_add_stream(ctx, output, q_close, nullptr, 0);
+          q_close_ref = pdf_add_stream(ctx, output, q_close, nullptr, 0);
           fz_drop_buffer(ctx, q_close);
 
-          pdf_obj* new_arr = pdf_new_array(ctx, output, 4);
+          new_arr = pdf_new_array(ctx, output, 4);
           pdf_array_push_drop(ctx, new_arr, q_open_ref);
+          q_open_ref = nullptr;
           if (pdf_is_array(ctx, existing_contents)) {
             const int len = pdf_array_len(ctx, existing_contents);
             for (int k = 0; k < len; ++k) {
@@ -1696,12 +1707,17 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
             pdf_array_push(ctx, new_arr, existing_contents);
           }
           pdf_array_push_drop(ctx, new_arr, q_close_ref);
+          q_close_ref = nullptr;
           pdf_array_push(ctx, new_arr, draw_stream_ref);
           pdf_dict_put_drop(ctx, dst_page, PDF_NAME(Contents), new_arr);
+          new_arr = nullptr;
         }
         inserted = true;
       }
       fz_always(ctx) {
+        if (new_arr) pdf_drop_obj(ctx, new_arr);
+        if (q_close_ref) pdf_drop_obj(ctx, q_close_ref);
+        if (q_open_ref) pdf_drop_obj(ctx, q_open_ref);
         if (draw_stream_ref) pdf_drop_obj(ctx, draw_stream_ref);
         if (draw_cmd) fz_drop_buffer(ctx, draw_cmd);
         if (form_ref) pdf_drop_obj(ctx, form_ref);
@@ -1711,6 +1727,10 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
         if (source_page) fz_drop_page(ctx, source_page);
       }
       fz_catch(ctx) {
+        if (page_grafted && out_page_idx >= 0 &&
+            out_page_idx < pdf_count_pages(ctx, output)) {
+          pdf_delete_page(ctx, output, out_page_idx);
+        }
         copy_caught_message_into(ctx, graft_err, sizeof(graft_err));
       }
 
@@ -2098,30 +2118,31 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
       }
       pdf_dict_put_text_string(ctx, info, PDF_NAME(Producer), "Meowo");
 
-      // Remap source TOC/Outline to exported output page subset.
+      // Remap source TOC/Outline to exported output page subset (avoid C++
+      // containers with destructors inside fz_try/longjmp).
       if (!request.outline.empty()) {
-        std::unordered_map<int, int> src_to_out;
-        for (size_t pi = 0; pi < request.pages.size(); ++pi) {
-          const auto& pg = request.pages[pi];
-          if (!pg.notePage && pg.sourceIndex >= 0 &&
-              !src_to_out.count(pg.sourceIndex)) {
-            src_to_out[pg.sourceIndex] = static_cast<int>(pi);
+        auto find_out_page = [&](int src_idx) -> int {
+          for (size_t pi = 0; pi < request.pages.size(); ++pi) {
+            const auto& pg = request.pages[pi];
+            if (!pg.notePage && pg.sourceIndex == src_idx) {
+              return static_cast<int>(pi);
+            }
           }
-        }
+          return -1;
+        };
         auto build_outline = [&](auto&& self,
                                  const std::vector<MuPdfOutlineEntry>& nodes,
                                  pdf_obj* parent_ref) -> std::pair<pdf_obj*, pdf_obj*> {
           pdf_obj* first_ref = nullptr;
           pdf_obj* prev_ref = nullptr;
           for (const auto& entry : nodes) {
-            auto it = src_to_out.find(entry.pageIndex);
-            const bool has_dest = (it != src_to_out.end());
+            const int out_idx = find_out_page(entry.pageIndex);
             pdf_obj* item = pdf_new_dict(ctx, output, 6);
             pdf_dict_put_text_string(ctx, item, PDF_NAME(Title),
                                      entry.title.c_str());
             pdf_dict_put(ctx, item, PDF_NAME(Parent), parent_ref);
-            if (has_dest) {
-              pdf_obj* page_ref = pdf_lookup_page_obj(ctx, output, it->second);
+            if (out_idx >= 0) {
+              pdf_obj* page_ref = pdf_lookup_page_obj(ctx, output, out_idx);
               if (page_ref) {
                 pdf_obj* dest = pdf_new_array(ctx, output, 2);
                 pdf_array_push(ctx, dest, page_ref);
@@ -2133,17 +2154,24 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
             if (!entry.children.empty()) {
               auto [cfirst, clast] = self(self, entry.children, item_ref);
               if (cfirst && clast) {
-                pdf_dict_put(ctx, item_ref, PDF_NAME(First), cfirst);
-                pdf_dict_put(ctx, item_ref, PDF_NAME(Last), clast);
+                pdf_dict_put_drop(ctx, item_ref, PDF_NAME(First), cfirst);
+                pdf_dict_put_drop(ctx, item_ref, PDF_NAME(Last), clast);
+              } else {
+                if (cfirst) pdf_drop_obj(ctx, cfirst);
+                if (clast) pdf_drop_obj(ctx, clast);
               }
             }
             if (prev_ref) {
               pdf_dict_put(ctx, prev_ref, PDF_NAME(Next), item_ref);
               pdf_dict_put(ctx, item_ref, PDF_NAME(Prev), prev_ref);
+              if (prev_ref != first_ref) pdf_drop_obj(ctx, prev_ref);
             } else {
               first_ref = item_ref;
             }
             prev_ref = item_ref;
+          }
+          if (first_ref && prev_ref && first_ref == prev_ref) {
+            pdf_keep_obj(ctx, prev_ref);
           }
           return {first_ref, prev_ref};
         };
@@ -2153,13 +2181,16 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
         auto [first_ref, last_ref] =
             build_outline(build_outline, request.outline, root_ref);
         if (first_ref && last_ref) {
-          pdf_dict_put(ctx, root_ref, PDF_NAME(First), first_ref);
-          pdf_dict_put(ctx, root_ref, PDF_NAME(Last), last_ref);
+          pdf_dict_put_drop(ctx, root_ref, PDF_NAME(First), first_ref);
+          pdf_dict_put_drop(ctx, root_ref, PDF_NAME(Last), last_ref);
           pdf_obj* catalog =
               pdf_dict_get(ctx, pdf_trailer(ctx, output), PDF_NAME(Root));
           if (pdf_is_dict(ctx, catalog)) {
             pdf_dict_put(ctx, catalog, PDF_NAME(Outlines), root_ref);
           }
+        } else {
+          if (first_ref) pdf_drop_obj(ctx, first_ref);
+          if (last_ref) pdf_drop_obj(ctx, last_ref);
         }
         pdf_drop_obj(ctx, root_ref);
       }

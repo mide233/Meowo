@@ -68,7 +68,13 @@ class AudioNoteBridge(private val activity: Activity) {
     }
 
     fun dispose() {
-        channel?.setMethodCallHandler(null)
+        dispose(clearChannel = true)
+    }
+
+    fun dispose(clearChannel: Boolean) {
+        if (clearChannel) {
+            channel?.setMethodCallHandler(null)
+        }
         channel = null
         pendingPermResult?.let {
             safeError(it, "activity_destroyed", "Activity was destroyed.")

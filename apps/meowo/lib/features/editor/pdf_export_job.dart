@@ -119,6 +119,7 @@ class PdfExportJob {
       _cancelPath = cancelPath;
       final total = pageIndexes.length;
       Rect? infiniteRegion;
+      final regionsByPage = <String, Map<String, dynamic>>{};
 
       for (var i = 0; i < pageIndexes.length; i++) {
         if (_cancelRequested) return cancelledResult();
@@ -131,6 +132,14 @@ class PdfExportJob {
         if (_cancelRequested) return cancelledResult();
         final region = meta.isInfinite ? infiniteContentBounds(page) : null;
         infiniteRegion = region;
+        if (meta.isInfinite && region != null) {
+          regionsByPage['$pageIndex'] = {
+            'x': region.left,
+            'y': region.top,
+            'width': region.width,
+            'height': region.height,
+          };
+        }
         final needsOverlay = pageNeedsOverlay(meta, page);
         if (needsOverlay) {
           final imageIds = <String>{
@@ -217,6 +226,7 @@ class PdfExportJob {
         preserveTextLayer: preserveTextLayer,
         studyTapeMode: studyTapeMode,
         region: regionArg,
+        regionsByPage: regionsByPage.isEmpty ? null : regionsByPage,
       );
       if (result.cancelled) {
         resultCancelled = true;
