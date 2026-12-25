@@ -814,8 +814,10 @@ void sync_memo_tags_for_memo(Database& db, const std::string& memo_id,
 
 void rebuild_all_memo_tags(Database& db) {
   db.exec("DELETE FROM memo_tags;");
-  Statement sel(db,
-                "SELECT id, basic_markdown, detail_markdown FROM memos;");
+  Statement sel(
+      db,
+      "SELECT id, basic_markdown, detail_markdown FROM memos "
+      "WHERE deleted_at IS NULL;");
   Statement ins(db,
                 "INSERT OR IGNORE INTO memo_tags(memo_id, tag) VALUES(?, ?);");
   while (sel.step_row()) {

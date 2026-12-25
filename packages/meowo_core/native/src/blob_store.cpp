@@ -337,9 +337,11 @@ void BlobStore::register_remote_blob(Database& db, const std::string& sha256,
       "pinned, last_accessed_at, created_at) "
       "VALUES(?, ?, ?, ?, 'remote', 1, 0, ?, ?) "
       "ON CONFLICT(sha256) DO UPDATE SET remote_synced = 1;");
+  const std::string clean_mime =
+      mime.empty() ? "application/octet-stream" : mime;
   stmt.bind_text_static(1, sha256);
   stmt.bind_int64(2, size);
-  stmt.bind_text_static(3, mime.empty() ? "application/octet-stream" : mime);
+  stmt.bind_text_static(3, clean_mime);
   stmt.bind_text_static(4, kind);
   stmt.bind_int64(5, now);
   stmt.bind_int64(6, now);

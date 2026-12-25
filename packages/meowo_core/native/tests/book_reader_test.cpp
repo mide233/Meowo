@@ -2444,6 +2444,20 @@ TEST(BookReader, RendersReflowableEpubWithDynamicFontSizeAndAnnotations) {
                                       {"fontSize", 4.0}});
     EXPECT_GT(clamped["pageCount"].get<int>(), 0);
 
+    // Calling get_epub_reflow_page mutates the cached MuPDF layout; subsequent
+    // canonical reader/search operations must restore fixed layout cleanly.
+    const json after_reflow_data =
+        writer.call({{"op", "get_book_page_reader_data"},
+                     {"documentId", epub_id},
+                     {"pageIndexes", json::array({0})}});
+    ASSERT_TRUE(after_reflow_data["failures"].empty());
+    ASSERT_EQ(after_reflow_data["pages"].size(), 1u);
+    const json after_reflow_search =
+        writer.call({{"op", "search_book_text"},
+                     {"documentId", epub_id},
+                     {"query", "Chapter"}});
+    EXPECT_TRUE(after_reflow_search["matches"].is_array());
+
     // Non-EPUB books are rejected by get_epub_reflow_page.
     const fs::path pdf = temp.path / "not-epub.pdf";
     write_vector_pdf(pdf);

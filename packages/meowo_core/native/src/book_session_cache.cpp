@@ -362,6 +362,8 @@ struct BookSessionCache::Impl {
     bool ok = false;
     fz_var(ok);
     fz_try(ctx) {
+      session->epub_laid_out = false;
+      session->page_count = 0;
       session->clear_display_lists();
       session->reader_pages.clear();
       fz_layout_document(ctx, session->doc,
@@ -678,6 +680,8 @@ MuPdfEpubReflowPage BookSessionCache::render_epub_reflow_page(
     bool ok = false;
     fz_var(ok);
     fz_try(ctx) {
+      s->epub_laid_out = false;
+      s->page_count = 0;
       s->clear_display_lists();
       s->reader_pages.clear();
       fz_layout_document(ctx, s->doc, static_cast<float>(w),

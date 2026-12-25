@@ -543,7 +543,7 @@ json pack_sync_delta(Database& db, const SyncMetaState& sync,
           {"quotePrefix", s.column_text(5)},
           {"quoteExact", s.column_text(6)},
           {"quoteSuffix", s.column_text(7)},
-          {"color", s.column_int(8)},
+          {"color", s.column_int64(8)},
           {"style", s.column_text(9)},
           {"noteMarkdown", s.column_text(10)},
           {"createdAt", s.column_int64(11)},
@@ -567,7 +567,7 @@ json pack_sync_delta(Database& db, const SyncMetaState& sync,
       todo_lists.push_back(json{
           {"id", s.column_text(0)},
           {"name", s.column_text(1)},
-          {"color", s.is_null(2) ? json(nullptr) : json(s.column_int(2))},
+          {"color", s.is_null(2) ? json(nullptr) : json(s.column_int64(2))},
           {"icon", s.is_null(3) ? json(nullptr) : json(s.column_text(3))},
           {"sortKey", s.column_text(4)},
           {"sortOrder", s.column_int64(5)},
@@ -779,10 +779,11 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
   }
   SyncApplyStats stats;
   Transaction tx(db);
+  SyncMetaState next_sync = sync;
 
   if (delta.contains("hlc") && delta["hlc"].is_string()) {
-    sync.hlc.receive(delta["hlc"].get_ref<const std::string&>(), now_ms());
-    const std::string last_hlc = sync.hlc.last_hlc();
+    next_sync.hlc.receive(delta["hlc"].get_ref<const std::string&>(), now_ms());
+    const std::string last_hlc = next_sync.hlc.last_hlc();
     Statement persist(
         db,
         "INSERT INTO local_meta(key, value) VALUES('hlc_last', ?) "
@@ -795,16 +796,22 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
   // back to the server in an echo loop; conflict copies created locally get
   // a fresh `next_sync_stamp` so both devices receive the preserved copy!
 
-  // 1. Folders
+  // 1. Folders (two-pass parent linking with cycle detection so out-of-order
+  //    parent/child batches never violate FOREIGN KEY constraints).
   if (delta.contains("folders") && delta["folders"].is_array()) {
     Statement sel(db, "SELECT hlc FROM folders WHERE id = ? LIMIT 1;");
     Statement ups(
         db,
         "INSERT INTO folders(id, name, parent_id, created_at, updated_at, hlc, "
-        "local_seq, deleted_at) VALUES(?, ?, ?, ?, ?, ?, 0, ?) "
+        "local_seq, deleted_at) VALUES(?, ?, NULL, ?, ?, ?, 0, ?) "
         "ON CONFLICT(id) DO UPDATE SET name=excluded.name, "
-        "parent_id=excluded.parent_id, updated_at=excluded.updated_at, "
+        "parent_id=NULL, updated_at=excluded.updated_at, "
         "hlc=excluded.hlc, local_seq=0, deleted_at=excluded.deleted_at;");
+    struct PendingFolderParent {
+      std::string id;
+      std::optional<std::string> parent_id;
+    };
+    std::vector<PendingFolderParent> pending_folder_parents;
     for (const auto& f : delta["folders"]) {
       const std::string id = f.at("id").get<std::string>();
       const std::string rhlc = f.at("hlc").get<std::string>();
@@ -817,24 +824,54 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
       ups.reset();
       ups.bind_text_static(1, id);
       ups.bind_text(2, f.value("name", ""));
-      if (f.contains("parentId") && f["parentId"].is_string())
-        ups.bind_text(3, f["parentId"].get<std::string>());
-      else
-        ups.bind_null(3);
-      ups.bind_int64(4, f.value("createdAt", int64_t{0}));
-      ups.bind_int64(5, f.value("updatedAt", int64_t{0}));
-      ups.bind_text_static(6, rhlc);
+      ups.bind_int64(3, f.value("createdAt", int64_t{0}));
+      ups.bind_int64(4, f.value("updatedAt", int64_t{0}));
+      ups.bind_text_static(5, rhlc);
       if (f.contains("deletedAt") && f["deletedAt"].is_number_integer())
-        ups.bind_int64(7, f["deletedAt"].get<int64_t>());
+        ups.bind_int64(6, f["deletedAt"].get<int64_t>());
       else
-        ups.bind_null(7);
+        ups.bind_null(6);
       ups.step_done();
+      std::optional<std::string> pid;
+      if (f.contains("parentId") && f["parentId"].is_string()) {
+        const std::string s = f["parentId"].get<std::string>();
+        if (!s.empty()) pid = s;
+      }
+      pending_folder_parents.push_back(PendingFolderParent{id, std::move(pid)});
       ++stats.applied_rows;
+    }
+    Statement chk_parent(db, "SELECT 1 FROM folders WHERE id = ? LIMIT 1;");
+    Statement walk_parent(
+        db, "SELECT parent_id FROM folders WHERE id = ? LIMIT 1;");
+    Statement upd_parent(db, "UPDATE folders SET parent_id = ? WHERE id = ?;");
+    for (const auto& pf : pending_folder_parents) {
+      if (!pf.parent_id || *pf.parent_id == pf.id) continue;
+      chk_parent.reset();
+      chk_parent.bind_text_static(1, *pf.parent_id);
+      if (!chk_parent.step_row()) continue;
+      bool creates_cycle = false;
+      std::string cur = *pf.parent_id;
+      for (int steps = 0; steps < 256; ++steps) {
+        if (cur == pf.id) {
+          creates_cycle = true;
+          break;
+        }
+        walk_parent.reset();
+        walk_parent.bind_text_static(1, cur);
+        if (!walk_parent.step_row() || walk_parent.is_null(0)) break;
+        cur = walk_parent.column_text(0);
+      }
+      if (creates_cycle) continue;
+      upd_parent.reset();
+      upd_parent.bind_text_static(1, *pf.parent_id);
+      upd_parent.bind_text_static(2, pf.id);
+      upd_parent.step_done();
     }
   }
 
   // 2. Documents
   if (delta.contains("documents") && delta["documents"].is_array()) {
+    Statement folder_chk(db, "SELECT 1 FROM folders WHERE id = ? LIMIT 1;");
     Statement sel(db, "SELECT hlc FROM documents WHERE id = ? LIMIT 1;");
     Statement ups(
         db,
@@ -869,10 +906,17 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
       ups.bind_text_static(1, id);
       ups.bind_text(2, d.value("title", "Untitled"));
       ups.bind_text(3, d.value("kind", "paged"));
-      if (d.contains("folderId") && d["folderId"].is_string())
-        ups.bind_text(4, d["folderId"].get<std::string>());
-      else
+      if (d.contains("folderId") && d["folderId"].is_string()) {
+        const std::string folder_id = d["folderId"].get<std::string>();
+        folder_chk.reset();
+        folder_chk.bind_text_static(1, folder_id);
+        if (folder_chk.step_row())
+          ups.bind_text(4, folder_id);
+        else
+          ups.bind_null(4);
+      } else {
         ups.bind_null(4);
+      }
       ups.bind_int(5, d.value("favorite", 0));
       if (d.contains("trashedAt") && d["trashedAt"].is_number_integer())
         ups.bind_int64(6, d["trashedAt"].get<int64_t>());
@@ -892,6 +936,9 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         ups.bind_null(12);
       if (d.contains("sourceBlob") && d["sourceBlob"].is_string()) {
         const std::string source_blob = d["sourceBlob"].get<std::string>();
+        if (!Sha256::is_valid_hex(source_blob)) {
+          throw CoreError("bad_request", "Invalid document sourceBlob hash");
+        }
         const std::string fmt = d.value("bookFormat", "");
         const std::string blob_kind = fmt == "epub"   ? "book_epub"
                                       : fmt == "pdf"  ? "book_pdf"
@@ -930,6 +977,7 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
   // 3. Pages (HLC LWW resolution)
   std::unordered_set<std::string> docs_to_renumber_pages;
   if (delta.contains("pages") && delta["pages"].is_array()) {
+    Statement doc_chk(db, "SELECT 1 FROM documents WHERE id = ? LIMIT 1;");
     Statement sel(db, "SELECT hlc, document_id FROM pages WHERE id = ? LIMIT 1;");
     Statement ups(
         db,
@@ -948,6 +996,13 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
       const std::string id = p.at("id").get<std::string>();
       const std::string doc_id = p.at("documentId").get<std::string>();
       const std::string rhlc = p.at("hlc").get<std::string>();
+
+      doc_chk.reset();
+      doc_chk.bind_text_static(1, doc_id);
+      if (!doc_chk.step_row()) {
+        ++stats.skipped_stale;
+        continue;
+      }
 
       sel.reset();
       sel.bind_text_static(1, id);
@@ -1149,7 +1204,7 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
       ups.bind_text(6, a.value("quotePrefix", ""));
       ups.bind_text(7, a.value("quoteExact", ""));
       ups.bind_text(8, a.value("quoteSuffix", ""));
-      ups.bind_int(9, a.value("color", 0));
+      ups.bind_int64(9, a.value("color", int64_t{0}));
       ups.bind_text_static(10, style);
       ups.bind_text(11, a.value("noteMarkdown", ""));
       ups.bind_int64(12, a.value("createdAt", int64_t{0}));
@@ -1265,10 +1320,15 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         ++stats.skipped_stale;
         continue;
       }
+      std::optional<std::string> elem_blob_sha;
       if (e.contains("blobSha256") && e["blobSha256"].is_string()) {
+        const std::string sha = e["blobSha256"].get<std::string>();
+        if (!Sha256::is_valid_hex(sha)) {
+          throw CoreError("bad_request", "Invalid element blobSha256 hash");
+        }
         ensure_remote_blob_placeholder(
-            db, e["blobSha256"].get<std::string>(),
-            elem_kind == "image" ? "image" : "attachment");
+            db, sha, elem_kind == "image" ? "image" : "attachment");
+        elem_blob_sha = sha;
       }
       std::vector<uint8_t> pts_blob;
       bool has_pb = false;
@@ -1287,8 +1347,8 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
       ups.bind_text(8, e.value("dataJson", "{}"));
       if (has_pb) ups.bind_blob_static(9, pts_blob.data(), pts_blob.size());
       else ups.bind_null(9);
-      if (e.contains("blobSha256") && e["blobSha256"].is_string())
-        ups.bind_text(10, e["blobSha256"].get<std::string>());
+      if (elem_blob_sha)
+        ups.bind_text(10, *elem_blob_sha);
       else
         ups.bind_null(10);
       ups.bind_text(11, e.value("plainText", ""));
@@ -1337,9 +1397,10 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
       }
     }
 
+    Statement doc_chk(db, "SELECT 1 FROM documents WHERE id = ? LIMIT 1;");
     Statement sel(
         db,
-        "SELECT hlc, local_seq, basic_markdown, detail_markdown "
+        "SELECT hlc, local_seq, basic_markdown, detail_markdown, deleted_at "
         "FROM memos WHERE id = ? LIMIT 1;");
     Statement ups(
         db,
@@ -1357,6 +1418,8 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
       const std::string rhlc = m.at("hlc").get<std::string>();
       const std::string rbasic = m.value("basicMarkdown", "");
       const std::string rdetail = m.value("detailMarkdown", "");
+      const bool remote_deleted =
+          m.contains("deletedAt") && m["deletedAt"].is_number_integer();
 
       const auto remote_it = remote_attachments.find(id);
       const std::vector<MemoAttachmentRow> remote_rows =
@@ -1369,14 +1432,17 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
       std::string loser_detail;
       bool has_conflict = false;
       bool remote_wins = true;
+      bool local_deleted = false;
       if (sel.step_row()) {
         const std::string lhlc = sel.column_text(0);
         const int64_t lseq = sel.column_int64(1);
         const std::string lbasic = sel.column_text(2);
         const std::string ldetail = sel.column_text(3);
+        local_deleted = !sel.is_null(4);
         const bool local_dirty = (lseq > last_synced_local_seq);
         bool attachment_changed = false;
-        if (local_dirty && has_attachment_delta) {
+        if (local_dirty && has_attachment_delta && !local_deleted &&
+            !remote_deleted) {
           auto normalize_rows = [](std::vector<MemoAttachmentRow> rows) {
             std::sort(rows.begin(), rows.end(),
                       [](const MemoAttachmentRow& a,
@@ -1412,17 +1478,23 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
             }
           }
         }
-        if (local_dirty && (lbasic != rbasic || ldetail != rdetail ||
-                            attachment_changed)) {
-          has_conflict = true;
+        const bool content_or_attach_diff =
+            lbasic != rbasic || ldetail != rdetail || attachment_changed;
+        if (local_dirty && content_or_attach_diff) {
           if (rhlc > lhlc) {
-            loser_basic = lbasic;
-            loser_detail = ldetail;
             remote_wins = true;
+            if (!local_deleted) {
+              has_conflict = true;
+              loser_basic = lbasic;
+              loser_detail = ldetail;
+            }
           } else {
-            loser_basic = rbasic;
-            loser_detail = rdetail;
             remote_wins = false;
+            if (!remote_deleted) {
+              has_conflict = true;
+              loser_basic = rbasic;
+              loser_detail = rdetail;
+            }
           }
         } else if (lhlc >= rhlc) {
           ++stats.skipped_stale;
@@ -1430,11 +1502,13 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         }
       }
 
-      ensure_remote_blobs_in_outline(db, rbasic, std::nullopt);
-      ensure_remote_blobs_in_outline(db, rdetail, std::nullopt);
-      for (const auto& a : remote_rows) {
-        ensure_remote_blob_placeholder(
-            db, a.sha256, a.is_image ? "image" : "attachment", a.mime, a.size);
+      if (!remote_deleted && (remote_wins || has_conflict)) {
+        ensure_remote_blobs_in_outline(db, rbasic, std::nullopt);
+        ensure_remote_blobs_in_outline(db, rdetail, std::nullopt);
+        for (const auto& a : remote_rows) {
+          ensure_remote_blob_placeholder(
+              db, a.sha256, a.is_image ? "image" : "attachment", a.mime, a.size);
+        }
       }
 
       std::vector<MemoAttachmentRow> local_loser_attachments;
@@ -1447,10 +1521,17 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         ups.bind_text_static(1, id);
         ups.bind_text_static(2, rbasic);
         ups.bind_text_static(3, rdetail);
-        if (m.contains("sourceDocId") && m["sourceDocId"].is_string())
-          ups.bind_text(4, m["sourceDocId"].get<std::string>());
-        else
+        if (m.contains("sourceDocId") && m["sourceDocId"].is_string()) {
+          const std::string sdoc = m["sourceDocId"].get<std::string>();
+          doc_chk.reset();
+          doc_chk.bind_text_static(1, sdoc);
+          if (doc_chk.step_row())
+            ups.bind_text(4, sdoc);
+          else
+            ups.bind_null(4);
+        } else {
           ups.bind_null(4);
+        }
         if (m.contains("sourceRefJson") && m["sourceRefJson"].is_string())
           ups.bind_text(5, m["sourceRefJson"].get<std::string>());
         else
@@ -1459,22 +1540,29 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         ups.bind_int64(7, m.value("createdAt", int64_t{0}));
         ups.bind_int64(8, m.value("updatedAt", int64_t{0}));
         ups.bind_text_static(9, rhlc);
-        if (m.contains("deletedAt") && m["deletedAt"].is_number_integer())
+        if (remote_deleted)
           ups.bind_int64(10, m["deletedAt"].get<int64_t>());
         else
           ups.bind_null(10);
         ups.step_done();
-        if (has_attachment_delta) {
-          replace_memo_attachments_tx(db, id, remote_rows);
+        if (remote_deleted) {
+          replace_memo_attachments_tx(db, id, {});
+          Statement del_tags(db, "DELETE FROM memo_tags WHERE memo_id = ?;");
+          del_tags.bind_text_static(1, id);
+          del_tags.step_done();
+        } else {
+          if (has_attachment_delta) {
+            replace_memo_attachments_tx(db, id, remote_rows);
+          }
+          sync_memo_tags_for_memo(db, id, rbasic, rdetail);
         }
-        sync_memo_tags_for_memo(db, id, rbasic, rdetail);
         ++stats.applied_rows;
       }
 
       if (has_conflict) {
         const std::string cid = new_uuidv7();
         const int64_t now = now_ms();
-        const SyncStamp cstamp = next_sync_stamp(db, sync, now);
+        const SyncStamp cstamp = next_sync_stamp(db, next_sync, now);
         Statement cins(
             db,
             "INSERT INTO memos(id, basic_markdown, detail_markdown, "
@@ -1527,7 +1615,7 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
       ups.bind_text_static(1, id);
       ups.bind_text(2, l.value("name", ""));
       if (l.contains("color") && l["color"].is_number_integer())
-        ups.bind_int(3, l["color"].get<int>());
+        ups.bind_int64(3, l["color"].get<int64_t>());
       else
         ups.bind_null(3);
       if (l.contains("icon") && l["icon"].is_string())
@@ -1553,6 +1641,8 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
     Statement sel(db, "SELECT hlc FROM todo_items WHERE id = ? LIMIT 1;");
     Statement list_chk(
         db, "SELECT 1 FROM todo_lists WHERE id = ? LIMIT 1;");
+    Statement doc_chk(
+        db, "SELECT 1 FROM documents WHERE id = ? LIMIT 1;");
     Statement ups(
         db,
         "INSERT INTO todo_items(id, list_id, title, completed, completed_at, "
@@ -1587,7 +1677,7 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         list_chk.reset();
         list_chk.bind_text_static(1, list_id);
         if (list_chk.step_row())
-          ups.bind_text_static(2, list_id);
+          ups.bind_text(2, list_id);
         else
           ups.bind_null(2);
       } else {
@@ -1610,10 +1700,17 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         ups.bind_null(8);
       ups.bind_text(9, t.value("note", ""));
       ups.bind_text(10, t.value("stepsJson", "[]"));
-      if (t.contains("sourceDocId") && t["sourceDocId"].is_string())
-        ups.bind_text(11, t["sourceDocId"].get<std::string>());
-      else
+      if (t.contains("sourceDocId") && t["sourceDocId"].is_string()) {
+        const std::string sdoc = t["sourceDocId"].get<std::string>();
+        doc_chk.reset();
+        doc_chk.bind_text_static(1, sdoc);
+        if (doc_chk.step_row())
+          ups.bind_text(11, sdoc);
+        else
+          ups.bind_null(11);
+      } else {
         ups.bind_null(11);
+      }
       if (t.contains("sourceRefJson") && t["sourceRefJson"].is_string())
         ups.bind_text(12, t["sourceRefJson"].get<std::string>());
       else
@@ -1643,7 +1740,8 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
     Statement sel(
         db,
         "SELECT hlc, local_seq, title, content_markdown, document_id, icon, "
-        "cover_json, pinned, is_template, archived_at, trashed_at, created_at "
+        "cover_json, pinned, is_template, archived_at, trashed_at, created_at, "
+        "deleted_at "
         "FROM outline_pages WHERE id = ? LIMIT 1;");
     Statement ups(
         db,
@@ -1736,6 +1834,7 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
             sel.is_null(10) ? std::nullopt
                             : std::optional<int64_t>(sel.column_int64(10));
         const int64_t lcreated = sel.column_int64(11);
+        const bool local_deleted = !sel.is_null(12);
         const bool local_dirty = (lseq > last_synced_local_seq);
         const bool meta_diff = ltitle != rtitle || lmd != rmd ||
                                licon != ricon || lcov != rcov ||
@@ -1743,29 +1842,34 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
                                larchived != rarchived ||
                                ltrashed != rtrashed;
         if (local_dirty && meta_diff) {
-          has_conflict = true;
           if (rhlc > lhlc) {
-            loser_title = ltitle;
-            loser_md = lmd;
-            loser_icon = licon;
-            loser_cover = lcov;
-            loser_pinned = lpinned;
-            loser_is_tpl = lis_tpl;
-            loser_archived = larchived;
-            loser_trashed = ltrashed;
-            loser_created = lcreated;
             remote_wins = true;
+            if (!local_deleted) {
+              has_conflict = true;
+              loser_title = ltitle;
+              loser_md = lmd;
+              loser_icon = licon;
+              loser_cover = lcov;
+              loser_pinned = lpinned;
+              loser_is_tpl = lis_tpl;
+              loser_archived = larchived;
+              loser_trashed = ltrashed;
+              loser_created = lcreated;
+            }
           } else {
-            loser_title = rtitle;
-            loser_md = rmd;
-            loser_icon = ricon;
-            loser_cover = rcov;
-            loser_pinned = rpinned;
-            loser_is_tpl = ris_tpl;
-            loser_archived = rarchived;
-            loser_trashed = rtrashed;
-            loser_created = rcreated;
             remote_wins = false;
+            if (!remote_deleted) {
+              has_conflict = true;
+              loser_title = rtitle;
+              loser_md = rmd;
+              loser_icon = ricon;
+              loser_cover = rcov;
+              loser_pinned = rpinned;
+              loser_is_tpl = ris_tpl;
+              loser_archived = rarchived;
+              loser_trashed = rtrashed;
+              loser_created = rcreated;
+            }
           }
         } else if (lhlc >= rhlc) {
           ++stats.skipped_stale;
@@ -1818,10 +1922,10 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         ++stats.applied_rows;
       }
 
-      if (has_conflict && !(loser_md.empty() && remote_deleted)) {
+      if (has_conflict) {
         const std::string cid = new_uuidv7();
         const int64_t now = now_ms();
-        const SyncStamp cstamp = next_sync_stamp(db, sync, now);
+        const SyncStamp cstamp = next_sync_stamp(db, next_sync, now);
         const std::string ctitle =
             truncate_utf8("[Conflict Copy] " + loser_title, 300);
         Statement cins(
@@ -1903,7 +2007,8 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
 
   // 8b. Syncable settings
   if (delta.contains("settings") && delta["settings"].is_array()) {
-    Statement sel(db, "SELECT hlc FROM settings WHERE key = ? LIMIT 1;");
+    Statement sel(
+        db, "SELECT hlc, syncable FROM settings WHERE key = ? LIMIT 1;");
     Statement ups(
         db,
         "INSERT INTO settings(key, value, syncable, updated_at, hlc, local_seq) "
@@ -1916,7 +2021,8 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
       const std::string rhlc = st.at("hlc").get<std::string>();
       sel.reset();
       sel.bind_text_static(1, key);
-      if (sel.step_row() && sel.column_text(0) >= rhlc) {
+      if (sel.step_row() &&
+          (sel.column_int(1) == 0 || sel.column_text(0) >= rhlc)) {
         ++stats.skipped_stale;
         continue;
       }
@@ -1991,6 +2097,7 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
     rebuild_all_derived_indexes(db);
   }
   tx.commit();
+  sync = std::move(next_sync);
   return stats;
 }
 

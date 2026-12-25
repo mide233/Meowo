@@ -667,12 +667,14 @@ TEST(StorageVNext, SyncEnginePacksAndAppliesBookmarksProgressAnnotationsListsSet
       dev_b.call({{"op", "list_epub_annotations"}, {"documentId", doc_id}});
   ASSERT_EQ(anns["items"].size(), 1u);
   EXPECT_EQ(anns["items"][0]["quoteExact"], "highlighted quote");
+  EXPECT_EQ(anns["items"][0]["color"].get<int64_t>(), 0xFFFFCC00LL);
   EXPECT_EQ(anns["items"][0]["style"], "underline");
   EXPECT_EQ(anns["items"][0]["noteMarkdown"], "annotation note");
 
   const json lists = dev_b.call({{"op", "list_todo_lists"}});
   ASSERT_EQ(lists["lists"].size(), 1u);
   EXPECT_EQ(lists["lists"][0]["name"], "Reading queue");
+  EXPECT_EQ(lists["lists"][0]["color"].get<int64_t>(), 4294198070LL);
   EXPECT_EQ(lists["lists"][0]["sortOrder"], 4);
 
   const json setting =
@@ -1439,4 +1441,150 @@ TEST(StorageVNext, LegacyBookmarksSettingRejectsCrossDocumentIds) {
   EXPECT_NE(kept["value"].get<std::string>().find("\"B\""),
             std::string::npos);
   EXPECT_EQ(kept["value"].get<std::string>().find("steal"), std::string::npos);
+}
+
+TEST(StorageVNext, SyncEngineHardensFoldersTombstonesAttachmentsAndRollback) {
+  TempDir dir_a;
+  TempDir dir_b;
+  Core dev_a(dir_a.path);
+  Core dev_b(dir_b.path);
+
+  // 1. Out-of-order folder parent/child sync (rename parent so child has lower
+  //    local_seq than parent).
+  const json parent =
+      dev_a.call({{"op", "create_folder"}, {"name", "Parent"}});
+  const std::string parent_id = parent["id"];
+  const json child = dev_a.call(
+      {{"op", "create_folder"}, {"name", "Child"}, {"parentId", parent_id}});
+  const std::string child_id = child["id"];
+  dev_a.call(
+      {{"op", "rename_folder"}, {"id", parent_id}, {"name", "Parent 2"}});
+
+  // Also seed a todo list + todo item referencing it (covers listId UAF fix).
+  const json list = dev_a.call({{"op", "create_todo_list"},
+                                {"name", "Work"},
+                                {"color", 4294198070LL}});
+  const std::string list_id = list["list"]["id"];
+  const json item = dev_a.call(
+      {{"op", "create_todo_item"}, {"title", "Ship fix"}, {"listId", list_id}});
+  const std::string todo_id = item["item"]["id"];
+
+  // Seed a memo with attachment A1 and tag #keep.
+  const fs::path f1 = dir_a.path / "a1.bin";
+  const fs::path f2 = dir_a.path / "a2.bin";
+  write_binary_file(f1, "attachment-one-payload");
+  write_binary_file(f2, "attachment-two-payload");
+  const std::string sha1 = dev_a.call({{"op", "add_asset_file"},
+                                       {"sourcePath", f1.string()},
+                                       {"name", "a1.bin"},
+                                       {"mime", "application/octet-stream"}})["id"];
+  const std::string sha2 = dev_a.call({{"op", "add_asset_file"},
+                                       {"sourcePath", f2.string()},
+                                       {"name", "a2.bin"},
+                                       {"mime", "application/octet-stream"}})["id"];
+  const json memo = dev_a.call(
+      {{"op", "create_memo"},
+       {"basicMarkdown", "Same text #keep"},
+       {"basicAssets", json::array({json{{"assetId", sha1},
+                                         {"name", "a1.bin"},
+                                         {"mime", "application/octet-stream"},
+                                         {"size", 22},
+                                         {"isImage", false}}})}});
+  const std::string memo_id = memo["memo"]["id"];
+
+  const json init_delta =
+      dev_a.call({{"op", "sync_pack_delta"}, {"sinceLocalSeq", 0}});
+  const int64_t a_seq1 = init_delta["toSeq"].get<int64_t>();
+  dev_b.call({{"op", "sync_apply_delta"}, {"delta", init_delta}});
+
+  // Verify out-of-order folder parent linkage and todo listId survived cleanly.
+  const json b_folders = dev_b.call({{"op", "list_folders"}});
+  bool found_child = false;
+  for (const auto& f : b_folders["items"]) {
+    if (f["id"] == child_id) {
+      found_child = true;
+      EXPECT_EQ(f["parentId"], parent_id);
+    }
+  }
+  EXPECT_TRUE(found_child);
+  const json b_todos =
+      dev_b.call({{"op", "list_todo_items"}, {"listId", list_id}});
+  ASSERT_EQ(b_todos["items"].size(), 1u);
+  EXPECT_EQ(b_todos["items"][0]["id"], todo_id);
+  EXPECT_EQ(b_todos["items"][0]["listId"], list_id);
+
+  // 2. Attachment-only offline conflict: same text on A & B, different
+  //    attachments -> creates a conflict copy preserving the losing attachment.
+  const int64_t b_seq1 =
+      dev_b.call({{"op", "sync_status"}})["localSeq"].get<int64_t>();
+  dev_a.call(
+      {{"op", "update_memo"},
+       {"id", memo_id},
+       {"basicMarkdown", "Same text #keep"},
+       {"basicAssets", json::array({json{{"assetId", sha2},
+                                         {"name", "a2.bin"},
+                                         {"mime", "application/octet-stream"},
+                                         {"size", 22},
+                                         {"isImage", false}}})}});
+  // Touch B with same text and original attachment removed.
+  dev_b.call({{"op", "update_memo"},
+              {"id", memo_id},
+              {"basicMarkdown", "Same text #keep"},
+              {"basicAssets", json::array()}});
+  const json delta_a2 =
+      dev_a.call({{"op", "sync_pack_delta"}, {"sinceLocalSeq", a_seq1}});
+  const json apply_attach = dev_b.call({{"op", "sync_apply_delta"},
+                                        {"delta", delta_a2},
+                                        {"lastSyncedLocalSeq", b_seq1}});
+  EXPECT_EQ(apply_attach["conflictCopies"], 1);
+
+  // 3. Tombstone must NOT spawn a live conflict copy when one side deletes the
+  //    memo while the other side pins it.
+  const fs::path f3 = dir_a.path / "a3.bin";
+  write_binary_file(f3, "attachment-three-payload");
+  const std::string sha3 = dev_a.call({{"op", "add_asset_file"},
+                                       {"sourcePath", f3.string()},
+                                       {"name", "a3.bin"},
+                                       {"mime", "application/octet-stream"}})["id"];
+  const json memo_del = dev_a.call(
+      {{"op", "create_memo"},
+       {"basicMarkdown", "Delete me #vanish"},
+       {"basicAssets", json::array({json{{"assetId", sha3},
+                                         {"name", "a3.bin"},
+                                         {"mime", "application/octet-stream"},
+                                         {"size", 24},
+                                         {"isImage", false}}})}});
+  const std::string del_id = memo_del["memo"]["id"];
+  const json d_seed = dev_a.call(
+      {{"op", "sync_pack_delta"}, {"sinceLocalSeq", delta_a2["toSeq"]}});
+  const int64_t a_seq2 = d_seed["toSeq"].get<int64_t>();
+  dev_b.call({{"op", "sync_apply_delta"}, {"delta", d_seed}});
+  const int64_t b_seq2 =
+      dev_b.call({{"op", "sync_status"}})["localSeq"].get<int64_t>();
+
+  dev_a.call({{"op", "update_memo"}, {"id", del_id}, {"pinned", true}});
+  dev_b.call({{"op", "delete_memo"}, {"id", del_id}});
+  const json delta_b_del =
+      dev_b.call({{"op", "sync_pack_delta"}, {"sinceLocalSeq", b_seq2}});
+  const json apply_del = dev_a.call({{"op", "sync_apply_delta"},
+                                     {"delta", delta_b_del},
+                                     {"lastSyncedLocalSeq", a_seq2}});
+  EXPECT_EQ(apply_del["conflictCopies"], 0);
+  // Deleting on remote must also clear memo_tags so #vanish disappears.
+  const json tags_a = dev_a.call({{"op", "list_memo_tags"}});
+  for (const auto& t : tags_a["tags"]) {
+    EXPECT_NE(t["tag"], "vanish");
+  }
+
+  // 4. Failed sync_apply_delta must not advance in-memory HLC.
+  const std::string hlc_before = dev_a.call({{"op", "sync_status"}})["hlc"];
+  json bad_delta = {
+      {"hlc", "9999999999999-ffff-future"},
+      {"memoAttachments", json::array({json{{"memoId", ""}, {"slot", "bad"}}})},
+      {"memos", json::array({json{{"id", "m1"}, {"hlc", "9999999999999-ffff-future"}}})},
+  };
+  EXPECT_CORE_ERROR(
+      dev_a.call({{"op", "sync_apply_delta"}, {"delta", bad_delta}}),
+      "bad_request");
+  EXPECT_EQ(dev_a.call({{"op", "sync_status"}})["hlc"], hlc_before);
 }

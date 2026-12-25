@@ -1938,12 +1938,10 @@ SaveDocumentResult save_document_in_db(
           "JOIN pages p ON p.id = l.page_id "
           "WHERE l.id = ? AND l.document_id = ? AND l.deleted_at IS NULL "
           "AND p.deleted_at IS NULL LIMIT 1;");
-      Statement prev_elem(
-          db,
-          "SELECT layer_id, kind, element_index FROM elements "
-          "WHERE id = ? AND document_id = ? AND deleted_at IS NULL LIMIT 1;");
       Statement elem_owner(
-          db, "SELECT document_id FROM elements WHERE id = ? LIMIT 1;");
+          db,
+          "SELECT document_id, layer_id, kind, element_index, deleted_at "
+          "FROM elements WHERE id = ? LIMIT 1;");
       Statement upsert_elem(
           db,
           "INSERT INTO elements(id, layer_id, page_id, document_id, sort_key, "
@@ -1986,8 +1984,21 @@ SaveDocumentResult save_document_in_db(
         validate_element_payload(data);
         elem_owner.reset();
         elem_owner.bind_text_static(1, id);
-        if (elem_owner.step_row() && elem_owner.column_text(0) != document_id) {
-          throw CoreError("bad_request", "Element belongs to another document");
+        bool had_active_prev = false;
+        std::string prev_lid;
+        std::string prev_kind;
+        int prev_idx = -1;
+        if (elem_owner.step_row()) {
+          if (elem_owner.column_text(0) != document_id) {
+            throw CoreError("bad_request",
+                            "Element belongs to another document");
+          }
+          if (elem_owner.is_null(4)) {
+            had_active_prev = true;
+            prev_lid = elem_owner.column_text(1);
+            prev_kind = elem_owner.column_text(2);
+            prev_idx = elem_owner.column_int(3);
+          }
         }
 
         // Resolve layer_id -> (page_id, page_index, next_append_index) via O(log N) MAX.
@@ -2012,31 +2023,19 @@ SaveDocumentResult save_document_in_db(
         LayerInfo& linfo = lcit->second;
         touched_layers.insert(layer_id);
 
-        // Track previous layer/index (skip SQLite lookup when layer started empty
-        // and we are streaming fresh consecutive appends).
-        std::string prev_kind;
-        if (linfo.initially_empty && index == linfo.next_append_index) {
-          ++linfo.next_append_index;
+        // Track previous layer/index using the already-queried ownership row.
+        if (had_active_prev) {
+          if (prev_lid != layer_id) {
+            touched_layers.insert(prev_lid);
+            linfo.pure_append_or_inplace = false;
+          } else if (prev_idx != index) {
+            linfo.pure_append_or_inplace = false;
+          }
         } else {
-          prev_elem.reset();
-          prev_elem.bind_text_static(1, id);
-          prev_elem.bind_text_static(2, document_id);
-          if (prev_elem.step_row()) {
-            const std::string prev_lid = prev_elem.column_text(0);
-            prev_kind = prev_elem.column_text(1);
-            const int prev_idx = prev_elem.column_int(2);
-            if (prev_lid != layer_id) {
-              touched_layers.insert(prev_lid);
-              linfo.pure_append_or_inplace = false;
-            } else if (prev_idx != index) {
-              linfo.pure_append_or_inplace = false;
-            }
+          if (index == linfo.next_append_index) {
+            ++linfo.next_append_index;
           } else {
-            if (index == linfo.next_append_index) {
-              ++linfo.next_append_index;
-            } else {
-              linfo.pure_append_or_inplace = false;
-            }
+            linfo.pure_append_or_inplace = false;
           }
         }
 
@@ -2144,41 +2143,42 @@ SaveDocumentResult save_document_in_db(
       upd.bind_text_static(7, document_id);
       upd.step_done();
     }
-    {
-      Statement updTasks(
-          db,
-          "UPDATE embedded_tasks SET page_index = ("
-          "SELECT p.page_index FROM elements e JOIN pages p ON p.id = e.page_id "
-          "WHERE e.id = embedded_tasks.source_id AND e.document_id = embedded_tasks.document_id"
-          ") WHERE document_id = ? AND source_kind = 'element_text' AND EXISTS ("
-          "SELECT 1 FROM elements e JOIN pages p ON p.id = e.page_id "
-          "WHERE e.id = embedded_tasks.source_id AND e.document_id = ?);");
-      updTasks.bind_text_static(1, document_id);
-      updTasks.bind_text_static(2, document_id);
-      updTasks.step_done();
-      Statement updElementFts(
-          db,
-          "UPDATE search_fts SET page_index = ("
-          "SELECT p.page_index FROM elements e JOIN pages p ON p.id = e.page_id "
-          "WHERE e.id = search_fts.entity_id AND e.document_id = search_fts.document_id"
-          ") WHERE document_id = ? AND entity_kind = 'element_text' AND EXISTS ("
-          "SELECT 1 FROM elements e JOIN pages p ON p.id = e.page_id "
-          "WHERE e.id = search_fts.entity_id AND e.document_id = ?);");
-      updElementFts.bind_text_static(1, document_id);
-      updElementFts.bind_text_static(2, document_id);
-      updElementFts.step_done();
-      Statement updPageFts(
-          db,
-          "UPDATE search_fts SET page_index = ("
-          "SELECT p.page_index FROM pages p WHERE p.id = search_fts.entity_id "
-          "AND p.document_id = search_fts.document_id"
-          ") WHERE document_id = ? AND entity_kind = 'page_title' AND EXISTS ("
-          "SELECT 1 FROM pages p WHERE p.id = search_fts.entity_id "
-          "AND p.document_id = ?);");
-      updPageFts.bind_text_static(1, document_id);
-      updPageFts.bind_text_static(2, document_id);
-      updPageFts.step_done();
-    }
+  }
+  if (request.contains("pageOrder") || request.contains("upsertPages") ||
+      request.contains("deletePages")) {
+    Statement updTasks(
+        db,
+        "UPDATE embedded_tasks SET page_index = ("
+        "SELECT p.page_index FROM elements e JOIN pages p ON p.id = e.page_id "
+        "WHERE e.id = embedded_tasks.source_id AND e.document_id = embedded_tasks.document_id"
+        ") WHERE document_id = ? AND source_kind = 'element_text' AND EXISTS ("
+        "SELECT 1 FROM elements e JOIN pages p ON p.id = e.page_id "
+        "WHERE e.id = embedded_tasks.source_id AND e.document_id = ?);");
+    updTasks.bind_text_static(1, document_id);
+    updTasks.bind_text_static(2, document_id);
+    updTasks.step_done();
+    Statement updElementFts(
+        db,
+        "UPDATE search_fts SET page_index = ("
+        "SELECT p.page_index FROM elements e JOIN pages p ON p.id = e.page_id "
+        "WHERE e.id = search_fts.entity_id AND e.document_id = search_fts.document_id"
+        ") WHERE document_id = ? AND entity_kind = 'element_text' AND EXISTS ("
+        "SELECT 1 FROM elements e JOIN pages p ON p.id = e.page_id "
+        "WHERE e.id = search_fts.entity_id AND e.document_id = ?);");
+    updElementFts.bind_text_static(1, document_id);
+    updElementFts.bind_text_static(2, document_id);
+    updElementFts.step_done();
+    Statement updPageFts(
+        db,
+        "UPDATE search_fts SET page_index = ("
+        "SELECT p.page_index FROM pages p WHERE p.id = search_fts.entity_id "
+        "AND p.document_id = search_fts.document_id"
+        ") WHERE document_id = ? AND entity_kind = 'page_title' AND EXISTS ("
+        "SELECT 1 FROM pages p WHERE p.id = search_fts.entity_id "
+        "AND p.document_id = ?);");
+    updPageFts.bind_text_static(1, document_id);
+    updPageFts.bind_text_static(2, document_id);
+    updPageFts.step_done();
   }
 
   if (request.contains("layerOrder")) {
