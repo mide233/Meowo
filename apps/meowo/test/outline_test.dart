@@ -1217,5 +1217,29 @@ final greeting = 'hello';
       expect(ctrl.blocks[0].text, isNot('Second edit'));
       ctrl.dispose();
     });
+
+    test('find and replace handles Unicode case-folding length expansion safely',
+        () async {
+      final created = repo.createDocument(
+        title: 'Unicode Find',
+        kind: DocumentKind.outline,
+      );
+      final ctrl = OutlineController(
+        repository: repo,
+        meta: created.document,
+        readOnly: false,
+      );
+      await ctrl.initialize();
+      // Turkish capital dotted I (\u0130) expands to length 2 under toLowerCase().
+      ctrl.updateBlockText(0, 'İstanbul alpha İstanbul', cursorOffset: 0);
+      ctrl.setFindOpen(true);
+      ctrl.setFindQuery('alpha');
+      expect(ctrl.findMatches, hasLength(1));
+      final m = ctrl.findMatches.single;
+      expect(ctrl.blocks[0].text.substring(m.start, m.end), 'alpha');
+      ctrl.replaceActiveMatch('beta');
+      expect(ctrl.blocks[0].text, 'İstanbul beta İstanbul');
+      ctrl.dispose();
+    });
   });
 }

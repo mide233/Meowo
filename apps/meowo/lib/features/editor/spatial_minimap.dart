@@ -46,6 +46,8 @@ class _SpatialMinimapState extends State<SpatialMinimap> {
   Rect _cachedContentBounds = const Rect.fromLTWH(0, 0, 1000, 700);
 
   ui.Picture? _staticPicture;
+  final List<ui.Picture> _retiredPictures = [];
+  bool _retireScheduled = false;
   PageModel? _picPage;
   Set<String> _picHidden = const {};
   Rect _picWorldBounds = Rect.zero;
@@ -53,10 +55,28 @@ class _SpatialMinimapState extends State<SpatialMinimap> {
   Color _picPrimary = const Color(0x00000000);
   Color _picStroke = const Color(0x00000000);
 
+  void _retirePicture(ui.Picture? picture) {
+    if (picture == null) return;
+    _retiredPictures.add(picture);
+    if (_retireScheduled) return;
+    _retireScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _retireScheduled = false;
+      for (final old in _retiredPictures) {
+        old.dispose();
+      }
+      _retiredPictures.clear();
+    });
+  }
+
   @override
   void dispose() {
     _staticPicture?.dispose();
     _staticPicture = null;
+    for (final old in _retiredPictures) {
+      old.dispose();
+    }
+    _retiredPictures.clear();
     super.dispose();
   }
 
@@ -96,7 +116,8 @@ class _SpatialMinimapState extends State<SpatialMinimap> {
         _picStroke == strokeColor) {
       return existing;
     }
-    existing?.dispose();
+    _staticPicture = null;
+    _retirePicture(existing);
     const pad = SpatialMinimap._pad;
     const width = SpatialMinimap._width;
     const height = SpatialMinimap._height;

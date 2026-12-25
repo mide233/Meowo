@@ -485,6 +485,10 @@ class AudioNoteController extends ChangeNotifier {
         _bestEffortDeleteFile(outPath);
         return false;
       }
+      final prevPending = _pendingRecordingPath;
+      if (prevPending != null && prevPending != outPath) {
+        _bestEffortDeleteFile(prevPending);
+      }
       _pendingRecordingPath = outPath;
       _isRecording = true;
       _recordingElapsedMs = 0;
@@ -539,6 +543,23 @@ class AudioNoteController extends ChangeNotifier {
   /// Whether a failed save left a recoverable recording path behind.
   bool get hasPendingRecording => _pendingRecordingPath != null;
 
+  /// Explicitly discards a pending unsaved recording after a save failure so
+  /// the user is never trapped in the editor.
+  void discardPendingRecording() {
+    if (_isRecording || _busy) return;
+    final pending = _pendingRecordingPath;
+    _pendingRecordingPath = null;
+    _recordingElapsedMs = 0;
+    _liveCues.clear();
+    if (_errorCode == 'save_failed') {
+      _errorCode = null;
+    }
+    if (pending != null) {
+      _bestEffortDeleteFile(pending);
+    }
+    _emit();
+  }
+
   /// Stops an active recording and streams the `.m4a` into the document's
   /// asset store via chunked `addAssetFromFile`. Safe to call even right
   /// before leaving a tab (pass [allowWhenDisposing] = true).
@@ -575,6 +596,9 @@ class AudioNoteController extends ChangeNotifier {
       final durationMs = recorded != null && recorded.durationMs > 0
           ? recorded.durationMs
           : _recordingElapsedMs;
+      if (durationMs > 0) {
+        _recordingElapsedMs = durationMs;
+      }
       final title = defaultTitleBuilder(_sessions.length + 1);
       final asset = await repository.addAssetFromFile(
         documentId,
@@ -820,8 +844,8 @@ class AudioNoteController extends ChangeNotifier {
             (e.code == 'asset_not_found' || e.code == 'not_found');
         if (!alreadyAbsent) {
           try {
-            _sessions = previous;
             _saveSessionsOrThrow(previous);
+            _sessions = previous;
           } catch (_) {}
           _errorCode = 'delete_failed';
           return false;
@@ -854,15 +878,17 @@ class AudioNoteController extends ChangeNotifier {
       _lastEmittedDimmed = const {};
       onDimmedElementsChanged?.call(const {});
     }
+    final pending = _pendingRecordingPath;
+    _pendingRecordingPath = null;
     if (_isRecording) {
       _isRecording = false;
-      final pending = _pendingRecordingPath;
-      _pendingRecordingPath = null;
       unawaited(
         _bridge.stopRecording().whenComplete(() {
           if (pending != null) _bestEffortDeleteFile(pending);
         }),
       );
+    } else if (pending != null) {
+      _bestEffortDeleteFile(pending);
     }
     if (_activeSession != null) {
       _activeSession = null;

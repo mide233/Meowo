@@ -942,12 +942,13 @@ extension OutlineControllerEditing on OutlineController {
   }
 
   void _recomputeFindMatches() {
-    final needle = _findQuery.trim().toLowerCase();
-    if (needle.isEmpty) {
+    final rawNeedle = _findQuery.trim();
+    if (rawNeedle.isEmpty) {
       _findMatches = const [];
       _findActiveIndex = 0;
       return;
     }
+    final pattern = RegExp(RegExp.escape(rawNeedle), caseSensitive: false);
     final hits = <OutlineFindMatch>[];
     for (var i = 0; i < _blocks.length; i++) {
       final b = _blocks[i];
@@ -955,40 +956,38 @@ extension OutlineControllerEditing on OutlineController {
         for (var r = 0; r < b.rows.length; r++) {
           final row = b.rows[r];
           for (var c = 0; c < row.length; c++) {
-            final hay = row[c].toLowerCase();
-            if (hay.isEmpty) continue;
-            var idx = 0;
-            while ((idx = hay.indexOf(needle, idx)) >= 0) {
+            final cell = row[c];
+            if (cell.isEmpty) continue;
+            for (final m in pattern.allMatches(cell)) {
+              if (m.start == m.end) continue;
               hits.add(
                 OutlineFindMatch(
                   blockIndex: i,
-                  start: idx,
-                  end: idx + needle.length,
+                  start: m.start,
+                  end: m.end,
                   field: OutlineFindField.tableCell,
                   tableRow: r,
                   tableColumn: c,
                 ),
               );
-              idx += needle.length;
             }
           }
         }
         continue;
       }
       for (final field in _outlineFindFieldsForBlock(b)) {
-        final hay = _outlineFindFieldText(b, field).toLowerCase();
+        final hay = _outlineFindFieldText(b, field);
         if (hay.isEmpty) continue;
-        var idx = 0;
-        while ((idx = hay.indexOf(needle, idx)) >= 0) {
+        for (final m in pattern.allMatches(hay)) {
+          if (m.start == m.end) continue;
           hits.add(
             OutlineFindMatch(
               blockIndex: i,
-              start: idx,
-              end: idx + needle.length,
+              start: m.start,
+              end: m.end,
               field: field,
             ),
           );
-          idx += needle.length;
         }
       }
     }

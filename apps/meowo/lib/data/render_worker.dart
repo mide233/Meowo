@@ -62,6 +62,7 @@ class NativeRenderWorker {
   ReceivePort? _exitPort;
   Future<void>? _starting;
   Completer<Object>? _startupAbort;
+  final List<Future<void>> _orphanCleanups = [];
   bool _disposed = false;
   bool _busy = false;
   int _nextId = 1;
@@ -90,6 +91,7 @@ class NativeRenderWorker {
     ReceivePort? responsePort;
     ReceivePort? errorPort;
     ReceivePort? exitPort;
+    var spawned = false;
     try {
       readyPort = ReceivePort();
       responsePort = ReceivePort();
@@ -132,25 +134,26 @@ class NativeRenderWorker {
         onError: errorPort.sendPort,
         onExit: exitPort.sendPort,
       );
+      spawned = true;
       final handshake = await Future.any<dynamic>([
         readyPort.first,
         abort.future.then<dynamic>((error) => throw error),
       ]).timeout(_handshakeTimeout);
       readyPort.close();
       readyPort = null;
+      final workerPort =
+          handshake is Map && handshake['ok'] == true && handshake['port'] is SendPort
+          ? handshake['port'] as SendPort
+          : null;
       if (generation != _workerGeneration || _disposed) {
-        throw MeowoException('invalid_handle', 'Render worker has been closed.');
-      }
-      if (handshake is Map &&
-          handshake['ok'] == true &&
-          handshake['port'] is SendPort) {
-        final workerPort = handshake['port'] as SendPort;
-        if (_disposed) {
+        if (workerPort != null) {
           try {
             workerPort.send(const {'cmd': 'close'});
           } catch (_) {}
-          throw MeowoException('invalid_handle', 'Render worker has been closed.');
         }
+        throw MeowoException('invalid_handle', 'Render worker has been closed.');
+      }
+      if (workerPort != null) {
         _sendPort = workerPort;
         _receivePort = responsePort;
         responsePort = null;
@@ -168,10 +171,19 @@ class NativeRenderWorker {
         );
       }
     } catch (e, st) {
-      readyPort?.close();
-      responsePort?.close();
-      errorPort?.close();
-      exitPort?.close();
+      if (spawned && readyPort != null) {
+        _retireOrphanedStartup(
+          readyPort: readyPort,
+          responsePort: responsePort,
+          errorPort: errorPort,
+          exitPort: exitPort,
+        );
+      } else {
+        readyPort?.close();
+        responsePort?.close();
+        errorPort?.close();
+        exitPort?.close();
+      }
       if (identical(_receivePort, responsePort)) _receivePort = null;
       if (identical(_errorPort, errorPort)) _errorPort = null;
       if (identical(_exitPort, exitPort)) _exitPort = null;
@@ -181,6 +193,43 @@ class NativeRenderWorker {
       if (identical(_starting, startingFuture)) _starting = null;
       if (identical(_startupAbort, abort)) _startupAbort = null;
     }
+  }
+
+  void _retireOrphanedStartup({
+    required ReceivePort readyPort,
+    required ReceivePort? responsePort,
+    required ReceivePort? errorPort,
+    required ReceivePort? exitPort,
+  }) {
+    late final Future<void> cleanup;
+    cleanup = () async {
+      try {
+        final dynamic handshake = await readyPort.first.timeout(
+          _handshakeTimeout,
+        );
+        if (handshake is Map && handshake['port'] is SendPort) {
+          final ackPort = ReceivePort();
+          try {
+            (handshake['port'] as SendPort).send(<String, dynamic>{
+              'cmd': 'close',
+              'ackPort': ackPort.sendPort,
+            });
+            await ackPort.first.timeout(const Duration(seconds: 2));
+          } catch (_) {
+          } finally {
+            ackPort.close();
+          }
+        }
+      } catch (_) {
+      } finally {
+        readyPort.close();
+        responsePort?.close();
+        errorPort?.close();
+        exitPort?.close();
+      }
+    }();
+    _orphanCleanups.add(cleanup);
+    cleanup.whenComplete(() => _orphanCleanups.remove(cleanup));
   }
 
   void _handleWorkerExit(int generation) {
@@ -474,6 +523,11 @@ class NativeRenderWorker {
       } finally {
         ackPort.close();
       }
+    }
+    if (_orphanCleanups.isNotEmpty) {
+      try {
+        await Future.wait(_orphanCleanups.toList()).timeout(timeout);
+      } catch (_) {}
     }
   }
 

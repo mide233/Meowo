@@ -407,17 +407,19 @@ extension _WorkspaceControllerCatalog on WorkspaceController {
 
   Future<void> _refreshCatalogSummaryCounts() async {
     if (_disposed) return;
+    final generation = _catalogGeneration;
     try {
       final results = await Future.wait<List<DocumentSummary>>([
         repository.listDocumentsAsync(),
         repository.listDocumentsAsync(trash: true),
       ]);
-      if (_disposed) return;
+      if (_disposed || generation != _catalogGeneration) return;
       _knownActiveDocs
         ..clear()
         ..addEntries(results[0].map((doc) => MapEntry(doc.id, doc)));
       _trashDocumentCount = results[1].length;
       _recomputeActiveCountsFromCache();
+      _notifyCatalog();
     } catch (_) {
       // Preserve existing counts when a summary refresh cannot complete.
     }

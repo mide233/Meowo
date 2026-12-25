@@ -481,16 +481,28 @@ class AudioNotesBar extends StatelessWidget {
           if (audio.errorCode == 'save_failed' &&
               audio.hasPendingRecording) ...[
             const SizedBox(height: 4),
-            TextButton(
-              key: const ValueKey('audio-retry-save'),
-              onPressed: audio.isBusy
-                  ? null
-                  : () => unawaited(
-                      audio.stopAndSaveRecording(
-                        defaultTitleBuilder: (n) => l10n.audioDefaultTitle(n),
-                      ),
-                    ),
-              child: Text(l10n.retry),
+            Wrap(
+              spacing: 8,
+              children: [
+                TextButton(
+                  key: const ValueKey('audio-retry-save'),
+                  onPressed: audio.isBusy
+                      ? null
+                      : () => unawaited(
+                          audio.stopAndSaveRecording(
+                            defaultTitleBuilder: (n) =>
+                                l10n.audioDefaultTitle(n),
+                          ),
+                        ),
+                  child: Text(l10n.retry),
+                ),
+                TextButton(
+                  key: const ValueKey('audio-discard-pending'),
+                  onPressed: audio.isBusy ? null : audio.discardPendingRecording,
+                  style: TextButton.styleFrom(foregroundColor: scheme.error),
+                  child: Text(l10n.delete),
+                ),
+              ],
             ),
           ],
         ],

@@ -527,13 +527,13 @@ class MainActivity : FlutterActivity() {
             val task = FutureTask<Unit> {
                 var cancelled = false
                 try {
-                    val source = File(path)
-                    if (!source.isFile || !source.canRead()) {
-                        throw IOException("Source file is not readable.")
-                    }
                     if (Thread.currentThread().isInterrupted || cancelledCopyUris.contains(uriText)) {
                         cancelled = true
                         throw IOException("Copy cancelled.")
+                    }
+                    val source = File(path)
+                    if (!source.isFile || !source.canRead()) {
+                        throw IOException("Source file is not readable.")
                     }
                     val output = contentResolver.openOutputStream(uri, "wt")
                         ?: throw IOException("Unable to open destination.")
@@ -577,7 +577,7 @@ class MainActivity : FlutterActivity() {
                     }
                 } catch (error: Exception) {
                     deleteDocumentBlocking(uri)
-                    val code = if (cancelled) "cancelled" else "copy_failed"
+                    val code = if (cancelled || cancelledCopyUris.contains(uriText)) "cancelled" else "copy_failed"
                     val message = error.message ?: "Unable to copy file."
                     mainHandler.post {
                         if (!pendingAsyncResults.remove(result)) return@post

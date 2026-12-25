@@ -532,9 +532,42 @@ void main() {
         defaultTitleBuilder: (n) => 'Retry $n',
       );
       expect(retried, isNotNull);
+      expect(retried!.durationMs, greaterThan(0));
       expect(audio.errorCode, isNull);
       expect(audio.hasPendingRecording, isFalse);
       expect(audio.sessions, hasLength(1));
+    });
+
+    test('discardPendingRecording clears failed recording state', () async {
+      final harness = await createHarness();
+      addTearDown(harness.dispose);
+      final repo = _FailFirstAudioAssetRepository(
+        core: harness.core,
+        libraryRoot: harness.dir.path,
+      );
+      final opened = repo.createDocument(
+        title: 'Discard Lecture',
+        kind: DocumentKind.paged,
+      );
+      final audio = AudioNoteController(
+        repository: repo,
+        documentId: opened.document.id,
+        readOnly: false,
+        bridge: _FakeAudioBridge(),
+      );
+      addTearDown(audio.dispose);
+
+      expect(await audio.startRecording(), isTrue);
+      expect(
+        await audio.stopAndSaveRecording(
+          defaultTitleBuilder: (n) => 'Discard $n',
+        ),
+        isNull,
+      );
+      expect(audio.hasPendingRecording, isTrue);
+      audio.discardPendingRecording();
+      expect(audio.hasPendingRecording, isFalse);
+      expect(audio.errorCode, isNull);
     });
   });
 }

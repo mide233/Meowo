@@ -468,7 +468,7 @@ class OutlineController extends ChangeNotifier {
   /// so edits are never silently dropped.
   Future<bool> selectPage(String pageId) async {
     if (_activePage?.id == pageId && !_loading) return true;
-    if (_dirty) {
+    if (_dirty || _flushInflight != null) {
       final ok = await flush();
       if (!ok) return false;
     }
@@ -489,7 +489,7 @@ class OutlineController extends ChangeNotifier {
   /// (e.g. wikilink rewrite on rename). No-op when dirty edits are pending.
   Future<void> reloadActivePageFromDisk() async {
     final page = _activePage;
-    if (_disposed || _dirty || page == null) return;
+    if (_disposed || _dirty || _flushInflight != null || page == null) return;
     final gen = ++_loadGen;
     try {
       await _reloadPageList();
@@ -552,7 +552,7 @@ class OutlineController extends ChangeNotifier {
     bool openAfter = true,
   }) async {
     if (readOnly) return null;
-    if (_dirty && openAfter) {
+    if ((_dirty || _flushInflight != null) && openAfter) {
       final ok = await flush();
       if (!ok) return null;
     }
@@ -799,7 +799,11 @@ class OutlineController extends ChangeNotifier {
 
   Future<void> archivePage(String pageId, {required bool archived}) async {
     if (readOnly) return;
-    if (_dirty && _activePage?.id == pageId && !await flush()) return;
+    if ((_dirty || _flushInflight != null) &&
+        (_dirtyPageId ?? _activePage?.id) == pageId &&
+        !await flush()) {
+      return;
+    }
     repository.archiveOutlinePage(documentId, pageId, archived: archived);
     await _reloadPageList();
     if (archived && _activePage?.id == pageId && activePages.isNotEmpty) {
@@ -810,7 +814,8 @@ class OutlineController extends ChangeNotifier {
 
   Future<void> trashPage(String pageId) async {
     if (readOnly) return;
-    if (_dirty && (_dirtyPageId ?? _activePage?.id) == pageId) {
+    if ((_dirty || _flushInflight != null) &&
+        (_dirtyPageId ?? _activePage?.id) == pageId) {
       final flushed = await flush();
       if (!flushed) {
         _notify();
@@ -1108,6 +1113,11 @@ class OutlineController extends ChangeNotifier {
           contentMarkdown: mdSnap,
         );
         if (_disposed) return true;
+        if (_activePage?.id != pageId) {
+          // Active page changed while this async write was in flight; never
+          // re-serialize the newly loaded page back onto the previous pageId.
+          return true;
+        }
         if (_flushSyncGeneration != syncGeneration) {
           // A synchronous flush persisted newer data while this async write was
           // in flight. Re-persist the latest snapshot so the older write cannot

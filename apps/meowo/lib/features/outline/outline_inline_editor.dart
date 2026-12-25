@@ -266,30 +266,21 @@ void _appendWithFindHighlight(
   bool isActive, {
   GestureRecognizer? recognizer,
 }) {
-  final lower = text.toLowerCase();
-  final needle = query.toLowerCase();
+  final pattern = RegExp(RegExp.escape(query), caseSensitive: false);
+  final dark = scheme.brightness == Brightness.dark;
   var idx = 0;
-  while (idx < text.length) {
-    final hit = lower.indexOf(needle, idx);
-    if (hit < 0) {
+  for (final match in pattern.allMatches(text)) {
+    if (match.start == match.end) continue;
+    if (match.start > idx) {
       out.add(TextSpan(
-        text: text.substring(idx),
-        style: style,
-        recognizer: recognizer,
-      ));
-      break;
-    }
-    if (hit > idx) {
-      out.add(TextSpan(
-        text: text.substring(idx, hit),
+        text: text.substring(idx, match.start),
         style: style,
         recognizer: recognizer,
       ));
     }
-    final dark = scheme.brightness == Brightness.dark;
     out.add(
       TextSpan(
-        text: text.substring(hit, hit + needle.length),
+        text: text.substring(match.start, match.end),
         recognizer: recognizer,
         style: style.copyWith(
           backgroundColor: isActive
@@ -301,7 +292,14 @@ void _appendWithFindHighlight(
         ),
       ),
     );
-    idx = hit + needle.length;
+    idx = match.end;
+  }
+  if (idx < text.length) {
+    out.add(TextSpan(
+      text: text.substring(idx),
+      style: style,
+      recognizer: recognizer,
+    ));
   }
 }
 

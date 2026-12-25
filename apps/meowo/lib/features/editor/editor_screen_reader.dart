@@ -819,7 +819,7 @@ extension _EditorScreenReader on EditorScreenState {
     }
   }
 
-  Future<void> _stopAudioAndLeaveIfNeeded({required bool leaveAfter}) async {
+  Future<bool> _stopAudioAndLeaveIfNeeded({required bool leaveAfter}) async {
     final audio = _audioNotes;
     if (audio != null &&
         (audio.isRecording || audio.hasPendingRecording)) {
@@ -827,23 +827,35 @@ extension _EditorScreenReader on EditorScreenState {
       final saved = await audio.stopAndSaveRecording(
         defaultTitleBuilder: (n) => l10n.audioDefaultTitle(n),
       );
-      if (!mounted) return;
+      if (!mounted) return false;
       if (saved == null) {
-        _showErrorSnackText(l10n.saveFailedBody);
-        return;
+        if (leaveAfter && audio.hasPendingRecording) {
+          final discard = await showConfirmDialog(
+            context,
+            title: l10n.saveFailed,
+            content: Text(l10n.saveFailedBody),
+            confirmLabel: l10n.delete,
+            destructive: true,
+          );
+          if (!mounted) return false;
+          if (!discard) return false;
+          audio.discardPendingRecording();
+        } else {
+          _showErrorSnackText(l10n.saveFailedBody);
+          return false;
+        }
+      } else {
+        _showSnack(l10n.audioNotesTitle);
       }
-      _showSnack(l10n.audioNotesTitle);
     }
-    if (leaveAfter && mounted) {
-      await widget.workspace.showLibrary();
-    }
+    return true;
   }
 
   Future<void> _back() async {
     if (_audioNotes?.isRecording == true ||
         _audioNotes?.hasPendingRecording == true) {
-      await _stopAudioAndLeaveIfNeeded(leaveAfter: true);
-      return;
+      final ok = await _stopAudioAndLeaveIfNeeded(leaveAfter: true);
+      if (!ok || !mounted || controller.isDisposed) return;
     }
     if (_readerScrollActive) {
       final committed = await _commitReaderScrollAnchor();
