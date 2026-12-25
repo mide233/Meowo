@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'motion.dart';
+
 /// Shared tonal surface hierarchy, continuous superellipse shapes, and
 /// neutral image-outline recipes.
 ///
@@ -236,7 +238,7 @@ class _MeowoHorizontalFadeState extends State<MeowoHorizontalFade> {
   @override
   Widget build(BuildContext context) {
     final reduced = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    final duration = reduced ? Duration.zero : const Duration(milliseconds: 140);
+    final duration = reduced ? Duration.zero : MeowoMotion.exitFast;
     final transparent = widget.fadeColor.withValues(alpha: 0);
     return Stack(
       children: [
@@ -262,7 +264,7 @@ class _MeowoHorizontalFadeState extends State<MeowoHorizontalFade> {
             child: IgnorePointer(
               child: AnimatedContainer(
                 duration: duration,
-                curve: Curves.easeOutCubic,
+                curve: MeowoMotion.standard,
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     begin: AlignmentDirectional.centerStart,
@@ -285,7 +287,7 @@ class _MeowoHorizontalFadeState extends State<MeowoHorizontalFade> {
             child: IgnorePointer(
               child: AnimatedContainer(
                 duration: duration,
-                curve: Curves.easeOutCubic,
+                curve: MeowoMotion.standard,
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     begin: AlignmentDirectional.centerStart,

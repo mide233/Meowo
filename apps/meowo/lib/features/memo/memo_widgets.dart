@@ -8,13 +8,18 @@ class _TimelineEntry {
 }
 
 class _MiniMdChip extends StatelessWidget {
-  const _MiniMdChip(this.label, this.onTap) : icon = null;
-  const _MiniMdChip.icon({required IconData this.icon, required this.onTap})
-      : label = null;
+  const _MiniMdChip(this.label, this.onTap, {this.floating = false})
+      : icon = null;
+  const _MiniMdChip.icon({
+    required IconData this.icon,
+    required this.onTap,
+    this.floating = false,
+  }) : label = null;
 
   final String? label;
   final IconData? icon;
   final VoidCallback onTap;
+  final bool floating;
 
   @override
   Widget build(BuildContext context) {
@@ -22,7 +27,9 @@ class _MiniMdChip extends StatelessWidget {
     return Padding(
       padding: const EdgeInsetsDirectional.only(end: 6),
       child: Material(
-        color: MeowoSurface.blockColor(scheme),
+        color: floating
+            ? MeowoSurface.floatingTileColor(scheme)
+            : MeowoSurface.blockColor(scheme),
         borderRadius: BorderRadius.circular(MeowoRadius.xs),
         child: InkWell(
           borderRadius: BorderRadius.circular(MeowoRadius.xs),

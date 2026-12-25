@@ -375,7 +375,7 @@ class _CoverStudioSheetState extends State<_CoverStudioSheet> {
                     child: _style == DocumentCoverStyle.pagePreview
                         ? Container(
                             decoration: BoxDecoration(
-                              color: MeowoSurface.cardColor(scheme),
+                              color: MeowoSurface.floatingTileColor(scheme),
                               borderRadius: BorderRadius.circular(MeowoRadius.sm),
                               border: Border.all(
                                 color: MeowoSurface.dividerColor(scheme),

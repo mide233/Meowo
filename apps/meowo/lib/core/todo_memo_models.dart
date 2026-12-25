@@ -162,15 +162,20 @@ class SourceRef {
   bool get hasDocument => documentId != null && documentId!.isNotEmpty;
   bool get hasMemo => memoId != null && memoId!.isNotEmpty;
 
-  String displayLabel({String fallbackTitle = 'Document'}) {
+  String displayLabel({
+    String fallbackTitle = 'Document',
+    String Function(String page)? formatPage,
+  }) {
     final title = (documentTitle ?? '').trim().isNotEmpty
         ? documentTitle!.trim()
         : fallbackTitle;
     if (pageLabel != null && pageLabel!.trim().isNotEmpty) {
-      return '$title · p.${pageLabel!.trim()}';
+      final p = pageLabel!.trim();
+      return '$title · ${formatPage != null ? formatPage(p) : 'p.$p'}';
     }
     if (pageIndex != null && pageIndex! >= 0) {
-      return '$title · p.${pageIndex! + 1}';
+      final p = '${pageIndex! + 1}';
+      return '$title · ${formatPage != null ? formatPage(p) : 'p.$p'}';
     }
     return title;
   }

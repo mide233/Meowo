@@ -237,8 +237,9 @@ class TodoController extends ChangeNotifier {
         listId ?? (filter == TodoSmartFilter.list ? selectedListId : null);
     final effectiveImportant =
         important ?? (filter == TodoSmartFilter.important);
-    final effectiveMyDay =
-        myDayDate ?? (filter == TodoSmartFilter.myDay ? today : null);
+    final effectiveMyDay = myDayDate != null
+        ? (myDayDate.isEmpty ? null : myDayDate)
+        : (filter == TodoSmartFilter.myDay ? today : null);
     final effectiveDue =
         dueDate ?? (filter == TodoSmartFilter.planned ? today : null);
     final created = repository.createTodoItem(

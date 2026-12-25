@@ -282,8 +282,11 @@ class _LibraryEmptyEntranceState extends State<_LibraryEmptyEntrance>
   Widget build(BuildContext context) {
     return FadeTransition(
       opacity: _curve,
-      child: ScaleTransition(
-        scale: Tween<double>(begin: 0.96, end: 1.0).animate(_curve),
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(0, 0.03),
+          end: Offset.zero,
+        ).animate(_curve),
         child: widget.child,
       ),
     );

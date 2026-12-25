@@ -870,7 +870,7 @@ class MeowoSidebarIndicator extends StatefulWidget {
 
 class _MeowoSidebarIndicatorState extends State<MeowoSidebarIndicator>
     with SingleTickerProviderStateMixin {
-  static const _duration = Duration(milliseconds: 230);
+  static const _duration = MeowoMotion.enterMedium;
 
   late final AnimationController _controller = AnimationController(
     vsync: this,
@@ -952,13 +952,11 @@ class _MeowoSidebarIndicatorState extends State<MeowoSidebarIndicator>
       child: IgnorePointer(
         child: AnimatedScale(
           scale: visible ? 1.0 : 0.35,
-          duration:
-              reduced ? Duration.zero : const Duration(milliseconds: 160),
-          curve: Curves.easeOutCubic,
+          duration: reduced ? Duration.zero : MeowoMotion.enterFast,
+          curve: MeowoMotion.standard,
           child: AnimatedContainer(
-            duration:
-                reduced ? Duration.zero : const Duration(milliseconds: 150),
-            curve: Curves.easeOutCubic,
+            duration: reduced ? Duration.zero : MeowoMotion.exitFast,
+            curve: MeowoMotion.standard,
             decoration: ShapeDecoration(
               color: color.withValues(alpha: visible ? 1.0 : 0.0),
               shape: const StadiumBorder(),

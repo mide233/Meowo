@@ -157,6 +157,9 @@ extension _WorkspaceControllerIo on WorkspaceController {
     final result = repository.renameDocument(id, title);
     final tab = _tabs.where((t) => t.documentId == id).firstOrNull;
     tab?.applyExternalMeta(title: result.title, updatedAt: result.updatedAt);
+    if (tab != null) {
+      _shellNotifier.emit();
+    }
     final cached = _knownActiveDocs[id];
     if (cached != null) {
       _knownActiveDocs[id] = _copyKnownDoc(

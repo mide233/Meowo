@@ -310,10 +310,11 @@ extension _LibraryScreenActions on LibraryScreenState {
           case 'view':
             _setState(() => _listView = !_listView);
           case 'select':
-            _setState(() {
-              _selecting = !_selecting;
-              if (!_selecting) _selected.clear();
-            });
+            if (_selecting) {
+              _clearSelection();
+            } else {
+              _startSelection();
+            }
           case 'sort_updated':
             unawaited(_guard(() => workspace.setSort(LibrarySort.updated)));
           case 'sort_opened':

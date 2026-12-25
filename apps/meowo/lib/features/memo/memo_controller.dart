@@ -45,6 +45,7 @@ class MemoController extends ChangeNotifier {
   List<MemoItemModel> memos = const [];
   List<MemoTagCount> tags = const [];
   int total = 0;
+  int allTotal = 0;
   bool hasMore = false;
   String? _pendingFocusMemoId;
   int _focusGeneration = 0;
@@ -174,6 +175,11 @@ class MemoController extends ChangeNotifier {
     );
     memos = result.memos;
     total = result.total;
+    if (query.trim().isEmpty && selectedTag == null && !pinnedOnly) {
+      allTotal = result.total;
+    } else {
+      allTotal = repository.listMemos(limit: 1, offset: 0).total;
+    }
     hasMore = result.hasMore;
     tags = repository.listMemoTags();
     _initialized = true;
@@ -192,10 +198,16 @@ class MemoController extends ChangeNotifier {
       offset: 0,
     );
     final nextTags = await repository.listMemoTagsAsync();
+    final isUnfiltered =
+        query.trim().isEmpty && selectedTag == null && !pinnedOnly;
+    final nextAllTotal = isUnfiltered
+        ? result.total
+        : (await repository.listMemosAsync(limit: 1, offset: 0)).total;
     if (_disposed || gen != _refreshGen) return;
     _failedThumbs.clear();
     memos = result.memos;
     total = result.total;
+    allTotal = nextAllTotal;
     hasMore = result.hasMore;
     tags = nextTags;
     _initialized = true;

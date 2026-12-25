@@ -96,18 +96,24 @@ class _QuickOptionPill extends StatelessWidget {
     required this.label,
     required this.active,
     required this.onTap,
+    this.floating = false,
   });
 
   final IconData icon;
   final String label;
   final bool active;
   final VoidCallback onTap;
+  final bool floating;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Material(
-      color: active ? scheme.primaryContainer : MeowoSurface.blockColor(scheme),
+      color: active
+          ? scheme.primaryContainer
+          : (floating
+                ? MeowoSurface.floatingTileColor(scheme)
+                : MeowoSurface.blockColor(scheme)),
       borderRadius: BorderRadius.circular(MeowoRadius.pill),
       child: InkWell(
         borderRadius: BorderRadius.circular(MeowoRadius.pill),

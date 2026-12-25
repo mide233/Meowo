@@ -369,4 +369,58 @@ void main() {
     expect(memo.pinnedOnly, isFalse);
     expect(notifies, 2);
   });
+
+  test(
+    'Round-2: MemoController.allTotal, SourceRef.formatPage, Todo opt-out, and tab rename shell notify',
+    () async {
+      // 1. MemoController.allTotal stays unfiltered when filtering by tag/pin.
+      final memo = workspace.memoController;
+      workspace.repository.createMemo(basicMarkdown: 'First #alpha');
+      workspace.repository.createMemo(basicMarkdown: 'Second #beta');
+      memo.refresh();
+      expect(memo.allTotal, 2);
+      memo.setFilter(tag: 'alpha');
+      expect(memo.total, 1);
+      expect(memo.allTotal, 2);
+      memo.setFilter(clearTag: true);
+
+      // 2. SourceRef.displayLabel supports localized formatPage callback.
+      const sref = SourceRef(
+        documentId: 'd1',
+        documentTitle: 'Book',
+        pageIndex: 4,
+      );
+      expect(sref.displayLabel(), 'Book · p.5');
+      expect(
+        sref.displayLabel(formatPage: (p) => '第 $p 页'),
+        'Book · 第 5 页',
+      );
+
+      // 3. TodoController.addTask allows opting out of My Day / Important.
+      final todo = workspace.todoController;
+      todo.selectSmartFilter(TodoSmartFilter.myDay);
+      final optedOut = todo.addTask(title: 'Not My Day', myDayDate: '');
+      expect(optedOut.myDayDate, isNull);
+      todo.selectSmartFilter(TodoSmartFilter.important);
+      final notImp = todo.addTask(title: 'Not Important', important: false);
+      expect(notImp.important, isFalse);
+
+      // 4. Renaming an open document emits shellListenable so _TabsBar updates.
+      await workspace.createDocument(
+        title: 'Old Tab Title',
+        kind: DocumentKind.paged,
+      );
+      final docId = workspace.activeTab!.documentId;
+      var shellNotifies = 0;
+      void onShell() => shellNotifies++;
+      workspace.shellListenable.addListener(onShell);
+      try {
+        await workspace.renameDocument(docId, 'New Tab Title');
+        expect(shellNotifies, greaterThan(0));
+        expect(workspace.activeTab!.meta.title, 'New Tab Title');
+      } finally {
+        workspace.shellListenable.removeListener(onShell);
+      }
+    },
+  );
 }

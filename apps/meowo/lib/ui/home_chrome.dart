@@ -997,9 +997,7 @@ Widget _buildSettingsBody(
       Container(
         width: double.infinity,
         decoration: BoxDecoration(
-          color: scheme.brightness == Brightness.dark
-              ? scheme.surfaceContainer
-              : MeowoSurface.blockColor(scheme),
+          color: MeowoSurface.floatingTileColor(scheme),
           borderRadius: BorderRadius.circular(MeowoRadius.sm),
           border: MeowoSurface.hairlineBorder(dialogContext),
         ),

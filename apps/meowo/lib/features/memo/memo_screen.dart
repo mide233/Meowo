@@ -191,7 +191,12 @@ class MemoScreenState extends State<MemoScreen> {
     });
   }
 
-  void _scrollToMemo(String memoId, {int attempt = 0}) {
+  void _scrollToMemo(
+    String memoId, {
+    int attempt = 0,
+    double? lowPx,
+    double? highPx,
+  }) {
     if (!mounted) return;
     final itemCtx = _memoItemKeys[memoId]?.currentContext;
     if (itemCtx != null) {
@@ -207,18 +212,50 @@ class MemoScreenState extends State<MemoScreen> {
       );
       return;
     }
-    if (!_scroll.hasClients || attempt >= 5) return;
+    if (!_scroll.hasClients || attempt >= 8) return;
     final entries = _timelineEntriesFor(context.l10n, memoController.memos);
     final idx = entries.indexWhere((e) => e.memo?.id == memoId);
     if (idx < 0 || entries.isEmpty) return;
-    final total = entries.length + (memoController.hasMore ? 1 : 0);
-    final fraction =
-        ((idx + (memoController.hasMore ? 1 : 0)) / math.max(1, total - 1))
-            .clamp(0.0, 1.0);
     final maxExtent = _scroll.position.maxScrollExtent;
-    _scroll.jumpTo((fraction * maxExtent).clamp(0.0, maxExtent));
+    var lo = (lowPx ?? 0.0).clamp(0.0, maxExtent);
+    var hi = (highPx ?? maxExtent).clamp(lo, maxExtent);
+    double nextPx;
+    if (attempt == 0) {
+      final total = entries.length + (memoController.hasMore ? 1 : 0);
+      final fraction =
+          ((idx + (memoController.hasMore ? 1 : 0)) / math.max(1, total - 1))
+              .clamp(0.0, 1.0);
+      nextPx = (fraction * maxExtent).clamp(0.0, maxExtent);
+    } else {
+      final currentPx = _scroll.offset.clamp(0.0, maxExtent);
+      int? minVisibleIdx;
+      int? maxVisibleIdx;
+      for (var i = 0; i < entries.length; i++) {
+        final id = entries[i].memo?.id;
+        if (id == null) continue;
+        if (_memoItemKeys[id]?.currentContext != null) {
+          minVisibleIdx ??= i;
+          maxVisibleIdx = i;
+        }
+      }
+      if (minVisibleIdx != null && maxVisibleIdx != null) {
+        if (idx < minVisibleIdx) {
+          hi = math.min(hi, currentPx);
+        } else if (idx > maxVisibleIdx) {
+          lo = math.max(lo, currentPx);
+        }
+      }
+      nextPx = ((lo + hi) * 0.5).clamp(0.0, maxExtent);
+      if ((nextPx - currentPx).abs() < 4.0) return;
+    }
+    _scroll.jumpTo(nextPx);
     WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _scrollToMemo(memoId, attempt: attempt + 1),
+      (_) => _scrollToMemo(
+        memoId,
+        attempt: attempt + 1,
+        lowPx: lo,
+        highPx: hi,
+      ),
     );
   }
 
@@ -910,7 +947,9 @@ class MemoScreenState extends State<MemoScreen> {
                               constraints: const BoxConstraints(maxWidth: 156),
                               padding: const EdgeInsets.symmetric(horizontal: 10),
                               decoration: BoxDecoration(
-                                color: MeowoSurface.blockColor(scheme),
+                                color: floating
+                                    ? MeowoSurface.floatingTileColor(scheme)
+                                    : MeowoSurface.blockColor(scheme),
                                 borderRadius: BorderRadius.circular(
                                   MeowoRadius.sm,
                                 ),
@@ -1002,7 +1041,9 @@ class MemoScreenState extends State<MemoScreen> {
                             MeowoType.caption)
                         .clamp(0.0, 24.0),
                 child: MeowoHorizontalFade(
-                  fadeColor: MeowoSurface.cardColor(scheme),
+                  fadeColor: floating
+                      ? MeowoSurface.floatingColor(scheme)
+                      : MeowoSurface.cardColor(scheme),
                   leadingWidth: 12,
                   trailingWidth: 18,
                   child: ListView(
@@ -1013,17 +1054,46 @@ class MemoScreenState extends State<MemoScreen> {
                       right: 14,
                     ),
                     children: [
-                      _MiniMdChip('H1', () => _prefixComposerLine('# ')),
-                      _MiniMdChip('B', () => _wrapComposer('**', '**', 'bold')),
-                      _MiniMdChip('I', () => _wrapComposer('*', '*', 'italic')),
-                      _MiniMdChip('</>', () => _wrapComposer('`', '`', 'code')),
-                      _MiniMdChip('>', () => _prefixComposerLine('> ')),
-                      _MiniMdChip('•', () => _prefixComposerLine('- ')),
+                      _MiniMdChip(
+                        'H1',
+                        () => _prefixComposerLine('# '),
+                        floating: floating,
+                      ),
+                      _MiniMdChip(
+                        'B',
+                        () => _wrapComposer('**', '**', 'bold'),
+                        floating: floating,
+                      ),
+                      _MiniMdChip(
+                        'I',
+                        () => _wrapComposer('*', '*', 'italic'),
+                        floating: floating,
+                      ),
+                      _MiniMdChip(
+                        '</>',
+                        () => _wrapComposer('`', '`', 'code'),
+                        floating: floating,
+                      ),
+                      _MiniMdChip(
+                        '>',
+                        () => _prefixComposerLine('> '),
+                        floating: floating,
+                      ),
+                      _MiniMdChip(
+                        '•',
+                        () => _prefixComposerLine('- '),
+                        floating: floating,
+                      ),
                       _MiniMdChip.icon(
                         icon: Icons.check_box_outlined,
                         onTap: () => _prefixComposerLine('- [ ] '),
+                        floating: floating,
                       ),
-                      _MiniMdChip('#tag', () => _insertTagIntoComposer('')),
+                      _MiniMdChip(
+                        '#tag',
+                        () => _insertTagIntoComposer(''),
+                        floating: floating,
+                      ),
                     ],
                   ),
                 ),
@@ -1040,7 +1110,9 @@ class MemoScreenState extends State<MemoScreen> {
                 Expanded(
                   child: Container(
                     decoration: BoxDecoration(
-                      color: MeowoSurface.blockColor(scheme),
+                      color: floating
+                          ? MeowoSurface.floatingTileColor(scheme)
+                          : MeowoSurface.blockColor(scheme),
                       borderRadius: BorderRadius.circular(18),
                     ),
                     padding: const EdgeInsets.symmetric(horizontal: 14),

@@ -26,6 +26,7 @@ class SourceRefChip extends StatelessWidget {
     final l10n = context.l10n;
     final label = sourceRef.displayLabel(
       fallbackTitle: sourceRef.hasMemo ? l10n.navMemo : l10n.untitled,
+      formatPage: (p) => l10n.pageShort(p),
     );
     final icon = sourceRef.hasDocument
         ? Icons.auto_stories_outlined

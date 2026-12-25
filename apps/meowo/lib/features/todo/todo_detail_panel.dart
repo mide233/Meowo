@@ -130,8 +130,11 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
     if (item == null || widget.controller.readOnly || _deleted) return true;
     final nextTitle = _title.text.trim();
     final nextNote = _note.text;
-    final titleChanged = nextTitle != item.title;
+    final titleChanged = nextTitle.isNotEmpty && nextTitle != item.title;
     final noteChanged = nextNote != item.note;
+    if (!fromDispose && nextTitle.isEmpty && _title.text != item.title) {
+      _title.text = item.title;
+    }
     if (!titleChanged && !noteChanged) return true;
     try {
       if (fromDispose) {
@@ -793,7 +796,12 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
               ),
             ),
             Container(
-              padding: const EdgeInsets.fromLTRB(16, 8, 12, 10),
+              padding: EdgeInsets.fromLTRB(
+                16,
+                8,
+                12,
+                widget.docked ? 10 : 10 + MediaQuery.paddingOf(context).bottom,
+              ),
               decoration: BoxDecoration(
                 border: Border(
                   top: BorderSide(

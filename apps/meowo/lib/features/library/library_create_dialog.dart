@@ -373,7 +373,7 @@ class _PaperTemplateCard extends StatelessWidget {
         materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
         padding: const EdgeInsets.all(6),
         labelPadding: EdgeInsets.zero,
-        backgroundColor: MeowoSurface.blockColor(scheme),
+        backgroundColor: MeowoSurface.floatingTileColor(scheme),
         selectedColor: scheme.primaryContainer,
         side: BorderSide(
           color: selected ? scheme.primary : MeowoSurface.dividerColor(scheme),

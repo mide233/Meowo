@@ -67,7 +67,7 @@ class _MeowoSwipeActionTileState extends State<MeowoSwipeActionTile>
     super.initState();
     _settleCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 220),
+      duration: MeowoMotion.enterMedium,
     )..addListener(_onSettleTick);
   }
 
@@ -93,7 +93,7 @@ class _MeowoSwipeActionTileState extends State<MeowoSwipeActionTile>
 
   void _onSettleTick() {
     if (!mounted) return;
-    final t = Curves.easeOutCubic.transform(_settleCtrl.value);
+    final t = MeowoMotion.standard.transform(_settleCtrl.value);
     setState(() {
       _dx = _settleStartDx * (1.0 - t);
     });

@@ -192,6 +192,8 @@ class _MeowoShellState extends State<MeowoShell>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AppLifecycleListener _lifecycle;
   final GlobalKey<EditorScreenState> _editorKey = GlobalKey<EditorScreenState>();
+  final GlobalKey<EditorScreenState> _secondaryEditorKey =
+      GlobalKey<EditorScreenState>();
   final GlobalKey<_HomeWorkspaceHostState> _homeHostKey =
       GlobalKey<_HomeWorkspaceHostState>();
   final GlobalKey _libraryRootKey = GlobalKey();
@@ -1069,7 +1071,7 @@ class _MeowoShellState extends State<MeowoShell>
                                   AnimatedContainer(
                                     duration: MeowoMotion.reduce(context)
                                         ? Duration.zero
-                                        : const Duration(milliseconds: 160),
+                                        : MeowoMotion.enterFast,
                                     height: 2,
                                     color: !rightFocused
                                         ? scheme.primary
@@ -1206,7 +1208,7 @@ class _MeowoShellState extends State<MeowoShell>
                                   AnimatedContainer(
                                     duration: MeowoMotion.reduce(context)
                                         ? Duration.zero
-                                        : const Duration(milliseconds: 160),
+                                        : MeowoMotion.enterFast,
                                     height: 2,
                                     color: rightFocused
                                         ? scheme.primary
@@ -1215,9 +1217,7 @@ class _MeowoShellState extends State<MeowoShell>
                                   Expanded(
                                     child: hasCompanionDoc
                                         ? EditorScreen(
-                                            key: ValueKey(
-                                              'meowo-split-secondary-${displayCompanion.documentId}',
-                                            ),
+                                            key: _secondaryEditorKey,
                                             controller: displayCompanion,
                                             workspace: workspace,
                                           )
@@ -1347,25 +1347,25 @@ class _MeowoShellState extends State<MeowoShell>
                         _shellTransition == _ShellTransitionKind.enterDocument;
                     final showLib =
                         atRestLib || (entering ? (t < 0.30) : (t < 0.70));
-                    final double scale;
+                    final double dy;
                     if (atRestLib || !showLib) {
-                      scale = 1.0;
+                      dy = 0.0;
                     } else if (entering) {
                       final e = Curves.easeInCubic.transform(
                         (t / 0.30).clamp(0.0, 1.0),
                       );
-                      scale = 1.0 - 0.014 * e;
+                      dy = -6.0 * e;
                     } else {
                       final inP = (((1.0 - t) - 0.30) / 0.70).clamp(0.0, 1.0);
                       final e = Curves.easeOutCubic.transform(inP);
-                      scale = 0.986 + 0.014 * e;
+                      dy = -6.0 * (1.0 - e);
                     }
                     return _PaintGate(
                       visible: showLib,
                       child: Transform(
-                        transform: scale == 1.0
+                        transform: dy == 0.0
                             ? Matrix4.identity()
-                            : Matrix4.diagonal3Values(scale, scale, 1.0),
+                            : Matrix4.translationValues(0.0, dy, 0.0),
                         alignment: Alignment.center,
                         child: child,
                       ),
@@ -1385,7 +1385,14 @@ class _MeowoShellState extends State<MeowoShell>
             onPopInvokedWithResult: (didPop, _) {
               if (didPop || importing) return;
               if (currentTab != null) {
-                if (_editorKey.currentState?.handleBack() ?? false) {
+                final firstKey = workspace.splitFocusSecondary
+                    ? _secondaryEditorKey
+                    : _editorKey;
+                final secondKey = workspace.splitFocusSecondary
+                    ? _editorKey
+                    : _secondaryEditorKey;
+                if ((firstKey.currentState?.handleBack() ?? false) ||
+                    (secondKey.currentState?.handleBack() ?? false)) {
                   return;
                 }
                 unawaited(_guard(workspace.showLibrary));
@@ -1493,19 +1500,12 @@ class _MeowoShellState extends State<MeowoShell>
                                                   );
                                               final e = Curves.easeOutCubic
                                                   .transform(inP);
-                                              final s = 0.976 + 0.024 * e;
                                               final dy = (1.0 - e) * 12.0;
                                               matrix =
                                                   Matrix4.translationValues(
                                                     0.0,
                                                     dy,
                                                     0.0,
-                                                  )..multiply(
-                                                    Matrix4.diagonal3Values(
-                                                      s,
-                                                      s,
-                                                      1.0,
-                                                    ),
                                                   );
                                             } else {
                                               final outP =
@@ -1515,19 +1515,12 @@ class _MeowoShellState extends State<MeowoShell>
                                                   );
                                               final e = Curves.easeInCubic
                                                   .transform(outP);
-                                              final s = 1.0 - 0.020 * e;
                                               final dy = e * 10.0;
                                               matrix =
                                                   Matrix4.translationValues(
                                                     0.0,
                                                     dy,
                                                     0.0,
-                                                  )..multiply(
-                                                    Matrix4.diagonal3Values(
-                                                      s,
-                                                      s,
-                                                      1.0,
-                                                    ),
                                                   );
                                             }
                                             return _PaintGate(

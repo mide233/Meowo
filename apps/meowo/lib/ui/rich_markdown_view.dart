@@ -171,7 +171,9 @@ class MeowoRichMarkdownView extends StatelessWidget {
           key: const ValueKey('rich-md-math-block'),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
-            color: MeowoSurface.blockColor(scheme),
+            color: scheme.brightness == Brightness.dark
+                ? MeowoSurface.floatingTileColor(scheme)
+                : MeowoSurface.blockColor(scheme),
             borderRadius: BorderRadius.circular(MeowoRadius.sm),
             border: Border.all(
               color: MeowoSurface.dividerColor(scheme),

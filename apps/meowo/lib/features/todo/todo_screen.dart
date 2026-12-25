@@ -75,8 +75,8 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
   final TextEditingController _search = TextEditingController();
   Timer? _searchDebounce;
   bool _quickAddFocused = false;
-  bool _quickImportant = false;
-  bool _quickMyDay = false;
+  bool? _quickImportant;
+  bool? _quickMyDay;
   String? _quickDueDate;
   String? _selectedTaskId;
   bool _selectionMode = false;
@@ -307,18 +307,21 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     final text = _quickAdd.text.trim();
     if (text.isEmpty || todo.readOnly) return;
     final today = todo.today;
+    final effectiveMyDay = _quickMyDay == null
+        ? null
+        : (_quickMyDay! ? today : '');
     unawaited(
       _guard(() {
         todo.addTask(
           title: text,
-          important: _quickImportant ? true : null,
-          myDayDate: _quickMyDay ? today : null,
+          important: _quickImportant,
+          myDayDate: effectiveMyDay,
           dueDate: _quickDueDate,
         );
         _quickAdd.clear();
         setState(() {
-          _quickImportant = false;
-          _quickMyDay = false;
+          _quickImportant = null;
+          _quickMyDay = null;
           _quickDueDate = null;
         });
         unawaited(HapticFeedback.lightImpact());
@@ -1008,8 +1011,8 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     final hPad = paneHorizontalPadding(context, wide: wide);
     final showOptions =
         _quickAddFocused ||
-        _quickMyDay ||
-        _quickImportant ||
+        _quickMyDay != null ||
+        _quickImportant != null ||
         _quickDueDate != null;
 
     return Padding(
@@ -1041,24 +1044,34 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                         _QuickOptionPill(
                           icon: Icons.wb_sunny_outlined,
                           label: l10n.todoMyDay,
+                          floating: floating,
                           active:
-                              _quickMyDay ||
-                              todo.filter == TodoSmartFilter.myDay,
-                          onTap: () =>
-                              setState(() => _quickMyDay = !_quickMyDay),
+                              _quickMyDay ??
+                              (todo.filter == TodoSmartFilter.myDay),
+                          onTap: () => setState(() {
+                            final cur =
+                                _quickMyDay ??
+                                (todo.filter == TodoSmartFilter.myDay);
+                            _quickMyDay = !cur;
+                          }),
                         ),
                         const SizedBox(width: 6),
                         _QuickOptionPill(
-                          icon: _quickImportant
+                          icon: (_quickImportant ??
+                                  (todo.filter == TodoSmartFilter.important))
                               ? Icons.star
                               : Icons.star_border,
                           label: l10n.todoImportant,
+                          floating: floating,
                           active:
-                              _quickImportant ||
-                              todo.filter == TodoSmartFilter.important,
-                          onTap: () => setState(
-                            () => _quickImportant = !_quickImportant,
-                          ),
+                              _quickImportant ??
+                              (todo.filter == TodoSmartFilter.important),
+                          onTap: () => setState(() {
+                            final cur =
+                                _quickImportant ??
+                                (todo.filter == TodoSmartFilter.important);
+                            _quickImportant = !cur;
+                          }),
                         ),
                         const SizedBox(width: 6),
                         _QuickOptionPill(
@@ -1066,6 +1079,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                           label: _quickDueDate == null
                               ? l10n.todoDueToday
                               : _quickDueDate!,
+                          floating: floating,
                           active: _quickDueDate != null,
                           onTap: () => setState(() {
                             _quickDueDate =
@@ -1332,7 +1346,9 @@ class _MyDaySuggestionsSheetState extends State<_MyDaySuggestionsSheet> {
           final item = suggestions[index];
           return Material(
             key: ValueKey('todo-suggestion-${item.id}'),
-            color: MeowoSurface.cardColor(scheme),
+            color: Theme.of(context).brightness == Brightness.dark
+                ? MeowoSurface.floatingTileColor(scheme)
+                : MeowoSurface.cardColor(scheme),
             borderRadius: BorderRadius.circular(MeowoRadius.md),
             child: Container(
               decoration: BoxDecoration(

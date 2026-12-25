@@ -476,15 +476,11 @@ class _FolderTile extends StatelessWidget {
             child: IgnorePointer(
               child: AnimatedScale(
                 scale: selected ? 1.0 : 0.35,
-                duration: reduced
-                    ? Duration.zero
-                    : const Duration(milliseconds: 160),
-                curve: Curves.easeOutCubic,
+                duration: reduced ? Duration.zero : MeowoMotion.enterFast,
+                curve: MeowoMotion.standard,
                 child: AnimatedContainer(
-                  duration: reduced
-                      ? Duration.zero
-                      : const Duration(milliseconds: 150),
-                  curve: Curves.easeOutCubic,
+                  duration: reduced ? Duration.zero : MeowoMotion.exitFast,
+                  curve: MeowoMotion.standard,
                   width: 3,
                   height: 16,
                   decoration: ShapeDecoration(

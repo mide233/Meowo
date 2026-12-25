@@ -73,11 +73,9 @@ class HomeUnifiedSidebar extends StatelessWidget {
               ),
               Expanded(
                 child: AnimatedSwitcher(
-                  duration: reduced
-                      ? Duration.zero
-                      : const Duration(milliseconds: 160),
-                  switchInCurve: Curves.easeOutCubic,
-                  switchOutCurve: Curves.easeInCubic,
+                  duration: reduced ? Duration.zero : MeowoMotion.enterFast,
+                  switchInCurve: MeowoMotion.standard,
+                  switchOutCurve: MeowoMotion.exit,
                   child: KeyedSubtree(
                     key: ValueKey('unified-ctx-${section.name}'),
                     child: switch (section) {
@@ -209,8 +207,8 @@ class _PrimarySectionSwitcher extends StatelessWidget {
         children: [
           AnimatedAlign(
             alignment: AlignmentDirectional(alignmentX, 0),
-            duration: reduced ? Duration.zero : const Duration(milliseconds: 200),
-            curve: Curves.easeOutCubic,
+            duration: reduced ? Duration.zero : MeowoMotion.enterMedium,
+            curve: MeowoMotion.standard,
             child: FractionallySizedBox(
               widthFactor: 1 / 3,
               heightFactor: 1.0,
@@ -470,7 +468,7 @@ class _MemoContextPane extends StatelessWidget {
                       icon: Icons.chat_bubble_outline_rounded,
                       activeIcon: Icons.chat_bubble_rounded,
                       label: l10n.navMemo,
-                      count: memo.total,
+                      count: memo.allTotal,
                       selected: primaryIdx == 0,
                       height: stride,
                       onTap: () {
