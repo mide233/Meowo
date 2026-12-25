@@ -26,7 +26,7 @@
 - `flutter analyze`：无问题。
 - Flutter：**772/772**（`flutter test -j 2 --timeout=60s` 全量实测 769/772，修复 `canvas_view_overlays.dart` 实时设备工具预览取消、`alpha18_pro_features_test.dart` 断开连接线断言与 `core_integration_test.dart` `expectLater` 提前挂载后，复跑 `alpha18_pro_features_test.dart` / `study_ui_test.dart` / `core_integration_test.dart` **71/71** 全部通过）。
 - arm64 release APK：**33.5 MB**（`33,480,790 bytes`，基于 Round-2 加固提交 `5dbf3b1` + 重编 `libmeowo_core.so`，`scripts/build_android_apk.sh` 静态校验通过 `arm64-v8a` / `1.0.0-alpha.27+27`，Gradle daemon 已通过 `./gradlew --stop` 停止，预算 `< 50 MB`）。
-- Pixel 3 XL（`8AFY0K01A`，Android 15）：此前在 `16d510d` Release APK 完成全套真机冒烟（冷启动 `439 ms`、返回保页、随手画丢弃确认、浅/深色设置与健康检查、Outline 工具栏与 650ms 连续退格、`logcat` 0 报错）；**本轮 Round-2 APK 构建时 `adb devices` 未连接设备，尚未上机复测**。未覆盖真机路径：系统多选器批量导入、录音异常中断/恢复、Vault 备份损坏恢复、多画纸无限画布导出 PDF、跨设备同步传输（尚未开发）。
+- Pixel 3 XL（`8AFY0K01A`，Android 15）：已安装本轮 Round-2 Release APK（`33,480,790 bytes`，`Success`），冷启动 **`713 ms`**（`WaitTime: 715`，`Status: ok`）；已实测：① 深色模式设置页（`版本 · 1.0.0-alpha.27`），`资料库位置` 容器已与 `手势` 卡片统一亮阶、无凹陷黑块；② 深色「存储与健康检查」sheet（`数据库完整性校验通过`，书籍 421.9 MB / 笔记 859.2 KB / 索引与日志 5.0 MB / 便签 8 / 待办 10）；③ 深色便签页浮动输入框、`Markdown 格式` 工具条与 `随手涂鸦` 底部工具栏对比度清晰、避让系统手势条；④ 深色待办页层级清晰；⑤ Outline 移动端侧栏抽屉搜索 `RFC` 实时过滤并高亮显示 `技术评审 (RFC)`，未聚焦块时格式化按钮正确禁用；⑥ 229 页真实 EPUB 书籍（`色彩与光线：写实主义绘画指南（珍藏版）`）连续滚动模式渲染清晰，切出/切回标签页后第 63/64 页恢复正常、无白页死锁；⑦ `logcat`（`flutter:E`/`AndroidRuntime:E`/`DEBUG:F`/`libc:F`/`*:F`）**0 报错**，已关闭测试标签并恢复「跟随系统」主题。未覆盖真机路径：系统多选器批量导入、录音异常中断/恢复、Vault 备份损坏恢复、多画纸无限画布导出 PDF、跨设备同步传输（尚未开发）。
 
 以上数字是本分支最新实测确认结果。每次变更后请重跑并更新此节，不得沿用旧数字。
 
