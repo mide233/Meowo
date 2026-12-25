@@ -613,6 +613,14 @@ class _FakeRepository implements MeowoRepository {
       throw UnimplementedError();
 
   @override
+  void publishTempFile(
+    String tempPath,
+    String targetPath, {
+    bool overwrite = false,
+  }) =>
+      throw UnimplementedError();
+
+  @override
   Future<PdfExportResult> exportPdf({
     required String documentId,
     required String targetPath,
@@ -624,6 +632,7 @@ class _FakeRepository implements MeowoRepository {
     bool preserveTextLayer = false,
     StudyTapeExportMode studyTapeMode = StudyTapeExportMode.covered,
     Map<String, dynamic>? region,
+    Map<String, Map<String, dynamic>>? regionsByPage,
   }) async =>
       throw UnimplementedError();
 

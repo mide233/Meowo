@@ -623,8 +623,11 @@ void main() {
         );
         expect(doneBtn.onPressed, isNotNull);
 
-        // Explicit close button dismisses cleanly.
+        // Explicit close button prompts discard confirmation when strokes exist.
         await tester.tap(find.byKey(const ValueKey('memo-sketch-close')));
+        await tester.pumpAndSettle();
+        expect(find.text('Discard sketch?'), findsOneWidget);
+        await tester.tap(find.text('Discard'));
         await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey('memo-sketch-canvas')), findsNothing);
         expect(tester.takeException(), isNull);
