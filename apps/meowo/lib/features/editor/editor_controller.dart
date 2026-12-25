@@ -1228,7 +1228,6 @@ class EditorController extends ChangeNotifier {
     int generation,
     int requestId,
   ) async {
-    var changed = false;
     try {
       for (final entry in batch) {
         if (_disposed ||
@@ -1267,7 +1266,6 @@ class EditorController extends ChangeNotifier {
           return;
         }
         if (loaded != null) {
-          changed = true;
           _notify();
         }
       }
@@ -1277,11 +1275,8 @@ class EditorController extends ChangeNotifier {
       if (requestId == _scrollVectorRequestId) {
         _scrollVectorInFlight = false;
       }
-      if (!_disposed &&
-          generation == _scrollVectorGeneration &&
-          _isScrollReaderActive) {
-        if (!changed) _scheduleScrollVectors();
-        if (changed) _scheduleScrollVectors();
+      if (!_disposed && _isScrollReaderActive && !_scrollVectorInFlight) {
+        _scheduleScrollVectors();
       }
     }
   }

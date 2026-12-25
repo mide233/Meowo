@@ -61,7 +61,7 @@ extension _CanvasViewGestures on CanvasViewState {
     return false;
   }
 
-  void _cancelActiveGesture() {
+  void _cancelActiveGesture({bool preserveMultiTouchTap = false}) {
     _cancelQuickShapeTimer();
     _cancelHandLongPress();
     _clearLaserTrail();
@@ -122,8 +122,10 @@ extension _CanvasViewGestures on CanvasViewState {
     _activePointerTool = null;
     _draggingZoomBox = false;
     _zoomBoxDragLast = null;
-    _touchTapStarts.clear();
-    _touchTapMaxCount = 0;
+    if (!preserveMultiTouchTap) {
+      _touchTapStarts.clear();
+      _touchTapMaxCount = 0;
+    }
   }
 
   void _onDown(PointerDownEvent event) {

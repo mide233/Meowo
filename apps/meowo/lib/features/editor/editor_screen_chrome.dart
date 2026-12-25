@@ -195,19 +195,13 @@ extension _EditorScreenChrome on EditorScreenState {
     final Widget incomingLayer = RepaintBoundary(
       key: _tabSnapshotKey,
       child: isClose
-          ? ScaleTransition(
-              scale: Tween<double>(begin: 0.965, end: 1.0).animate(_tabCurve),
-              child: child,
-            )
+          ? child
           : SlideTransition(
               position: Tween<Offset>(
                 begin: Offset(0.055 * dirSign, 0),
                 end: Offset.zero,
               ).animate(_tabCurve),
-              child: ScaleTransition(
-                scale: Tween<double>(begin: 0.985, end: 1.0).animate(_tabCurve),
-                child: child,
-              ),
+              child: child,
             ),
     );
 
@@ -1091,7 +1085,7 @@ extension _EditorScreenChrome on EditorScreenState {
                         ),
                       ),
                       Positioned(
-                        top: annotateContentTopInset + 10,
+                        top: 10,
                         left: 12,
                         right: 12,
                         child: MeowoReveal(

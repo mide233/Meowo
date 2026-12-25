@@ -126,7 +126,11 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
       _syncLiveGeometry(widget.element);
       _text.text = widget.element.markdown;
       widget.controller.registerInlineCommitHook(_commit);
-    } else if (!_draggingContainer && !_resizingWidth) {
+    } else if (!_draggingContainer &&
+        !_resizingWidth &&
+        (oldWidget.element.x != widget.element.x ||
+            oldWidget.element.y != widget.element.y ||
+            oldWidget.element.w != widget.element.w)) {
       _syncLiveGeometry(widget.element);
     }
   }

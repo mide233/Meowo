@@ -311,6 +311,8 @@ extension _EditorControllerScroll on EditorController {
       _resetEraseState();
       _vectorGeneration++;
       _scrollVectorGeneration++;
+      _scrollVectorInFlight = false;
+      _scrollVectorRequestId++;
       _readerWindowGeneration++;
       _scrollAnchorIndex = _pageIndex;
       _readerAnchorGeneration++;
@@ -323,6 +325,8 @@ extension _EditorControllerScroll on EditorController {
       _scheduleReaderData();
     } else {
       _scrollVectorGeneration++;
+      _scrollVectorInFlight = false;
+      _scrollVectorRequestId++;
       _readerWindowGeneration++;
       _readerAnchorGeneration++;
       _scrollWindow.clear();

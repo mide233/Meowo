@@ -1,11 +1,15 @@
 import 'dart:io';
+import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meowo/core/errors.dart';
 import 'package:meowo/core/models.dart';
 import 'package:meowo/data/repository.dart';
 import 'package:meowo/data/save_batch.dart';
+import 'package:meowo/features/editor/audio_notes.dart';
 import 'package:meowo/features/editor/editor_controller.dart';
+import 'package:meowo/features/editor/ink_geometry.dart';
+import 'package:meowo/features/editor/stamp_library.dart';
 
 import 'test_helpers.dart';
 
@@ -446,4 +450,108 @@ void main() {
       expect(controller.audioDimmedElementIds, isEmpty);
     },
   );
+
+  test(
+    'Round-2: splitStroke detaches connectors, insertStamp syncs device tools, and discard clears interrupted error',
+    () async {
+      // 1. splitStroke omits connector IDs on split fragments.
+      final connector = StrokeElement(
+        id: 'conn-1',
+        color: const Color(0xFF000000),
+        width: 2.0,
+        opacity: 1.0,
+        highlighter: false,
+        fromElementId: 'card-a',
+        toElementId: 'card-b',
+        points: const [
+          StrokePoint(Offset(0, 0), 0.5),
+          StrokePoint(Offset(50, 0), 0.5),
+          StrokePoint(Offset(100, 0), 0.5),
+        ],
+      );
+      final pieces = splitStroke(connector, const Offset(50, 0), 10);
+      expect(pieces.length, greaterThanOrEqualTo(2));
+      for (final p in pieces) {
+        expect(p.fromElementId, isNull);
+        expect(p.toElementId, isNull);
+      }
+
+      // 2. insertStamp switches fingerTool and stylusTool to select.
+      final ctx = await createEditor();
+      addTearDown(() async {
+        ctx.controller.dispose();
+        await ctx.harness.dispose();
+      });
+      final controller = ctx.controller;
+      controller.setTool(EditorTool.pen);
+      controller.insertStamp(
+        const VectorStamp(
+          id: 's1',
+          name: 'Check',
+          strokes: [
+            VectorStampStroke(
+              points: [Offset(0.1, 0.5), Offset(0.4, 0.8), Offset(0.9, 0.2)],
+            ),
+          ],
+        ),
+        center: const Offset(100, 100),
+      );
+      expect(controller.tool, EditorTool.select);
+      expect(controller.fingerTool, EditorTool.select);
+      expect(controller.stylusTool, EditorTool.select);
+
+      // 3. discardPendingRecording clears record_interrupted error.
+      final audio = AudioNoteController(
+        repository: ctx.harness.repository,
+        documentId: ctx.docId,
+        readOnly: false,
+        bridge: _FakeInterruptedAudioBridge(),
+      );
+      await audio.startRecording();
+      await Future<void>.delayed(const Duration(milliseconds: 140));
+      expect(audio.errorCode, 'record_interrupted');
+      audio.discardPendingRecording();
+      expect(audio.errorCode, isNull);
+      audio.dispose();
+    },
+  );
+}
+
+class _FakeInterruptedAudioBridge implements AudioSessionBridge {
+  @override
+  Future<bool> isSupported() async => true;
+
+  @override
+  Future<bool> startRecording(String outputPath) async => true;
+
+  @override
+  Future<({bool recording, int elapsedMs, double amplitude})>
+      getRecordingStatus() async =>
+          (recording: false, elapsedMs: 100, amplitude: 0.2);
+
+  @override
+  Future<({String path, int durationMs})?> stopRecording() async => null;
+
+  @override
+  Future<int?> loadAudio(String path) async => null;
+
+  @override
+  Future<void> play() async {}
+
+  @override
+  Future<void> pause() async {}
+
+  @override
+  Future<void> seekTo(int positionMs) async {}
+
+  @override
+  Future<void> setSpeed(double speed) async {}
+
+  @override
+  Future<({bool playing, int positionMs, int durationMs, bool completed})>
+      getPlaybackStatus() async =>
+          (playing: false, positionMs: 0, durationMs: 0, completed: false);
+
+  @override
+  Future<void> stopPlayback() async {}
 }

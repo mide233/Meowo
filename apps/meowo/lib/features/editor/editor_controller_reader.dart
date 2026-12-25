@@ -772,6 +772,8 @@ extension _EditorControllerReader on EditorController {
       _clearTextSelectionState();
       if (wasScroll) {
         _scrollVectorGeneration++;
+        _scrollVectorInFlight = false;
+        _scrollVectorRequestId++;
         _readerWindowGeneration++;
         _readerAnchorGeneration++;
         _scrollWindow.clear();
@@ -927,6 +929,8 @@ extension _EditorControllerReader on EditorController {
     _readingPace.pause();
     _vectorGeneration++;
     _scrollVectorGeneration++;
+    _scrollVectorInFlight = false;
+    _scrollVectorRequestId++;
     _rasters.clear();
     _scrollRasters.clear();
     _thumbnails.clear();
@@ -937,6 +941,11 @@ extension _EditorControllerReader on EditorController {
 
   void _ensureForegroundResourcesImpl() {
     if (_disposed) return;
+    if (_isScrollReaderActive) {
+      _applyReaderWindowAssets();
+      _scheduleScrollVectors();
+      return;
+    }
     final page = _page;
     if (page == null) return;
     _schedulePageResources(page, includeVector: _rasters[page.id] == null);
@@ -950,6 +959,21 @@ extension _EditorControllerReader on EditorController {
       var ownsThumbRaster = false;
       try {
         if (_disposed) return null;
+        if (_meta.isInfinite) {
+          final region = infiniteContentBounds(model, padding: 32);
+          final longest = math.max(region.width, region.height);
+          final ratio =
+              (220 / (longest <= 0 ? 1 : longest)).clamp(0.02, 0.6).toDouble();
+          return await renderInfiniteRegionPng(
+            document: _meta,
+            page: model,
+            images: lease.images,
+            region: region,
+            pixelRatio: ratio,
+            maxDimension: 320,
+            maxPixels: 200000,
+          );
+        }
         final longest = model.width > model.height ? model.width : model.height;
         final ratio = (220 / (longest <= 0 ? 1 : longest)).clamp(0.02, 0.6).toDouble();
         if (repository.supportsNativeRgbaRender &&

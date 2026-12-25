@@ -181,9 +181,12 @@ class _EpubReflowViewState extends State<EpubReflowView> {
       }
       ui.Image? decoded;
       try {
-        final rendered = await activeController.repository.renderBookPageRgba(
+        final rendered = await activeController.repository.renderEpubReflowRgba(
           docId,
           result.pageIndex,
+          width: layoutSize.width,
+          height: layoutSize.height,
+          fontSize: _fontSize,
           scale: dpr,
         );
         if (rendered != null && rendered.width > 0 && rendered.height > 0) {
@@ -473,7 +476,7 @@ class _EpubReflowViewState extends State<EpubReflowView> {
         final target = _layoutTargetFor(viewport);
         if (_lastLayoutSize == Size.zero ||
             (target.width - _lastLayoutSize.width).abs() > 32 ||
-            (viewport.height - 136 - _lastLayoutSize.height).abs() > 48) {
+            (target.height - _lastLayoutSize.height).abs() > 48) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) _scheduleLoad(viewport);
           });

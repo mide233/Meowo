@@ -551,7 +551,7 @@ class AudioNoteController extends ChangeNotifier {
     _pendingRecordingPath = null;
     _recordingElapsedMs = 0;
     _liveCues.clear();
-    if (_errorCode == 'save_failed') {
+    if (_errorCode == 'save_failed' || _errorCode == 'record_interrupted') {
       _errorCode = null;
     }
     if (pending != null) {

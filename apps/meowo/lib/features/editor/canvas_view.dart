@@ -667,6 +667,7 @@ class CanvasViewState extends State<CanvasView>
 
   void resetInfiniteOrigin() {
     if (!_isInfinite || _viewportSize.isEmpty) return;
+    _stopZoomAnimation();
     setState(() {
       _zoom = 1.0;
       _offset = _clampInfiniteOffset(kInfiniteOriginScreen, 1);
@@ -678,6 +679,7 @@ class CanvasViewState extends State<CanvasView>
   bool fitInfiniteContent() {
     final page = controller.page;
     if (!_isInfinite || _viewportSize.isEmpty || page == null) return false;
+    _stopZoomAnimation();
     if (!hasInfiniteContent(page)) {
       resetInfiniteOrigin();
       return false;

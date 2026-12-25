@@ -1118,8 +1118,6 @@ List<StrokeElement> splitStroke(StrokeElement stroke, Offset point, double radiu
           opacity: stroke.opacity,
           highlighter: stroke.highlighter,
           brush: stroke.brush,
-          fromElementId: stroke.fromElementId,
-          toElementId: stroke.toElementId,
           points: segment,
         ),
   ];

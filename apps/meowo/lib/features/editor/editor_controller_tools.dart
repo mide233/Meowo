@@ -274,6 +274,7 @@ extension _EditorControllerTools on EditorController {
       ),
     );
     _pending.absorb(batch);
+    _pruneDeletedTapeIds(beforePage, after);
     _updateSummaryForPage(
       after,
       annotationCount: _summaryAnnotationCountForPage(after.id),
@@ -512,6 +513,8 @@ extension _EditorControllerTools on EditorController {
       ),
       label: 'stamp',
     );
+    _fingerTool = EditorTool.select;
+    _stylusTool = EditorTool.select;
     _tool = EditorTool.select;
     _selectedIds
       ..clear()

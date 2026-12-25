@@ -16,6 +16,7 @@ import '../../platform/export_target.dart';
 import 'canvas_view.dart';
 import 'audio_notes.dart';
 import 'audio_notes_bar.dart';
+import 'book_raster.dart';
 import 'book_region_snapshot.dart';
 import 'companion_peek_sheet.dart';
 import 'document_nav_sheet.dart';
@@ -692,6 +693,8 @@ class EditorScreenState extends State<EditorScreen>
               if (_isTextInputFocused) return;
               if (_readerScrollActive) {
                 _readerScrollKey.currentState?.zoomBy(1.25);
+              } else if (_readerSpreadKey.currentState != null) {
+                _readerSpreadKey.currentState!.zoomBy(1.25);
               } else {
                 _canvasState?.zoomBy(1.25);
               }
@@ -700,6 +703,8 @@ class EditorScreenState extends State<EditorScreen>
               if (_isTextInputFocused) return;
               if (_readerScrollActive) {
                 _readerScrollKey.currentState?.zoomBy(1.25);
+              } else if (_readerSpreadKey.currentState != null) {
+                _readerSpreadKey.currentState!.zoomBy(1.25);
               } else {
                 _canvasState?.zoomBy(1.25);
               }
@@ -708,6 +713,8 @@ class EditorScreenState extends State<EditorScreen>
               if (_isTextInputFocused) return;
               if (_readerScrollActive) {
                 _readerScrollKey.currentState?.zoomBy(1.25);
+              } else if (_readerSpreadKey.currentState != null) {
+                _readerSpreadKey.currentState!.zoomBy(1.25);
               } else {
                 _canvasState?.zoomBy(1.25);
               }
@@ -716,6 +723,8 @@ class EditorScreenState extends State<EditorScreen>
               if (_isTextInputFocused) return;
               if (_readerScrollActive) {
                 _readerScrollKey.currentState?.zoomBy(1.25);
+              } else if (_readerSpreadKey.currentState != null) {
+                _readerSpreadKey.currentState!.zoomBy(1.25);
               } else {
                 _canvasState?.zoomBy(1.25);
               }
@@ -724,6 +733,8 @@ class EditorScreenState extends State<EditorScreen>
               if (_isTextInputFocused) return;
               if (_readerScrollActive) {
                 _readerScrollKey.currentState?.zoomBy(0.8);
+              } else if (_readerSpreadKey.currentState != null) {
+                _readerSpreadKey.currentState!.zoomBy(0.8);
               } else {
                 _canvasState?.zoomBy(0.8);
               }
@@ -732,6 +743,8 @@ class EditorScreenState extends State<EditorScreen>
               if (_isTextInputFocused) return;
               if (_readerScrollActive) {
                 _readerScrollKey.currentState?.zoomBy(0.8);
+              } else if (_readerSpreadKey.currentState != null) {
+                _readerSpreadKey.currentState!.zoomBy(0.8);
               } else {
                 _canvasState?.zoomBy(0.8);
               }
@@ -740,6 +753,8 @@ class EditorScreenState extends State<EditorScreen>
               if (_isTextInputFocused) return;
               if (_readerScrollActive) {
                 _readerScrollKey.currentState?.resetZoom();
+              } else if (_readerSpreadKey.currentState != null) {
+                _readerSpreadKey.currentState!.resetZoom();
               } else {
                 _canvasState?.resetToFit();
               }
@@ -748,6 +763,8 @@ class EditorScreenState extends State<EditorScreen>
               if (_isTextInputFocused) return;
               if (_readerScrollActive) {
                 _readerScrollKey.currentState?.resetZoom();
+              } else if (_readerSpreadKey.currentState != null) {
+                _readerSpreadKey.currentState!.resetZoom();
               } else {
                 _canvasState?.resetToFit();
               }

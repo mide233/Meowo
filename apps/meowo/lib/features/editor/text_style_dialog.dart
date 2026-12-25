@@ -380,7 +380,9 @@ class _TextStyleDialogState extends State<_TextStyleDialog> {
                 clipBehavior: Clip.antiAlias,
                 padding: const EdgeInsets.all(previewPadding),
                 decoration: BoxDecoration(
-                  color: AppColors.paper,
+                  color: _color.computeLuminance() > 0.6
+                      ? const Color(0xFF1A1B1E)
+                      : AppColors.paper,
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(color: scheme.outlineVariant),
                 ),

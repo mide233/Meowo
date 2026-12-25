@@ -684,33 +684,75 @@ extension _EditorScreenActions on EditorScreenState {
   Future<void> _exportPng() => _runExport(_exportPngImpl);
 
   Future<void> _exportPngImpl() async {
+    await _commitReaderScrollAnchor();
     if (!await _ensureSaved()) return;
     if (!mounted) return;
+    final activeController = controller;
     final l10n = context.l10n;
-    final page = controller.page;
+    final page = activeController.page;
     if (page == null) return;
-    final meta = controller.meta;
-    final infinite = controller.kind == DocumentKind.infinite;
+    final meta = activeController.meta;
+    final infinite = activeController.kind == DocumentKind.infinite;
     final title = truncateUtf8(
-      sanitizeFileTitle(controller.meta.title, fallback: l10n.untitled),
+      sanitizeFileTitle(meta.title, fallback: l10n.untitled),
       200,
     );
     final destination = await _chooseExportDestination(
-      suggestedName: infinite ? '$title-canvas.png' : '$title-page-${controller.pageIndex + 1}.png',
+      suggestedName: infinite
+          ? '$title-canvas.png'
+          : '$title-page-${activeController.pageIndex + 1}.png',
       mime: 'image/png',
     );
     if (destination == null) return;
     var committed = false;
     try {
-      if (!mounted) return;
+      if (!mounted ||
+          activeController.isDisposed ||
+          !identical(controller, activeController)) {
+        return;
+      }
       if (destination.exists &&
           !await _confirmOverwriteIfNeeded(destination.filePath, exists: true)) {
         return;
       }
+      if (!mounted ||
+          activeController.isDisposed ||
+          !identical(controller, activeController)) {
+        return;
+      }
       await _runGuarded(() async {
-        final lease = await controller.loadImagesLeaseForPage(page);
+        final lease = await activeController.loadImagesLeaseForPage(page);
+        BookRasterPage? tempRaster;
         try {
-          final raster = controller.currentRaster;
+          var raster = activeController.readerRasterForPage(page.id);
+          if (raster == null &&
+              !infinite &&
+              !page.isNotePage &&
+              meta.book != null &&
+              !meta.book!.encrypted &&
+              page.sourceIndex != null &&
+              activeController.repository.supportsNativeRgbaRender) {
+            final rendered = await activeController.repository.renderBookPageRgba(
+              activeController.documentId,
+              page.sourceIndex!,
+              scale: 2.0,
+            );
+            if (rendered != null &&
+                rendered.width > 0 &&
+                rendered.height > 0) {
+              final img = await decodeRgbaImage(
+                rendered.pixels,
+                rendered.width,
+                rendered.height,
+              );
+              tempRaster = BookRasterCache.wrap(
+                img,
+                Size(page.width, page.height),
+                2.0,
+              );
+              raster = tempRaster;
+            }
+          }
           final bytes = infinite
               ? await renderInfiniteRegionPng(
                   document: meta,
@@ -734,6 +776,7 @@ extension _EditorScreenActions on EditorScreenState {
             SnackBar(content: Text(infinite ? l10n.exportPngInfinite : l10n.exportPngPage)),
           );
         } finally {
+          tempRaster?.dispose();
           lease.release();
         }
       });

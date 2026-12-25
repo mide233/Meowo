@@ -9,20 +9,26 @@ extension _CanvasViewOverlays on CanvasViewState {
         controller.readerMode &&
         controller.meta.isBook &&
         _activePointerTool == EditorTool.textSelect;
+    final laserEnabled =
+        controller.tool == EditorTool.laser ||
+        controller.stylusTool == EditorTool.laser ||
+        controller.fingerTool == EditorTool.laser;
     if (controller.tool != EditorTool.textSelect &&
+        _activePointerTool != EditorTool.textSelect &&
         !handHandleDragging &&
         _textSelecting) {
       _resetTextSelectionGesture();
       _toolPointer = null;
       _toolKind = null;
     }
-    if (controller.tool != EditorTool.shape && _shaping) {
+    if (controller.tool != EditorTool.shape &&
+        _activePointerTool != EditorTool.shape &&
+        _shaping) {
       _clearShapeGesture();
       _toolPointer = null;
       _toolKind = null;
     }
-    if (controller.tool != EditorTool.laser &&
-        (_laserDrawing || _laserTrail.isNotEmpty)) {
+    if (!laserEnabled && (_laserDrawing || _laserTrail.isNotEmpty)) {
       _clearLaserTrail();
       _toolPointer = null;
       _toolKind = null;
@@ -1408,7 +1414,7 @@ extension _CanvasViewOverlays on CanvasViewState {
 
   void _startViewGesture() {
     _stopZoomAnimation();
-    _cancelActiveGesture();
+    _cancelActiveGesture(preserveMultiTouchTap: true);
     final points = _touches.values.take(2).toList();
     if (points.length < 2) return;
     _pinchLastCenter = (points[0] + points[1]) / 2;
