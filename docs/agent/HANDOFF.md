@@ -8,8 +8,8 @@
 |---|---|
 | 存储 | Storage vNext：单 `workspace.sqlite`（schema v5，自动无损迁移 v4）+ `blobs/` + ZIP vault；新增 `outline_pages` 与 `outline_page_blobs` |
 | 平台 | Android arm64（主力）、Linux x64；Windows 工程就绪但未在真实 Windows 验证 |
-| 门禁 | C++ GTest **193/193**（15 suites）；`flutter analyze` 无问题；Flutter **760/760**（全量实测通过）；`check_android_bridge.py` 通过；arm64 Release APK **33.4 MB**（`33,374,014 bytes`，基于 `d87bb75` 静态校验通过） |
-| 设备 | Pixel 3 XL（`8AFY0K01A`，Android 15）已安装 `d87bb75` Release APK 并完成冷启动（**385 ms**）、tab 切换、空随手画返回关闭、大纲查找、设置版本冒烟（**0 崩溃/异常**）；用户平板/手机仅人工查看 |
+| 门禁 | C++ GTest **193/193**（15 suites）；`flutter analyze` 无问题；Flutter **762/762**（全量实测通过）；`check_android_bridge.py` 通过；arm64 Release APK **33.4 MB**（`33,374,014 bytes`，静态校验通过） |
+| 设备 | Pixel 3 XL（`8AFY0K01A`，Android 15）已安装 `c67dfa8` Release APK 并实测冷启动（**402 ms**）、Gboard 软键盘退格删除知识库空白行（3 块 → 2 块 → 1 块，**0 崩溃/异常**）；用户平板/手机仅人工查看 |
 | 同步 | 仅数据层就绪（HLC、`local_seq`、墓碑、blob 状态），无传输层/UI |
 
 ## 2. 分支
@@ -30,6 +30,7 @@
 - **审计 P0/P1 缺陷清零**：修复 `sync_engine.cpp` 与 `blob_store.cpp` 2 处 `SQLITE_STATIC` 悬垂引用 UAF、64 位 ARGB 同步截断、文件夹两阶段同步与可选外键校验、便签/大纲墓碑防复活冲突副本与远端删除清理、`package_io.cpp` 去重 blob 回滚误删、事务回滚 `SyncMetaState` 失同步、`document_store.cpp` 移入空图层与非 `pageOrder` 页序号派生索引刷新、`BookSessionCache` 重排失败状态重置；修复 Flutter 侧 `OutlineController` 跨页异步保存覆盖竞态、Unicode 大小写折叠查找越界、Worker 启动中止孤儿句柄清理、音频保存失败返回可放弃与滚动锚点提交、`SpatialMinimap` 延后帧释放 `ui.Picture`、目录计数刷新及 Android SAF 取消状态码。
 - **审计 P2 缺陷清理与真机冒烟**：收紧 `package_io.cpp` `blobs_meta` 校验、去重保留 blob 具体 `kind`/`mime`；修复 `AudioNoteBridge.kt` `MediaRecorder.stop()` 异常返回残片与 `MediaPlayer` 泄漏、`home_workspace_host.dart` 监听引用安全释放与搜索范围栏 `setState`、`open_temp_cleanup.dart` `isProtectedAt` 纯查询与清理周期联动、备份恢复失败状态恢复与 tab 切换 `flush` 后二次校验；修复 Outline 查找保焦/自动展开折叠块/`replaceAllMatches` 无操作 undo 保护/控制器归属校验/制表符分隔符转义、宽屏 Todo 详情切换重置与离开前 flush、全局搜索异步跳 Todo 与便签缩略图刷新重试；补充 C++/Flutter 回归测试。注：`sync_engine.cpp` 增量局部 FTS 重建（审计 #20）留待同步传输层里程碑处理。Pixel 3 XL（`8AFY0K01A`）实测 Release APK 冷启动 **392 ms**、主 tab 切换、大纲及页内查找、设置页底部 `版本 · 1.0.0-alpha.27` 正常，logcat 0 异常。
 - **审计 P3 细节打磨**：C++ 侧修复远端大纲附件 `kind` 识别、文件夹/大纲 256 步环检测 `reached_root`、`package_io.cpp` 溢出安全长度校验/`bookFormat`/层项类型/`epubAnnotations.style`/无效书签过滤与 `std::move`、`blob_store.h` 去重 `#include` 与 `adopt_temp_file` 本地回滚保护、`platform_fs.cpp` `weakly_canonical` 回退与 Win32 大小写无关比较、`mupdf_reader.cpp` 缩进、`book_ops.cpp` `stored_text` 跳过多余 FTS 扫描、`todo_memo_ops.cpp` 反链 `pageIndex` 前置过滤、`workspace_schema.cpp`/`workspace.cpp` 围栏 0–3 空格与尾随字符规则。Flutter 侧实现 POSIX 单步原子 `rename`、补齐 `clipboard_unsupported`/`invalid_path`/`storage_migration_failed` 错误码映射、分屏拖拽条 `onHorizontalDragCancel`、双页 `_loadErrors` 无条件清理、`_pageModelRevisionBase` 单调基准、空涂鸦弹窗允许系统返回与 Outline 格式化快捷键避让查找框；补充 C++/Flutter 回归测试。
+- **Outline 软键盘退格删除空白行（`c67dfa8`）**：引入透明前导 `\u200B` 哨兵（`OutlineTextEditingController.useLeadingSentinel`），解决 Android 软键盘在空行/行首退格不触发 `onChanged` 或 `KeyDownEvent` 导致无法删行/合并的问题；同时允许删除多块页面首行的空白块，保持 CJK IME composing 偏移 1:1 映射且不向文档或格式化/链接写入哨兵字符。Pixel 3 XL 实测点击 Gboard 真实退格键两次，顺利将 3 块（`hello` + 2 空行）删回 1 块（`hello`），composing 下划线正常、logcat 0 异常。
 
 ### feat/outline-notebook（基于 alpha.27）
 
