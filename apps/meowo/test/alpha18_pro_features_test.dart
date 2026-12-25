@@ -157,7 +157,7 @@ void main() {
         isTrue,
       );
     });
-    test('splitStroke preserves connector endpoints on every piece', () {
+    test('splitStroke detaches connector endpoints on split fragments', () {
       final stroke = StrokeElement(
         id: 'conn',
         color: const Color(0xFF000000),
@@ -174,8 +174,8 @@ void main() {
       final parts = splitStroke(stroke, const Offset(100, 0), 10);
       expect(parts, isNotEmpty);
       for (final part in parts) {
-        expect(part.fromElementId, 'card-a');
-        expect(part.toElementId, 'card-b');
+        expect(part.fromElementId, isNull);
+        expect(part.toElementId, isNull);
       }
     });
 

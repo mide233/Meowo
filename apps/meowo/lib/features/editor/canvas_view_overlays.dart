@@ -9,21 +9,21 @@ extension _CanvasViewOverlays on CanvasViewState {
         controller.readerMode &&
         controller.meta.isBook &&
         _activePointerTool == EditorTool.textSelect;
+    final effectiveActiveTool = _toolKind != null
+        ? controller.effectiveToolForPointer(_toolKind!)
+        : controller.tool;
     final laserEnabled =
         controller.tool == EditorTool.laser ||
         controller.stylusTool == EditorTool.laser ||
         controller.fingerTool == EditorTool.laser;
-    if (controller.tool != EditorTool.textSelect &&
-        _activePointerTool != EditorTool.textSelect &&
+    if (effectiveActiveTool != EditorTool.textSelect &&
         !handHandleDragging &&
         _textSelecting) {
       _resetTextSelectionGesture();
       _toolPointer = null;
       _toolKind = null;
     }
-    if (controller.tool != EditorTool.shape &&
-        _activePointerTool != EditorTool.shape &&
-        _shaping) {
+    if (effectiveActiveTool != EditorTool.shape && _shaping) {
       _clearShapeGesture();
       _toolPointer = null;
       _toolKind = null;

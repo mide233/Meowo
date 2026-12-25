@@ -56,6 +56,16 @@ class _MalformedCatalogCore implements MeowoCore {
   }) => throw UnimplementedError();
 
   @override
+  RenderedRgbaBytes renderEpubReflowRgba(
+    String documentId,
+    int pageIndex, {
+    required double width,
+    required double height,
+    required double fontSize,
+    required double scale,
+  }) => throw UnimplementedError();
+
+  @override
   Uint8List getPagePacked(Map<String, dynamic> args) =>
       throw UnimplementedError();
 
@@ -1052,13 +1062,14 @@ void main() {
       addTearDown(worker.dispose);
 
       final pending = worker.invoke('workspace_info', const {});
-      await worker.reset();
-      await expectLater(
+      final pendingResult = expectLater(
         pending,
         throwsA(
           isA<MeowoException>().having((e) => e.code, 'code', 'invalid_handle'),
         ),
       );
+      await worker.reset();
+      await pendingResult;
 
       final recovered = await worker.invoke('workspace_info', const {});
       expect(recovered['schema'], 5);
