@@ -296,36 +296,42 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
           (existing.scale - targetScale).abs() < 0.15) {
         continue;
       }
-      final rendered = await controller.repository.renderBookPageRgba(
-        controller.documentId,
-        sourceIndex,
-        scale: targetScale,
-      );
-      if (rendered == null) continue;
-      if (!mounted ||
-          controller.isDisposed ||
-          generation != _zoomTileGeneration) {
-        return;
+      BookRasterTile? tile;
+      try {
+        final rendered = await controller.repository.renderBookPageRgba(
+          controller.documentId,
+          sourceIndex,
+          scale: targetScale,
+        );
+        if (rendered == null) continue;
+        if (!mounted ||
+            controller.isDisposed ||
+            generation != _zoomTileGeneration) {
+          return;
+        }
+        final image = await decodeRgbaImage(
+          rendered.pixels,
+          rendered.width,
+          rendered.height,
+        );
+        if (!mounted ||
+            controller.isDisposed ||
+            generation != _zoomTileGeneration) {
+          image.dispose();
+          return;
+        }
+        tile = BookRasterTile(
+          pageId: summary.id,
+          image: image,
+          pageRect: Rect.fromLTWH(0, 0, summary.width, summary.height),
+          scale: targetScale,
+        );
+      } catch (_) {
+        continue;
       }
-      final image = await decodeRgbaImage(
-        rendered.pixels,
-        rendered.width,
-        rendered.height,
-      );
-      if (!mounted ||
-          controller.isDisposed ||
-          generation != _zoomTileGeneration) {
-        image.dispose();
-        return;
-      }
-      final tile = BookRasterTile(
-        pageId: summary.id,
-        image: image,
-        pageRect: Rect.fromLTWH(0, 0, summary.width, summary.height),
-        scale: targetScale,
-      );
+      final builtTile = tile;
       _retireZoomTile(_zoomTiles.remove(summary.id));
-      _zoomTiles[summary.id] = tile;
+      _zoomTiles[summary.id] = builtTile;
       setState(() {});
     }
   }

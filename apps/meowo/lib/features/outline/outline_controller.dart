@@ -459,6 +459,9 @@ class OutlineController extends ChangeNotifier {
     _bumpHeadings();
     wordCountNotifier.value++;
     if (_findOpen) _recomputeFindMatches();
+    _backlinks = DocumentBacklinks.empty;
+    ++_backlinksGen;
+    _bumpBacklinks();
   }
 
   /// Switches to [pageId]. Flushes pending changes first; aborts on save error

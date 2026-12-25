@@ -125,7 +125,18 @@ class OutlineScreenState extends State<OutlineScreen> {
     if (!identical(oldWidget.controller, widget.controller)) {
       oldWidget.controller.removeListener(_onChanged);
       widget.controller.addListener(_onChanged);
+      _blockKeys.clear();
+      _lastRevealedBlockId = null;
+      _activeTextCtrl = null;
       _lastScrolledPageId = widget.controller.activePage?.id;
+      _findCtrl.text = widget.controller.findQuery;
+      _replaceCtrl.clear();
+      _showReplace = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scrollCtrl.hasClients) {
+          _scrollCtrl.jumpTo(0);
+        }
+      });
     }
     if (widget.initialPageId != null &&
         widget.initialPageId != oldWidget.initialPageId &&

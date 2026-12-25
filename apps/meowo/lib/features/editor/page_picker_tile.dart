@@ -101,7 +101,9 @@ class _PageTileState extends State<_PageTile> {
         oldSummary.annotationCount != summary.annotationCount ||
         oldSummary.isNotePage != summary.isNotePage ||
         oldSummary.sourceIndex != summary.sourceIndex ||
-        oldSummary.sourceAssetId != summary.sourceAssetId;
+        oldSummary.sourceAssetId != summary.sourceAssetId ||
+        oldSummary.margins != summary.margins ||
+        oldSummary.title != summary.title;
 
     if (!widget.active) {
       _debounceTimer?.cancel();
