@@ -186,6 +186,18 @@ class _FakeRepository implements MeowoRepository {
   }
 
   @override
+  Future<RenderedRgbaBytes?> renderEpubReflowRgba(
+    String documentId,
+    int pageIndex, {
+    required double width,
+    required double height,
+    required double fontSize,
+    required double scale,
+  }) async {
+    return null;
+  }
+
+  @override
   Future<void> evictBookSession([String? documentId]) async {}
 
   @override

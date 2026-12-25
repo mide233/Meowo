@@ -987,6 +987,27 @@ class MeowoRepository {
     );
   }
 
+  /// Renders a reflowable EPUB page directly to RGBA8888 pixels at the
+  /// requested layout dimensions and font size without reverting to fixed A4.
+  Future<RenderedRgbaBytes?> renderEpubReflowRgba(
+    String documentId,
+    int pageIndex, {
+    required double width,
+    required double height,
+    required double fontSize,
+    required double scale,
+  }) async {
+    if (!supportsNativeRgbaRender) return null;
+    return _ensureRenderWorker().renderEpubReflowRgba(
+      documentId,
+      pageIndex,
+      width: width,
+      height: height,
+      fontSize: fontSize,
+      scale: scale,
+    );
+  }
+
   /// Evicts cached MuPDF sessions on all spawned workers.
   Future<void> evictBookSession([String? documentId]) async {
     final args = <String, dynamic>{

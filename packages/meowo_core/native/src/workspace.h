@@ -44,6 +44,12 @@ class Workspace {
                                          int32_t clip_y,
                                          int32_t clip_w,
                                          int32_t clip_h);
+  RgbaRenderResult render_epub_reflow_rgba(const std::string& document_id,
+                                           int32_t page_index,
+                                           double width,
+                                           double height,
+                                           double font_size,
+                                           double scale);
   std::vector<uint8_t> get_page_packed(const json& request);
   json save_document_packed(const uint8_t* payload, size_t payload_size);
 

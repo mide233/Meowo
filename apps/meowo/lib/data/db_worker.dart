@@ -290,6 +290,7 @@ class NativeDbWorker {
     exitPort?.close();
     final abort = _startupAbort;
     _startupAbort = null;
+    final starting = _starting;
     _starting = null;
     if (abort != null && !abort.isCompleted) {
       abort.complete(
@@ -304,6 +305,17 @@ class NativeDbWorker {
           MeowoException('invalid_handle', 'DB worker was reset.'),
         );
       }
+    }
+    if (starting != null) {
+      try {
+        await starting.timeout(const Duration(seconds: 2));
+      } catch (_) {}
+    }
+    if (_orphanCleanups.isNotEmpty) {
+      try {
+        await Future.wait(_orphanCleanups.toList())
+            .timeout(const Duration(seconds: 3));
+      } catch (_) {}
     }
     if (port != null) {
       final ackPort = ReceivePort();

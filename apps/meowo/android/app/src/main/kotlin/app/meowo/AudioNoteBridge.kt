@@ -180,6 +180,9 @@ class AudioNoteBridge(private val activity: Activity) {
                     }
                     result.success(true)
                 } catch (e: Exception) {
+                    if (!p.isPlaying) {
+                        abandonAudioFocus()
+                    }
                     result.error("play_failed", e.message, null)
                 }
             }
@@ -463,8 +466,9 @@ class AudioNoteBridge(private val activity: Activity) {
                     }
                 }
                 .build()
-            audioFocusRequest = req
-            hasAudioFocus = am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            val granted = am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            hasAudioFocus = granted
+            audioFocusRequest = if (granted) req else null
         } else {
             @Suppress("DEPRECATION")
             val granted = am.requestAudioFocus(
@@ -477,13 +481,15 @@ class AudioNoteBridge(private val activity: Activity) {
     }
 
     private fun abandonAudioFocus() {
-        if (!hasAudioFocus) return
+        val pendingReq = audioFocusRequest
+        audioFocusRequest = null
+        val hadFocus = hasAudioFocus
         hasAudioFocus = false
+        if (!hadFocus && pendingReq == null) return
         val am = activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
-            audioFocusRequest = null
-        } else {
+            pendingReq?.let { am.abandonAudioFocusRequest(it) }
+        } else if (hadFocus) {
             @Suppress("DEPRECATION")
             am.abandonAudioFocus(null)
         }

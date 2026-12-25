@@ -219,10 +219,11 @@ struct BookSessionCache::Impl {
     fz_var(wrong_pw);
     fz_var(ok);
 
+    const std::string blob_path_str = blob_path.string();
     fz_try(ctx) {
       fz_register_document_handlers(ctx);
       install_meowo_system_fonts(ctx);
-      fz_stream* stm = fz_open_file(ctx, blob_path.string().c_str());
+      fz_stream* stm = fz_open_file(ctx, blob_path_str.c_str());
       if (!stm) fz_throw(ctx, FZ_ERROR_SYSTEM, "Unable to open book blob file");
       fz_try(ctx) { doc = fz_open_document_with_stream(ctx, magic, stm); }
       fz_always(ctx) { fz_drop_stream(ctx, stm); }
@@ -348,16 +349,20 @@ struct BookSessionCache::Impl {
     return true;
   }
 
-  bool ensure_epub_fixed_layout(BookSession* session, std::string& error_out) {
+  bool ensure_epub_layout(BookSession* session, double width, double height,
+                          double font_size, std::string& error_out,
+                          bool* cache_hit_out = nullptr) {
     if (!session || session->format != "epub" || !session->ctx || !session->doc) {
       return true;
     }
     if (session->epub_laid_out &&
-        std::abs(session->layout_width - kEpubDefaultWidth) < 0.5 &&
-        std::abs(session->layout_height - kEpubDefaultHeight) < 0.5 &&
-        std::abs(session->layout_font_size - kEpubDefaultFontSize) < 0.05) {
+        std::abs(session->layout_width - width) < 0.5 &&
+        std::abs(session->layout_height - height) < 0.5 &&
+        std::abs(session->layout_font_size - font_size) < 0.05) {
+      if (cache_hit_out) *cache_hit_out = true;
       return true;
     }
+    if (cache_hit_out) *cache_hit_out = false;
     fz_context* ctx = session->ctx;
     bool ok = false;
     fz_var(ok);
@@ -367,22 +372,27 @@ struct BookSessionCache::Impl {
       session->clear_display_lists();
       session->reader_pages.clear();
       fz_layout_document(ctx, session->doc,
-                         static_cast<float>(kEpubDefaultWidth),
-                         static_cast<float>(kEpubDefaultHeight),
-                         static_cast<float>(kEpubDefaultFontSize));
+                         static_cast<float>(width),
+                         static_cast<float>(height),
+                         static_cast<float>(font_size));
       session->page_count = fz_count_pages(ctx, session->doc);
       session->epub_laid_out = true;
-      session->layout_width = kEpubDefaultWidth;
-      session->layout_height = kEpubDefaultHeight;
-      session->layout_font_size = kEpubDefaultFontSize;
+      session->layout_width = width;
+      session->layout_height = height;
+      session->layout_font_size = font_size;
       ok = true;
     }
     fz_catch(ctx) {
       const char* msg = fz_caught_message(ctx);
-      error_out = msg ? msg : "Unable to restore EPUB fixed layout";
+      error_out = msg ? msg : "Unable to layout EPUB";
       fz_ignore_error(ctx);
     }
     return ok;
+  }
+
+  bool ensure_epub_fixed_layout(BookSession* session, std::string& error_out) {
+    return ensure_epub_layout(session, kEpubDefaultWidth, kEpubDefaultHeight,
+                              kEpubDefaultFontSize, error_out);
   }
 
   // Zero-copy RGBA render directly into malloc output buffer via
@@ -390,18 +400,21 @@ struct BookSessionCache::Impl {
   RgbaRenderResult render_session_rgba(BookSession* session, int32_t page_index,
                                        double scale, int32_t clip_x,
                                        int32_t clip_y, int32_t clip_w,
-                                       int32_t clip_h) {
+                                       int32_t clip_h,
+                                       bool enforce_fixed_layout = true) {
     RgbaRenderResult res;
     if (!session || !session->ctx || !session->doc) {
       res.error_code = "render_failed";
       res.error_message = "Book session is not open";
       return res;
     }
-    std::string layout_err;
-    if (!ensure_epub_fixed_layout(session, layout_err)) {
-      res.error_code = "render_failed";
-      res.error_message = layout_err;
-      return res;
+    if (enforce_fixed_layout) {
+      std::string layout_err;
+      if (!ensure_epub_fixed_layout(session, layout_err)) {
+        res.error_code = "render_failed";
+        res.error_message = layout_err;
+        return res;
+      }
     }
     if (page_index < 0 || page_index >= session->page_count) {
       res.error_code = "page_not_found";
@@ -677,34 +690,13 @@ MuPdfEpubReflowPage BookSessionCache::render_epub_reflow_page(
   const double h = std::clamp(height, 200.0, 3200.0);
   const double fs = std::clamp(font_size, 6.0, 48.0);
 
-  if (s->epub_laid_out && std::abs(s->layout_width - w) < 0.5 &&
-      std::abs(s->layout_height - h) < 0.5 &&
-      std::abs(s->layout_font_size - fs) < 0.05) {
+  bool cache_hit = false;
+  if (!impl_->ensure_epub_layout(s, w, h, fs, em, &cache_hit)) {
+    out.error = em.empty() ? "Unable to layout EPUB" : em;
+    return out;
+  }
+  if (cache_hit) {
     ++impl_->epub_layout_hits;
-  } else {
-    fz_context* ctx = s->ctx;
-    bool ok = false;
-    fz_var(ok);
-    fz_try(ctx) {
-      s->epub_laid_out = false;
-      s->page_count = 0;
-      s->clear_display_lists();
-      s->reader_pages.clear();
-      fz_layout_document(ctx, s->doc, static_cast<float>(w),
-                         static_cast<float>(h), static_cast<float>(fs));
-      s->page_count = fz_count_pages(ctx, s->doc);
-      s->epub_laid_out = true;
-      s->layout_width = w;
-      s->layout_height = h;
-      s->layout_font_size = fs;
-      ok = true;
-    }
-    fz_catch(ctx) {
-      const char* msg = fz_caught_message(ctx);
-      out.error = msg ? msg : "Unable to layout EPUB";
-      fz_ignore_error(ctx);
-    }
-    if (!ok) return out;
   }
 
   if (s->page_count <= 0) {
@@ -722,11 +714,44 @@ MuPdfEpubReflowPage BookSessionCache::render_epub_reflow_page(
   return out;
 }
 
+RgbaRenderResult BookSessionCache::render_epub_reflow_rgba(
+    const std::filesystem::path& blob_path, const std::string& document_id,
+    const std::string& sha256, int32_t page_index, double width, double height,
+    double font_size, double scale) {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  std::string ec, em;
+  BookSession* s = impl_->get_or_open_locked(blob_path, document_id, sha256,
+                                             "epub", "", ec, em);
+  if (!s) {
+    return RgbaRenderResult{false, ec, em};
+  }
+  const double w = std::clamp(width, 200.0, 2400.0);
+  const double h = std::clamp(height, 200.0, 3200.0);
+  const double fs = std::clamp(font_size, 6.0, 48.0);
+  bool cache_hit = false;
+  if (!impl_->ensure_epub_layout(s, w, h, fs, em, &cache_hit)) {
+    return RgbaRenderResult{false, "render_failed",
+                            em.empty() ? "Unable to layout EPUB" : em};
+  }
+  if (cache_hit) {
+    ++impl_->epub_layout_hits;
+  }
+  if (s->page_count <= 0) {
+    return RgbaRenderResult{false, "page_not_found", "EPUB has zero pages"};
+  }
+  if (page_index < 0 || page_index >= s->page_count) {
+    return RgbaRenderResult{false, "page_not_found",
+                            "Reflowed EPUB page index out of range"};
+  }
+  return impl_->render_session_rgba(s, page_index, scale, 0, 0, 0, 0,
+                                    /*enforce_fixed_layout=*/false);
+}
+
 MuPdfPageReaderBatch BookSessionCache::read_page_reader_data(
     const std::filesystem::path& blob_path, const std::string& document_id,
     const std::string& sha256, const std::string& format,
     const std::string& password, const std::vector<int>& page_indexes,
-    int page_count) {
+    int /*page_count*/) {
   std::lock_guard<std::mutex> lock(impl_->mutex);
   MuPdfPageReaderBatch out;
   std::string ec, em;
@@ -766,7 +791,7 @@ MuPdfPageReaderBatch BookSessionCache::read_page_reader_data(
   }
 
   if (!misses.empty()) {
-    const int eff_count = std::max(page_count, s->page_count);
+    const int eff_count = s->page_count;
     MuPdfPageReaderBatch fresh =
         read_book_reader_pages_doc(s->ctx, s->doc, misses, eff_count);
     for (auto& p : fresh.pages) {
@@ -793,7 +818,7 @@ MuPdfBookSearchResult BookSessionCache::search_pages(
     const std::filesystem::path& blob_path, const std::string& document_id,
     const std::string& sha256, const std::string& format,
     const std::string& password, const std::string& query,
-    const std::vector<int>& candidate_pages, int page_count,
+    const std::vector<int>& candidate_pages, int /*page_count*/,
     const std::string& cancel_path) {
   std::lock_guard<std::mutex> lock(impl_->mutex);
   std::string ec, em;
@@ -814,7 +839,7 @@ MuPdfBookSearchResult BookSessionCache::search_pages(
     return r;
   }
 
-  const int eff_count = std::max(page_count, s->page_count);
+  const int eff_count = s->page_count;
   return search_book_text_doc(s->ctx, s->doc, query, candidate_pages, eff_count,
                               cancel_path);
 }
@@ -866,7 +891,7 @@ bool BookSessionCache::render_page_png_bytes(
     error_out = "Page index out of range";
     return false;
   }
-  const double scale = std::clamp(dpi / 72.0, kMinRenderScale, 4.0);
+  double scale = std::clamp(dpi / 72.0, kMinRenderScale, 4.0);
   fz_display_list* dlist = nullptr;
   fz_rect bounds = fz_empty_rect;
   bool has_scalable = false;
@@ -875,6 +900,17 @@ bool BookSessionCache::render_page_png_bytes(
     return false;
   }
   (void)has_scalable;
+  const double bw = std::max(1.0, static_cast<double>(bounds.x1 - bounds.x0));
+  const double bh = std::max(1.0, static_cast<double>(bounds.y1 - bounds.y0));
+  const double max_dim_scale =
+      static_cast<double>(kMaxTileDimension) / std::max(bw, bh);
+  const double max_px_scale =
+      std::sqrt(static_cast<double>(kMaxTilePixels) / (bw * bh));
+  scale = std::min({scale, max_dim_scale, max_px_scale});
+  if (!std::isfinite(scale) || scale <= 0.0) {
+    error_out = "Invalid PNG render scale";
+    return false;
+  }
 
   fz_context* ctx = s->ctx;
   fz_pixmap* pix = nullptr;
@@ -945,10 +981,12 @@ bool BookSessionCache::bake_epub_to_pdf_file(
   fz_var(dst);
   fz_var(ok);
 
+  const std::string blob_path_str = blob_path.string();
+  const std::string temp_pdf_str = temp_pdf_path.string();
   fz_try(ctx) {
     fz_register_document_handlers(ctx);
     install_meowo_system_fonts(ctx);
-    fz_stream* stm = fz_open_file(ctx, blob_path.string().c_str());
+    fz_stream* stm = fz_open_file(ctx, blob_path_str.c_str());
     if (!stm) fz_throw(ctx, FZ_ERROR_SYSTEM, "Unable to open EPUB blob");
     fz_try(ctx) { src = fz_open_document_with_stream(ctx, "book.epub", stm); }
     fz_always(ctx) { fz_drop_stream(ctx, stm); }
@@ -996,12 +1034,10 @@ bool BookSessionCache::bake_epub_to_pdf_file(
         pdf_dict_put(ctx, page_obj, PDF_NAME(Type), PDF_NAME(Page));
         pdf_dict_put_rect(ctx, page_obj, PDF_NAME(MediaBox),
                           fz_make_rect(0, 0, pw, ph));
-        pdf_dict_put_drop(ctx, page_obj, PDF_NAME(Resources), resources);
-        resources = nullptr;
+        pdf_dict_put(ctx, page_obj, PDF_NAME(Resources), resources);
         pdf_dict_put_drop(ctx, page_obj, PDF_NAME(Contents),
                           pdf_add_stream(ctx, dst, content, nullptr, 1));
-        page_ref = pdf_add_object_drop(ctx, dst, page_obj);
-        page_obj = nullptr;
+        page_ref = pdf_add_object(ctx, dst, page_obj);
         pdf_insert_page(ctx, dst, -1, page_ref);
       }
       fz_always(ctx) {
@@ -1018,7 +1054,7 @@ bool BookSessionCache::bake_epub_to_pdf_file(
     pdf_write_options opts = pdf_default_write_options;
     opts.do_compress = 1;
     opts.do_garbage = 2;
-    pdf_save_document(ctx, dst, temp_pdf_path.string().c_str(), &opts);
+    pdf_save_document(ctx, dst, temp_pdf_str.c_str(), &opts);
     page_count_out = n;
     ok = true;
   }
@@ -1091,6 +1127,11 @@ MuPdfEpubReflowPage BookSessionCache::render_epub_reflow_page(
     const std::filesystem::path&, const std::string&, const std::string&,
     int32_t, double, double, double) {
   return MuPdfEpubReflowPage{false, "MuPDF not compiled"};
+}
+RgbaRenderResult BookSessionCache::render_epub_reflow_rgba(
+    const std::filesystem::path&, const std::string&, const std::string&,
+    int32_t, double, double, double, double) {
+  return RgbaRenderResult{false, "mupdf_disabled", "MuPDF not compiled"};
 }
 MuPdfPageReaderBatch BookSessionCache::read_page_reader_data(
     const std::filesystem::path&, const std::string&, const std::string&,

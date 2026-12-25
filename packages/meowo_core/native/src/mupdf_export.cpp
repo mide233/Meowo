@@ -914,11 +914,12 @@ void add_extgstate(fz_context* ctx, pdf_document* doc, pdf_obj* gstates,
     pdf_dict_put_real(ctx, state, PDF_NAME(ca), alpha);
     pdf_dict_put_real(ctx, state, PDF_NAME(CA), alpha);
     if (multiply) pdf_dict_put(ctx, state, PDF_NAME(BM), PDF_NAME(Multiply));
-    pdf_dict_puts_drop(ctx, gstates, name, state);
-    state = nullptr;
+    pdf_dict_puts(ctx, gstates, name, state);
+  }
+  fz_always(ctx) {
+    if (state) pdf_drop_obj(ctx, state);
   }
   fz_catch(ctx) {
-    pdf_drop_obj(ctx, state);
     fz_rethrow(ctx);
   }
 }
@@ -1522,12 +1523,10 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
         pdf_dict_put_rect(ctx, page_obj, PDF_NAME(MediaBox),
                           fz_make_rect(0, 0, static_cast<float>(ew),
                                        static_cast<float>(eh)));
-        pdf_dict_put_drop(ctx, page_obj, PDF_NAME(Resources), resources);
-        resources = nullptr;
+        pdf_dict_put(ctx, page_obj, PDF_NAME(Resources), resources);
         pdf_dict_put_drop(ctx, page_obj, PDF_NAME(Contents),
                           pdf_add_stream(ctx, output, content, nullptr, 1));
-        page_ref = pdf_add_object_drop(ctx, output, page_obj);
-        page_obj = nullptr;
+        page_ref = pdf_add_object(ctx, output, page_obj);
         pdf_insert_page(ctx, output, -1, page_ref);
         inserted = true;
       }
@@ -1566,6 +1565,8 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
       pdf_obj* form_ref = nullptr;
       fz_buffer* draw_cmd = nullptr;
       pdf_obj* draw_stream_ref = nullptr;
+      fz_buffer* q_open = nullptr;
+      fz_buffer* q_close = nullptr;
       pdf_obj* q_open_ref = nullptr;
       pdf_obj* q_close_ref = nullptr;
       pdf_obj* new_arr = nullptr;
@@ -1579,6 +1580,8 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
       fz_var(form_ref);
       fz_var(draw_cmd);
       fz_var(draw_stream_ref);
+      fz_var(q_open);
+      fz_var(q_close);
       fz_var(q_open_ref);
       fz_var(q_close_ref);
       fz_var(new_arr);
@@ -1663,8 +1666,7 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
           pdf_dict_put(ctx, form_dict, PDF_NAME(Type), PDF_NAME(XObject));
           pdf_dict_put(ctx, form_dict, PDF_NAME(Subtype), PDF_NAME(Form));
           pdf_dict_put_rect(ctx, form_dict, PDF_NAME(BBox), form_bbox);
-          pdf_dict_put_drop(ctx, form_dict, PDF_NAME(Resources), ann_res);
-          ann_res = nullptr;
+          pdf_dict_put(ctx, form_dict, PDF_NAME(Resources), ann_res);
           form_ref = pdf_add_stream(ctx, output, ann_content, form_dict, 1);
 
           // Register /FmMeowoAnn in page's /Resources/XObject.
@@ -1685,18 +1687,19 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
 
           pdf_obj* existing_contents =
               pdf_dict_get(ctx, dst_page, PDF_NAME(Contents));
-          fz_buffer* q_open = fz_new_buffer(ctx, 8);
+          q_open = fz_new_buffer(ctx, 8);
           fz_append_string(ctx, q_open, "q\n");
           q_open_ref = pdf_add_stream(ctx, output, q_open, nullptr, 0);
           fz_drop_buffer(ctx, q_open);
-          fz_buffer* q_close = fz_new_buffer(ctx, 8);
+          q_open = nullptr;
+          q_close = fz_new_buffer(ctx, 8);
           fz_append_string(ctx, q_close, "\nQ\n");
           q_close_ref = pdf_add_stream(ctx, output, q_close, nullptr, 0);
           fz_drop_buffer(ctx, q_close);
+          q_close = nullptr;
 
           new_arr = pdf_new_array(ctx, output, 4);
-          pdf_array_push_drop(ctx, new_arr, q_open_ref);
-          q_open_ref = nullptr;
+          pdf_array_push(ctx, new_arr, q_open_ref);
           if (pdf_is_array(ctx, existing_contents)) {
             const int len = pdf_array_len(ctx, existing_contents);
             for (int k = 0; k < len; ++k) {
@@ -1706,15 +1709,15 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
           } else if (existing_contents) {
             pdf_array_push(ctx, new_arr, existing_contents);
           }
-          pdf_array_push_drop(ctx, new_arr, q_close_ref);
-          q_close_ref = nullptr;
+          pdf_array_push(ctx, new_arr, q_close_ref);
           pdf_array_push(ctx, new_arr, draw_stream_ref);
-          pdf_dict_put_drop(ctx, dst_page, PDF_NAME(Contents), new_arr);
-          new_arr = nullptr;
+          pdf_dict_put(ctx, dst_page, PDF_NAME(Contents), new_arr);
         }
         inserted = true;
       }
       fz_always(ctx) {
+        if (q_close) fz_drop_buffer(ctx, q_close);
+        if (q_open) fz_drop_buffer(ctx, q_open);
         if (new_arr) pdf_drop_obj(ctx, new_arr);
         if (q_close_ref) pdf_drop_obj(ctx, q_close_ref);
         if (q_open_ref) pdf_drop_obj(ctx, q_open_ref);
@@ -1727,9 +1730,13 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
         if (source_page) fz_drop_page(ctx, source_page);
       }
       fz_catch(ctx) {
-        if (page_grafted && out_page_idx >= 0 &&
-            out_page_idx < pdf_count_pages(ctx, output)) {
-          pdf_delete_page(ctx, output, out_page_idx);
+        if (page_grafted && out_page_idx >= 0) {
+          fz_try(ctx) {
+            if (out_page_idx < pdf_count_pages(ctx, output)) {
+              pdf_delete_page(ctx, output, out_page_idx);
+            }
+          }
+          fz_catch(ctx) { fz_ignore_error(ctx); }
         }
         copy_caught_message_into(ctx, graft_err, sizeof(graft_err));
       }
@@ -1880,12 +1887,10 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
           pdf_dict_del(ctx, output_page, PDF_NAME(TrimBox));
           pdf_dict_del(ctx, output_page, PDF_NAME(ArtBox));
         }
-        pdf_dict_put_drop(ctx, output_page, PDF_NAME(Resources), resources);
-        resources = nullptr;
+        pdf_dict_put(ctx, output_page, PDF_NAME(Resources), resources);
         pdf_dict_put_drop(ctx, output_page, PDF_NAME(Contents),
                           pdf_add_stream(ctx, output, content, nullptr, 1));
-        output_ref = pdf_add_object_drop(ctx, output, output_page);
-        output_page = nullptr;
+        output_ref = pdf_add_object(ctx, output, output_page);
         pdf_insert_page(ctx, output, -1, output_ref);
         inserted = true;
       }
@@ -2025,12 +2030,10 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
       pdf_dict_put_rect(ctx, page_obj, PDF_NAME(MediaBox),
                         fz_make_rect(0, 0, static_cast<float>(expanded_width),
                                      static_cast<float>(expanded_height)));
-      pdf_dict_put_drop(ctx, page_obj, PDF_NAME(Resources), resources);
-      resources = nullptr;
+      pdf_dict_put(ctx, page_obj, PDF_NAME(Resources), resources);
       pdf_dict_put_drop(ctx, page_obj, PDF_NAME(Contents),
                         pdf_add_stream(ctx, output, content, nullptr, 1));
-      ref = pdf_add_object_drop(ctx, output, page_obj);
-      page_obj = nullptr;
+      ref = pdf_add_object(ctx, output, page_obj);
       pdf_insert_page(ctx, output, -1, ref);
       pdf_drop_obj(ctx, ref);
       ref = nullptr;

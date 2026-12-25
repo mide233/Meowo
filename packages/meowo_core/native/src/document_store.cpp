@@ -1936,6 +1936,7 @@ SaveDocumentResult save_document_in_db(
         bool pure_append_or_inplace = true;
       };
       std::unordered_map<std::string, LayerInfo> layer_cache;
+      std::unordered_set<std::string> non_append_layers;
 
       Statement find_layer(
           db,
@@ -2025,7 +2026,10 @@ SaveDocumentResult save_document_in_db(
                      .emplace(layer_id,
                               LayerInfo{find_layer.column_text(0),
                                         find_layer.column_int(1), next_idx,
-                                        empty, no_deletes_or_reorders})
+                                        empty,
+                                        no_deletes_or_reorders &&
+                                            non_append_layers.count(layer_id) ==
+                                                0})
                      .first;
         }
         LayerInfo& linfo = lcit->second;
@@ -2035,6 +2039,8 @@ SaveDocumentResult save_document_in_db(
         if (had_active_prev) {
           if (prev_lid != layer_id) {
             touched_layers.insert(prev_lid);
+            non_append_layers.insert(prev_lid);
+            non_append_layers.insert(layer_id);
             auto prev_it = layer_cache.find(prev_lid);
             if (prev_it != layer_cache.end()) {
               prev_it->second.pure_append_or_inplace = false;
@@ -2126,7 +2132,7 @@ SaveDocumentResult save_document_in_db(
       }
 
       for (const auto& [lid, info] : layer_cache) {
-        if (info.pure_append_or_inplace) {
+        if (info.pure_append_or_inplace && non_append_layers.count(lid) == 0) {
           verified_append_only_layers.insert(lid);
         }
       }
@@ -2169,28 +2175,62 @@ SaveDocumentResult save_document_in_db(
     updTasks.bind_text_static(1, document_id);
     updTasks.bind_text_static(2, document_id);
     updTasks.step_done();
-    Statement updElementFts(
-        db,
-        "UPDATE search_fts SET page_index = ("
-        "SELECT p.page_index FROM elements e JOIN pages p ON p.id = e.page_id "
-        "WHERE e.id = search_fts.entity_id AND e.document_id = search_fts.document_id"
-        ") WHERE document_id = ? AND entity_kind = 'element_text' AND EXISTS ("
-        "SELECT 1 FROM elements e JOIN pages p ON p.id = e.page_id "
-        "WHERE e.id = search_fts.entity_id AND e.document_id = ?);");
-    updElementFts.bind_text_static(1, document_id);
-    updElementFts.bind_text_static(2, document_id);
-    updElementFts.step_done();
-    Statement updPageFts(
-        db,
-        "UPDATE search_fts SET page_index = ("
-        "SELECT p.page_index FROM pages p WHERE p.id = search_fts.entity_id "
-        "AND p.document_id = search_fts.document_id"
-        ") WHERE document_id = ? AND entity_kind = 'page_title' AND EXISTS ("
-        "SELECT 1 FROM pages p WHERE p.id = search_fts.entity_id "
-        "AND p.document_id = ?);");
-    updPageFts.bind_text_static(1, document_id);
-    updPageFts.bind_text_static(2, document_id);
-    updPageFts.step_done();
+    const bool has_fts_map = table_exists(db, "search_fts_map");
+    if (has_fts_map) {
+      Statement updElementFts(
+          db,
+          "UPDATE search_fts SET page_index = ("
+          "SELECT p.page_index FROM elements e JOIN pages p ON p.id = e.page_id "
+          "WHERE e.id = search_fts.entity_id AND e.document_id = search_fts.document_id"
+          ") WHERE rowid IN ("
+          "SELECT fts_rowid FROM search_fts_map "
+          "WHERE document_id = ? AND entity_kind = 'element_text'"
+          ") AND document_id = ? AND entity_kind = 'element_text' AND EXISTS ("
+          "SELECT 1 FROM elements e JOIN pages p ON p.id = e.page_id "
+          "WHERE e.id = search_fts.entity_id AND e.document_id = ?);");
+      updElementFts.bind_text_static(1, document_id);
+      updElementFts.bind_text_static(2, document_id);
+      updElementFts.bind_text_static(3, document_id);
+      updElementFts.step_done();
+      Statement updPageFts(
+          db,
+          "UPDATE search_fts SET page_index = ("
+          "SELECT p.page_index FROM pages p WHERE p.id = search_fts.entity_id "
+          "AND p.document_id = search_fts.document_id"
+          ") WHERE rowid IN ("
+          "SELECT fts_rowid FROM search_fts_map "
+          "WHERE document_id = ? AND entity_kind = 'page_title'"
+          ") AND document_id = ? AND entity_kind = 'page_title' AND EXISTS ("
+          "SELECT 1 FROM pages p WHERE p.id = search_fts.entity_id "
+          "AND p.document_id = ?);");
+      updPageFts.bind_text_static(1, document_id);
+      updPageFts.bind_text_static(2, document_id);
+      updPageFts.bind_text_static(3, document_id);
+      updPageFts.step_done();
+    } else {
+      Statement updElementFts(
+          db,
+          "UPDATE search_fts SET page_index = ("
+          "SELECT p.page_index FROM elements e JOIN pages p ON p.id = e.page_id "
+          "WHERE e.id = search_fts.entity_id AND e.document_id = search_fts.document_id"
+          ") WHERE document_id = ? AND entity_kind = 'element_text' AND EXISTS ("
+          "SELECT 1 FROM elements e JOIN pages p ON p.id = e.page_id "
+          "WHERE e.id = search_fts.entity_id AND e.document_id = ?);");
+      updElementFts.bind_text_static(1, document_id);
+      updElementFts.bind_text_static(2, document_id);
+      updElementFts.step_done();
+      Statement updPageFts(
+          db,
+          "UPDATE search_fts SET page_index = ("
+          "SELECT p.page_index FROM pages p WHERE p.id = search_fts.entity_id "
+          "AND p.document_id = search_fts.document_id"
+          ") WHERE document_id = ? AND entity_kind = 'page_title' AND EXISTS ("
+          "SELECT 1 FROM pages p WHERE p.id = search_fts.entity_id "
+          "AND p.document_id = ?);");
+      updPageFts.bind_text_static(1, document_id);
+      updPageFts.bind_text_static(2, document_id);
+      updPageFts.step_done();
+    }
   }
 
   if (request.contains("layerOrder")) {

@@ -472,8 +472,10 @@ Workspace::BookSourceMeta Workspace::resolve_book_source_locked(
     const std::string& document_id) {
   Statement stmt(
       *db_,
-      "SELECT book_format, source_blob, source_name, title, author, "
-      "encrypted, page_count FROM documents "
+      "SELECT book_format, source_blob, source_name, title, author, encrypted, "
+      "(SELECT COUNT(*) FROM pages p WHERE p.document_id = documents.id "
+      " AND p.deleted_at IS NULL AND p.is_note_page = 0) "
+      "FROM documents "
       "WHERE id = ? AND deleted_at IS NULL LIMIT 1;");
   stmt.bind_text_static(1, document_id);
   if (!stmt.step_row()) {
@@ -532,6 +534,27 @@ RgbaRenderResult Workspace::render_book_page_rgba(
   return book_sessions_->render_page_rgba(
       meta.blob_path, document_id, meta.sha256, meta.format, meta.password,
       page_index, scale, clip_x, clip_y, clip_w, clip_h);
+}
+
+RgbaRenderResult Workspace::render_epub_reflow_rgba(
+    const std::string& document_id, int32_t page_index, double width,
+    double height, double font_size, double scale) {
+  if (!safe_id(document_id)) {
+    return RgbaRenderResult{false, "bad_request", "Invalid documentId"};
+  }
+  BookSourceMeta meta;
+  {
+    std::lock_guard<std::mutex> guard(catalog_mutex_);
+    meta = resolve_book_source_locked(document_id);
+    if (meta.format != "epub") {
+      return RgbaRenderResult{false, "not_an_epub",
+                              "Document is not an EPUB book"};
+    }
+    blobs_.touch_access(*db_, meta.sha256, read_only_);
+  }
+  return book_sessions_->render_epub_reflow_rgba(
+      meta.blob_path, document_id, meta.sha256, page_index, width, height,
+      font_size, scale);
 }
 
 std::vector<uint8_t> Workspace::get_page_packed(const json& request) {
@@ -613,6 +636,7 @@ json Workspace::invoke(const json& request) {
       "get_workspace_health",
       "export_workspace_backup",
       "inspect_workspace_backup",
+      "publish_temp_file",
       "sync_pack_delta",
       "sync_status",
   };
@@ -627,6 +651,7 @@ json Workspace::invoke(const json& request) {
   if (op == "get_epub_reflow_page") return get_epub_reflow_page(request);
   if (op == "get_book_page_reader_data") return get_book_page_reader_data(request);
   if (op == "search_book_text") return search_book_text(request);
+  if (op == "index_book_pages_step") return index_book_pages_step(request);
   if (op == "evict_book_session") return evict_book_session(request);
   if (op == "unlock_book_session") return unlock_book_session(request);
   if (op == "export_pdf") return export_pdf(request);
@@ -680,7 +705,6 @@ json Workspace::invoke(const json& request) {
   if (op == "import_book") return import_book(request);
   if (op == "import_markdown") return import_markdown(request);
   if (op == "get_book_reader_info") return get_book_reader_info(request);
-  if (op == "index_book_pages_step") return index_book_pages_step(request);
   if (op == "get_book_index_status") return get_book_index_status(request);
   if (op == "list_epub_annotations") return list_epub_annotations(request);
   if (op == "upsert_epub_annotation") return upsert_epub_annotation(request);
@@ -1531,12 +1555,38 @@ namespace {
 void clear_outline_doc_derived_indexes(Database& db,
                                        const std::string& doc_id) {
   if (!table_exists(db, "outline_pages")) return;
-  Statement df(
-      db,
-      "DELETE FROM search_fts WHERE entity_kind = 'outline_page' "
-      "AND document_id = ?;");
-  df.bind_text_static(1, doc_id);
-  df.step_done();
+  if (table_exists(db, "search_fts_map")) {
+    std::vector<int64_t> rowids;
+    {
+      Statement sel(
+          db,
+          "SELECT fts_rowid FROM search_fts_map "
+          "WHERE entity_kind = 'outline_page' AND document_id = ?;");
+      sel.bind_text_static(1, doc_id);
+      while (sel.step_row()) rowids.push_back(sel.column_int64(0));
+    }
+    if (!rowids.empty()) {
+      Statement df(db, "DELETE FROM search_fts WHERE rowid = ?;");
+      for (int64_t rid : rowids) {
+        df.reset();
+        df.bind_int64(1, rid);
+        df.step_done();
+      }
+    }
+    Statement dm(
+        db,
+        "DELETE FROM search_fts_map WHERE entity_kind = 'outline_page' "
+        "AND document_id = ?;");
+    dm.bind_text_static(1, doc_id);
+    dm.step_done();
+  } else {
+    Statement df(
+        db,
+        "DELETE FROM search_fts WHERE entity_kind = 'outline_page' "
+        "AND document_id = ?;");
+    df.bind_text_static(1, doc_id);
+    df.step_done();
+  }
   Statement dw(
       db,
       "DELETE FROM wikilinks WHERE source_kind = 'outline_page' "
@@ -3106,12 +3156,15 @@ json Workspace::get_workspace_health() {
 }
 
 json Workspace::publish_temp_file_op(const json& request) {
-  require_writable();
   const std::string source = require_path_field(request, "tempPath");
   const std::string target = require_path_field(request, "targetPath");
   const bool overwrite = optional_bool_field(request, "overwrite", false);
   const fs::path src_path(source);
   const fs::path dst_path(target);
+  if (path_is_workspace_internal(src_path, root_)) {
+    throw CoreError("invalid_path",
+                    "Temporary path must not be inside workspace storage");
+  }
   if (path_is_workspace_internal(dst_path, root_)) {
     throw CoreError("invalid_path",
                     "Target path must not be inside workspace storage");

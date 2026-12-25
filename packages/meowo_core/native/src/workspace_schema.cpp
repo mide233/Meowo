@@ -1470,15 +1470,20 @@ void rebuild_all_derived_indexes(Database& db) {
 }
 
 std::optional<std::string> build_fts5_trigram_query(std::string_view query) {
-  if (utf8_codepoint_count(query) < 3) return std::nullopt;
-  std::string out;
-  out.reserve(query.size() + 4);
-  out.push_back('"');
+  std::string filtered;
+  filtered.reserve(query.size());
   for (char c : query) {
+    if (c != '\0') filtered.push_back(c);
+  }
+  if (utf8_codepoint_count(filtered) < 3) return std::nullopt;
+  std::string out;
+  out.reserve(filtered.size() + 4);
+  out.push_back('"');
+  for (char c : filtered) {
     if (c == '"') {
       out.push_back('"');
       out.push_back('"');
-    } else if (c != '\0') {
+    } else {
       out.push_back(c);
     }
   }

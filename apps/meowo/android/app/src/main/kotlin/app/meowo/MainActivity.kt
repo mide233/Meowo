@@ -47,6 +47,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class MainActivity : FlutterActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ioExecutor: ExecutorService = Executors.newFixedThreadPool(4)
+    private val clipboardLock = Any()
     private val activeCopyUris: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val activeCopyFutures: MutableMap<String, Future<*>> = ConcurrentHashMap()
     private val cancelledCopyUris: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -724,8 +725,23 @@ class MainActivity : FlutterActivity() {
         try {
             ioExecutor.execute {
                 try {
-                    val clipDir = File(File(cacheDir, OPEN_DIR_NAME), "clipboard")
-                    if (!clipDir.exists() && !clipDir.mkdirs()) {
+                    val staged = synchronized(clipboardLock) {
+                        val clipDir = File(File(cacheDir, OPEN_DIR_NAME), "clipboard")
+                        if (!clipDir.exists() && !clipDir.mkdirs()) {
+                            null
+                        } else {
+                            // Rotate filename with UUID so Android/IM apps never serve stale cached URI content.
+                            clipDir.listFiles()?.forEach { existing ->
+                                if (existing.isFile && existing.name.startsWith("clip-")) {
+                                    existing.delete()
+                                }
+                            }
+                            val nextFile = File(clipDir, "clip-${UUID.randomUUID()}.png")
+                            canonicalSource.copyTo(nextFile, overwrite = true)
+                            nextFile
+                        }
+                    }
+                    if (staged == null) {
                         mainHandler.post {
                             if (pendingAsyncResults.remove(result)) {
                                 result.error("io_failed", "Unable to prepare clipboard cache.", null)
@@ -733,20 +749,15 @@ class MainActivity : FlutterActivity() {
                         }
                         return@execute
                     }
-                    // Rotate filename with UUID so Android/IM apps never serve stale cached URI content.
-                    clipDir.listFiles()?.forEach { existing ->
-                        if (existing.isFile && existing.name.startsWith("clip-")) {
-                            existing.delete()
-                        }
-                    }
-                    val staged = File(clipDir, "clip-${UUID.randomUUID()}.png")
-                    canonicalSource.copyTo(staged, overwrite = true)
                     mainHandler.post {
-                        if (!pendingAsyncResults.remove(result)) return@post
+                        if (!pendingAsyncResults.remove(result)) {
+                            runBackgroundCleanup { staged.delete() }
+                            return@post
+                        }
                         try {
                             val uri = FileProvider.getUriForFile(
                                 this,
-                                "$packageName.fileprovider",
+                                FILE_PROVIDER_AUTHORITY,
                                 staged,
                             )
                             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -755,6 +766,7 @@ class MainActivity : FlutterActivity() {
                             )
                             result.success(true)
                         } catch (error: Exception) {
+                            runBackgroundCleanup { staged.delete() }
                             result.error("clipboard_failed", error.message ?: "Unable to copy image.", null)
                         }
                     }

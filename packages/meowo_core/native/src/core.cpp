@@ -302,6 +302,73 @@ uint8_t* meowo_render_book_page_rgba(uint64_t handle,
   }
 }
 
+uint8_t* meowo_render_epub_reflow_rgba(uint64_t handle,
+                                       const char* document_id,
+                                       int32_t page_index,
+                                       double width,
+                                       double height,
+                                       double font_size,
+                                       double scale,
+                                       int32_t* out_width,
+                                       int32_t* out_height,
+                                       int32_t* out_stride,
+                                       char** error) {
+  if (error) *error = nullptr;
+  if (out_width) *out_width = 0;
+  if (out_height) *out_height = 0;
+  if (out_stride) *out_stride = 0;
+  try {
+    if (!document_id || !*document_id) {
+      meowo::set_error(error,
+                       meowo::error_json("bad_request", "document_id is empty"));
+      return nullptr;
+    }
+    std::shared_ptr<meowo::Workspace> workspace;
+    {
+      std::lock_guard<std::mutex> lock(meowo::g_handles_mutex);
+      const auto found = meowo::g_handles.find(handle);
+      if (found != meowo::g_handles.end()) workspace = found->second;
+    }
+    if (!workspace) {
+      meowo::set_error(error, meowo::error_json("invalid_handle",
+                                                "Library handle is invalid"));
+      return nullptr;
+    }
+    const std::string doc_id(document_id);
+    if (!meowo::is_valid_utf8(doc_id)) {
+      meowo::set_error(error, meowo::error_json("bad_request",
+                                                "document_id is not valid UTF-8"));
+      return nullptr;
+    }
+    meowo::RgbaRenderResult result = workspace->render_epub_reflow_rgba(
+        doc_id, page_index, width, height, font_size, scale);
+    if (!result.ok || !result.pixels) {
+      if (result.pixels) std::free(result.pixels);
+      meowo::set_error(
+          error,
+          meowo::error_json(
+              result.error_code.empty() ? "render_failed" : result.error_code,
+              result.error_message.empty() ? "Unable to render EPUB page"
+                                           : result.error_message));
+      return nullptr;
+    }
+    if (out_width) *out_width = result.width;
+    if (out_height) *out_height = result.height;
+    if (out_stride) *out_stride = result.stride;
+    return result.pixels;
+  } catch (...) {
+    try {
+      meowo::set_error_from_exception(error);
+    } catch (...) {
+      if (error && !*error) {
+        meowo::set_error(error,
+                         "{\"code\":\"internal_error\",\"message\":\"native error\"}");
+      }
+    }
+    return nullptr;
+  }
+}
+
 uint8_t* meowo_get_page_packed(uint64_t handle,
                                const char* request_json,
                                size_t* out_size,

@@ -377,6 +377,15 @@ PublishStatus publish_temp_file(const std::filesystem::path& temp,
     message = "Temporary path equals target path";
     return PublishStatus::kFailed;
   }
+  std::filesystem::file_status temp_status;
+  bool temp_exists = false;
+  if (!lookup_symlink_status(temp, temp_status, temp_exists, message)) {
+    return PublishStatus::kFailed;
+  }
+  if (!temp_exists || !std::filesystem::is_regular_file(temp_status)) {
+    message = "Temporary path is not a regular file";
+    return PublishStatus::kFailed;
+  }
   std::filesystem::file_status target_status;
   bool exists = false;
   if (!lookup_symlink_status(target, target_status, exists, message)) {

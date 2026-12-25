@@ -46,6 +46,32 @@ typedef _RenderRgbaDart = Pointer<Uint8> Function(
   Pointer<Int32>,
   Pointer<Pointer<Utf8>>,
 );
+typedef _RenderEpubReflowRgbaNative = Pointer<Uint8> Function(
+  Uint64,
+  Pointer<Utf8>,
+  Int32,
+  Double,
+  Double,
+  Double,
+  Double,
+  Pointer<Int32>,
+  Pointer<Int32>,
+  Pointer<Int32>,
+  Pointer<Pointer<Utf8>>,
+);
+typedef _RenderEpubReflowRgbaDart = Pointer<Uint8> Function(
+  int,
+  Pointer<Utf8>,
+  int,
+  double,
+  double,
+  double,
+  double,
+  Pointer<Int32>,
+  Pointer<Int32>,
+  Pointer<Int32>,
+  Pointer<Pointer<Utf8>>,
+);
 typedef _GetPagePackedNative = Pointer<Uint8> Function(
   Uint64,
   Pointer<Utf8>,
@@ -98,6 +124,10 @@ class MeowoCore {
       _library.lookupFunction<_BufferFreeNative, _BufferFreeDart>('meowo_buffer_free');
   late final _RenderRgbaDart _renderRgba =
       _library.lookupFunction<_RenderRgbaNative, _RenderRgbaDart>('meowo_render_book_page_rgba');
+  late final _RenderEpubReflowRgbaDart _renderEpubReflowRgba =
+      _library.lookupFunction<_RenderEpubReflowRgbaNative, _RenderEpubReflowRgbaDart>(
+        'meowo_render_epub_reflow_rgba',
+      );
   late final _GetPagePackedDart _getPagePacked =
       _library.lookupFunction<_GetPagePackedNative, _GetPagePackedDart>('meowo_get_page_packed');
   late final _SaveDocPackedDart _saveDocPacked =
@@ -209,6 +239,64 @@ class MeowoCore {
         clipY,
         clipW,
         clipH,
+        outW,
+        outH,
+        outStride,
+        error,
+      );
+      if (raw == nullptr) {
+        throw _parseError(error, _library, fallbackCode: 'render_failed');
+      }
+      try {
+        final w = outW.value;
+        final h = outH.value;
+        final stride = outStride.value;
+        if (w <= 0 || h <= 0 || stride < w * 4) {
+          throw MeowoException('bad_core', 'Core returned invalid RGBA dimensions.');
+        }
+        final totalBytes = stride * h;
+        final copy = Uint8List(totalBytes);
+        copy.setAll(0, raw.asTypedList(totalBytes));
+        return (pixels: copy, width: w, height: h, stride: stride);
+      } finally {
+        _bufferFree(raw);
+      }
+    } finally {
+      malloc.free(docIdPtr);
+      calloc.free(outW);
+      calloc.free(outH);
+      calloc.free(outStride);
+      calloc.free(error);
+    }
+  }
+
+  /// Layouts (when needed) and renders a reflowable EPUB page directly to
+  /// tightly packed RGBA8888 pixels without reverting to fixed A4 layout.
+  RenderedRgbaBytes renderEpubReflowRgba(
+    String documentId,
+    int pageIndex, {
+    required double width,
+    required double height,
+    required double fontSize,
+    required double scale,
+  }) {
+    if (_closed) {
+      throw MeowoException('invalid_handle', 'Library handle has already been closed.');
+    }
+    final docIdPtr = documentId.toNativeUtf8();
+    final outW = calloc<Int32>();
+    final outH = calloc<Int32>();
+    final outStride = calloc<Int32>();
+    final error = calloc<Pointer<Utf8>>();
+    try {
+      final raw = _renderEpubReflowRgba(
+        _handle,
+        docIdPtr,
+        pageIndex,
+        width,
+        height,
+        fontSize,
+        scale,
         outW,
         outH,
         outStride,

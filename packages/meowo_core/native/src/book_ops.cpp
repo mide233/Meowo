@@ -527,16 +527,19 @@ json Workspace::import_book(const json& request) {
 // ---------------------------------------------------------------------------
 
 json Workspace::index_book_pages_step(const json& request) {
-  require_writable();
-  const std::string doc_id = require_string_field(request, "documentId");
-  if (!safe_id(doc_id)) throw CoreError("bad_request", "Invalid documentId");
-  const int batch_size =
-      static_cast<int>(int64_field(request, "batchSize", 16, 1, 128));
-
   int total_pages = 0;
   int indexed_pages = 0;
   std::string status;
+  std::string doc_id;
+  int batch_size = 16;
+  BookSourceMeta meta;
   {
+    std::lock_guard<std::mutex> guard(catalog_mutex_);
+    require_writable();
+    doc_id = require_string_field(request, "documentId");
+    if (!safe_id(doc_id)) throw CoreError("bad_request", "Invalid documentId");
+    batch_size =
+        static_cast<int>(int64_field(request, "batchSize", 16, 1, 128));
     Statement s(
         *db_,
         "SELECT total_pages, indexed_pages, status FROM book_index_jobs "
@@ -552,34 +555,36 @@ json Workspace::index_book_pages_step(const json& request) {
     total_pages = s.column_int(0);
     indexed_pages = s.column_int(1);
     status = s.column_text(2);
-  }
-  if (status == "done" || status == "skipped_encrypted") {
-    return json{{"documentId", doc_id},
-                {"status", status},
-                {"indexedPages", indexed_pages},
-                {"totalPages", total_pages},
-                {"done", true}};
-  }
-
-  const BookSourceMeta meta = resolve_book_source_locked(doc_id);
-  if (meta.encrypted) {
-    Statement upd(
-        *db_,
-        "UPDATE book_index_jobs SET status = 'skipped_encrypted', "
-        "updated_at = ? WHERE document_id = ?;");
-    upd.bind_int64(1, now_ms());
-    upd.bind_text_static(2, doc_id);
-    upd.step_done();
-    return json{{"documentId", doc_id},
-                {"status", "skipped_encrypted"},
-                {"indexedPages", 0},
-                {"totalPages", total_pages},
-                {"done", true}};
+    if (status == "done" || status == "skipped_encrypted") {
+      return json{{"documentId", doc_id},
+                  {"status", status},
+                  {"indexedPages", indexed_pages},
+                  {"totalPages", total_pages},
+                  {"done", true}};
+    }
+    meta = resolve_book_source_locked(doc_id);
+    if (meta.encrypted) {
+      Statement upd(
+          *db_,
+          "UPDATE book_index_jobs SET status = 'skipped_encrypted', "
+          "updated_at = ? WHERE document_id = ?;");
+      upd.bind_int64(1, now_ms());
+      upd.bind_text_static(2, doc_id);
+      upd.step_done();
+      return json{{"documentId", doc_id},
+                  {"status", "skipped_encrypted"},
+                  {"indexedPages", 0},
+                  {"totalPages", total_pages},
+                  {"done", true}};
+    }
   }
 
   const auto extracted = book_sessions_->extract_page_texts_range(
       meta.blob_path, doc_id, meta.sha256, meta.format, meta.password,
       indexed_pages, batch_size, kMaxPageSearchBytes);
+
+  std::lock_guard<std::mutex> guard(catalog_mutex_);
+  require_writable();
   const int64_t now = now_ms();
   const int expected = std::min(batch_size, total_pages - indexed_pages);
   bool extraction_incomplete = false;

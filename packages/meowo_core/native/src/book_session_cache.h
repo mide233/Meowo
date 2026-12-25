@@ -90,6 +90,18 @@ class BookSessionCache {
       double height,
       double font_size);
 
+  // Layouts (if needed) & renders a reflowable EPUB page directly into a
+  // malloc-allocated RGBA8888 buffer without reverting to fixed A4 layout.
+  RgbaRenderResult render_epub_reflow_rgba(
+      const std::filesystem::path& blob_path,
+      const std::string& document_id,
+      const std::string& sha256,
+      int32_t page_index,
+      double width,
+      double height,
+      double font_size,
+      double scale);
+
   // Extracts structured text/links via the hot MuPDF session (with 8-page LRU).
   MuPdfPageReaderBatch read_page_reader_data(
       const std::filesystem::path& blob_path,

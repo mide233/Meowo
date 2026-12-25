@@ -70,6 +70,22 @@ MEOWO_API uint8_t* meowo_render_book_page_rgba(uint64_t handle,
                                                char** error);
 
 /*
+ * Layouts (when needed) and renders a reflowable EPUB page directly to an
+ * RGBA8888 pixel buffer without reverting to fixed A4 layout.
+ */
+MEOWO_API uint8_t* meowo_render_epub_reflow_rgba(uint64_t handle,
+                                                 const char* document_id,
+                                                 int32_t page_index,
+                                                 double width,
+                                                 double height,
+                                                 double font_size,
+                                                 double scale,
+                                                 int32_t* out_width,
+                                                 int32_t* out_height,
+                                                 int32_t* out_stride,
+                                                 char** error);
+
+/*
  * Loads one page in compact binary MPK1 format:
  *   [4B "MPK1"][u32 json_len][json_utf8 (strokes omit "points")]
  *   [u32 stroke_count]([u32 id_len][id_utf8][u32 pt_count][float32[3]*pt_count]...)

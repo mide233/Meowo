@@ -459,7 +459,39 @@ std::vector<std::string> extract_memo_tags(const std::string& basic_md,
           continue;
         }
         if (!in_display_math) {
-          in_inline_math = !in_inline_math;
+          if (in_inline_math) {
+            in_inline_math = false;
+            ++i;
+            continue;
+          }
+          // Only enter inline math if a matching unescaped closing '$' exists
+          // on the same line with non-space inner boundaries and no backtick.
+          const bool next_is_space =
+              (i + 1 >= n || text[i + 1] == ' ' || text[i + 1] == '\t' ||
+               text[i + 1] == '\n' || text[i + 1] == '\r');
+          if (!next_is_space) {
+            bool has_closing = false;
+            for (size_t j = i + 1; j < n && text[j] != '\n' && text[j] != '\r';
+                 ++j) {
+              if (text[j] == '`' || (text[j] == '$' && j + 1 < n &&
+                                     text[j + 1] == '$')) {
+                break;
+              }
+              if (text[j] == '$' && text[j - 1] != '\\') {
+                const bool prev_is_space =
+                    (text[j - 1] == ' ' || text[j - 1] == '\t');
+                if (!prev_is_space && j > i + 1) {
+                  has_closing = true;
+                }
+                break;
+              }
+            }
+            if (has_closing) {
+              in_inline_math = true;
+              ++i;
+              continue;
+            }
+          }
           ++i;
           continue;
         }
@@ -2073,6 +2105,9 @@ json Workspace::promote_memo_to_note(const json& request) {
              {"index", elem_index++},
              {"data", data}},
         stamp, ts);
+    if (!att.is_image && !att.name.empty()) {
+      upsert_fts_row(*db_, "element_text", eid, doc_id, 0, att.name);
+    }
   }
 
   if (remove_memo) {

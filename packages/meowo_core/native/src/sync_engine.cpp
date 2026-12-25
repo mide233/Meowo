@@ -1236,6 +1236,7 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
   }
 
   // 4. Layers
+  std::unordered_set<std::string> pages_to_renumber_layers;
   if (delta.contains("layers") && delta["layers"].is_array()) {
     Statement page_owner(
         db, "SELECT document_id FROM pages WHERE id = ? LIMIT 1;");
@@ -1289,6 +1290,7 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
       else
         ups.bind_null(12);
       ups.step_done();
+      pages_to_renumber_layers.insert(page_id);
       ++stats.applied_rows;
     }
   }
@@ -1300,7 +1302,8 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
     Statement layer_owner(
         db, "SELECT document_id, page_id FROM layers WHERE id = ? LIMIT 1;");
     Statement sel(
-        db, "SELECT hlc, document_id FROM elements WHERE id = ? LIMIT 1;");
+        db,
+        "SELECT hlc, document_id, layer_id FROM elements WHERE id = ? LIMIT 1;");
     Statement ups(
         db,
         "INSERT INTO elements(id, layer_id, page_id, document_id, sort_key, "
@@ -1331,10 +1334,13 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
       }
       sel.reset();
       sel.bind_text_static(1, id);
-      if (sel.step_row() &&
-          (sel.column_text(0) >= rhlc || sel.column_text(1) != doc_id)) {
-        ++stats.skipped_stale;
-        continue;
+      std::string old_layer_id;
+      if (sel.step_row()) {
+        if (sel.column_text(0) >= rhlc || sel.column_text(1) != doc_id) {
+          ++stats.skipped_stale;
+          continue;
+        }
+        old_layer_id = sel.column_text(2);
       }
       std::optional<std::string> elem_blob_sha;
       if (e.contains("blobSha256") && e["blobSha256"].is_string()) {
@@ -1375,6 +1381,9 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
       else
         ups.bind_null(14);
       ups.step_done();
+      if (!old_layer_id.empty() && old_layer_id != lid) {
+        layers_to_renumber.insert(old_layer_id);
+      }
       layers_to_renumber.insert(lid);
       ++stats.applied_rows;
     }
@@ -2085,6 +2094,22 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
     uc.bind_text_static(2, doc_id);
     uc.step_done();
   }
+  for (const auto& pid : pages_to_renumber_layers) {
+    Statement q(
+        db,
+        "SELECT id FROM layers WHERE page_id = ? AND deleted_at IS NULL "
+        "ORDER BY sort_key ASC, id ASC;");
+    q.bind_text_static(1, pid);
+    std::vector<std::string> ids;
+    while (q.step_row()) ids.push_back(q.column_text(0));
+    Statement u(db, "UPDATE layers SET layer_index = ? WHERE id = ?;");
+    for (size_t i = 0; i < ids.size(); ++i) {
+      u.reset();
+      u.bind_int64(1, static_cast<int64_t>(i));
+      u.bind_text_static(2, ids[i]);
+      u.step_done();
+    }
+  }
   for (const auto& lid : layers_to_renumber) {
     Statement q(
         db,
@@ -2129,7 +2154,8 @@ json Workspace::sync_pack_delta(const json& request) {
   const int64_t since_seq =
       int64_field(request, "sinceLocalSeq", 0, 0,
                   std::numeric_limits<int64_t>::max());
-  return pack_sync_delta(*db_, sync_, since_seq);
+  const SyncMetaState live_sync = load_sync_meta(*db_, true);
+  return pack_sync_delta(*db_, live_sync, since_seq);
 }
 
 json Workspace::sync_apply_delta(const json& request) {

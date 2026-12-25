@@ -1,4 +1,5 @@
 #include "blob_store.h"
+#include "common/error.h"
 #include "common/sha256.h"
 #include "common/sync_clock.h"
 #include "common/zip_stream.h"
@@ -1999,4 +2000,208 @@ TEST(StorageVNext, Wave4SyncSeqFtsMapOptimizeGracePublishAndStrokeKeys) {
   meowo::Statement map_cnt(db, "SELECT COUNT(*) FROM search_fts_map;");
   ASSERT_TRUE(map_cnt.step_row());
   EXPECT_EQ(fts_cnt.column_int64(0), map_cnt.column_int64(0));
+}
+
+TEST(StorageVNext, Round2FtsMapOutlineTrashPublishReadOnlyAndMemoCurrencyTag) {
+  TempDir dir;
+  TempDir external;
+  Core core(dir.path);
+
+  // 1. Create outline doc + page, trash it, create a memo (reusing any freed
+  //    FTS rowid), restore & purge outline doc, verify memo stays searchable
+  //    and search_fts_map matches search_fts exactly.
+  const auto doc = core.call({{"op", "create_document"},
+                              {"title", "Outline Doc"},
+                              {"kind", "outline"}});
+  const std::string doc_id = doc["document"]["id"].get<std::string>();
+  core.call({{"op", "create_outline_page"},
+             {"documentId", doc_id},
+             {"title", "AlphaPage"},
+             {"contentMarkdown", "UniqueOutlineToken999"}});
+  core.call({{"op", "delete_document"}, {"id", doc_id}});
+  const auto memo = core.call(
+      {{"op", "create_memo"},
+       {"basicMarkdown", "Spent $5 on coffee #life UniqueMemoToken888"}});
+  const std::string memo_id = memo["memo"]["id"].get<std::string>();
+  bool found_life_tag = false;
+  for (const auto& t : memo["memo"]["tags"]) {
+    if (t.get<std::string>() == "life") found_life_tag = true;
+  }
+  EXPECT_TRUE(found_life_tag);
+
+  core.call({{"op", "restore_document"}, {"id", doc_id}});
+  core.call({{"op", "delete_document"}, {"id", doc_id}});
+  core.call({{"op", "purge_document"}, {"id", doc_id}});
+
+  const auto memo_hits = core.call(
+      {{"op", "list_memos"}, {"query", "UniqueMemoToken888"}})["memos"];
+  ASSERT_EQ(memo_hits.size(), 1u);
+  EXPECT_EQ(memo_hits[0]["id"].get<std::string>(), memo_id);
+
+  {
+    meowo::Database db =
+        meowo::Database::open_readonly(dir.path / "workspace.sqlite");
+    meowo::Statement fts_cnt(db, "SELECT COUNT(*) FROM search_fts;");
+    ASSERT_TRUE(fts_cnt.step_row());
+    meowo::Statement map_cnt(db, "SELECT COUNT(*) FROM search_fts_map;");
+    ASSERT_TRUE(map_cnt.step_row());
+    EXPECT_EQ(fts_cnt.column_int64(0), map_cnt.column_int64(0));
+  }
+
+  // 2. publish_temp_file is allowed on a read-only workspace, rejects a
+  //    workspace-internal tempPath, and rejects a symlink tempPath.
+  const auto src_tmp = external.path / "export.tmp";
+  const auto dst_out = external.path / "export.png";
+  write_binary_file(src_tmp, "PNGDATA");
+
+  meowo::Workspace ro(dir.path, /*take_lock=*/false, /*force_read_only=*/true);
+  EXPECT_THROW(
+      ro.invoke({{"op", "publish_temp_file"},
+                 {"tempPath", (dir.path / "blobs" / "evil.tmp").string()},
+                 {"targetPath", dst_out.string()},
+                 {"overwrite", false}}),
+      meowo::CoreError);
+
+  const auto sym_tmp = external.path / "sym.tmp";
+  std::error_code ec;
+  std::filesystem::create_symlink(src_tmp, sym_tmp, ec);
+  if (!ec) {
+    EXPECT_THROW(ro.invoke({{"op", "publish_temp_file"},
+                            {"tempPath", sym_tmp.string()},
+                            {"targetPath", dst_out.string()},
+                            {"overwrite", false}}),
+                 meowo::CoreError);
+  }
+
+  const auto pub = ro.invoke({{"op", "publish_temp_file"},
+                              {"tempPath", src_tmp.string()},
+                              {"targetPath", dst_out.string()},
+                              {"overwrite", false}});
+  EXPECT_TRUE(pub.value("ok", false));
+  {
+    std::ifstream ifs(dst_out, std::ios::binary);
+    const std::string got((std::istreambuf_iterator<char>(ifs)),
+                          std::istreambuf_iterator<char>());
+    EXPECT_EQ(got, "PNGDATA");
+  }
+
+  // 3. Cross-layer move out of untouched prev_lid followed by append on
+  //    prev_lid must NOT bypass contiguity check.
+  const auto note = core.call({{"op", "create_document"},
+                               {"title", "Layers"},
+                               {"kind", "paged"}});
+  const std::string nid = note["document"]["id"].get<std::string>();
+  const auto page0 = core.call(
+      {{"op", "get_page"}, {"documentId", nid}, {"pageIndex", 0}});
+  const std::string page_id = page0["id"].get<std::string>();
+  const std::string layer1 = page0["layers"][0]["id"].get<std::string>();
+  const std::string layer2 = "layer-second-move";
+  const std::string e0 = "elem-move-0";
+  const std::string e1 = "elem-move-1";
+  const std::string e2 = "elem-move-2";
+  core.call({{"op", "save_document"},
+             {"documentId", nid},
+             {"upsertLayers", json::array({{{"id", layer2},
+                                            {"pageId", page_id},
+                                            {"index", 1},
+                                            {"name", "L2"},
+                                            {"visible", true},
+                                            {"locked", false},
+                                            {"opacity", 1.0}}})},
+             {"upsertElements",
+              json::array({{{"id", e0},
+                            {"layerId", layer1},
+                            {"index", 0},
+                            {"data", {{"id", e0}, {"type", "text"}, {"x", 0}, {"y", 0}, {"w", 100}, {"h", 20}, {"markdown", "a"}}}},
+                           {{"id", e1},
+                            {"layerId", layer1},
+                            {"index", 1},
+                            {"data", {{"id", e1}, {"type", "text"}, {"x", 0}, {"y", 20}, {"w", 100}, {"h", 20}, {"markdown", "b"}}}}})}});
+  // Move e0 out of layer1 (not yet in layer_cache) into layer2, and append e2
+  // at index 2 on layer1 (leaving gap at index 0 -> must throw invalid_order!).
+  EXPECT_THROW(
+      core.call({{"op", "save_document"},
+                 {"documentId", nid},
+                 {"upsertElements",
+                  json::array({{{"id", e0},
+                                {"layerId", layer2},
+                                {"index", 0},
+                                {"data", {{"id", e0}, {"type", "text"}, {"x", 0}, {"y", 0}, {"w", 100}, {"h", 20}, {"markdown", "a"}}}},
+                               {{"id", e2},
+                                {"layerId", layer1},
+                                {"index", 2},
+                                {"data", {{"id", e2}, {"type", "text"}, {"x", 0}, {"y", 40}, {"w", 100}, {"h", 20}, {"markdown", "c"}}}}})}}),
+      std::runtime_error);
+}
+
+TEST(StorageVNext, Round2BookNotePageFullScanSearchAndEpubReflowRgba) {
+  TempDir dir;
+  TempDir ext;
+  Core core(dir.path);
+
+  // 1. A PDF book with an inserted note page must still succeed on full-scan
+  //    search_book_text (query with whitespace forces full-scan).
+  const fs::path pdf_path = ext.path / "with-note.pdf";
+  write_vector_pdf(pdf_path);
+  const json book = core.call({{"op", "import_book"},
+                               {"sourcePath", pdf_path.string()},
+                               {"title", "PDF With Note"}});
+  const std::string book_id = book["id"];
+  const int orig_pages = book["pages"].get<int>();
+  core.call({{"op", "save_document"},
+             {"documentId", book_id},
+             {"upsertPages",
+              json::array({{{"id", "note-page-1"},
+                             {"index", orig_pages},
+                             {"width", 595.276},
+                             {"height", 841.89},
+                             {"background", "blank"},
+                             {"isNotePage", true}}})},
+             {"upsertLayers",
+              json::array({{{"id", "note-layer-1"},
+                             {"pageId", "note-page-1"},
+                             {"index", 0},
+                             {"name", "Layer 1"},
+                             {"visible", true},
+                             {"locked", false},
+                             {"opacity", 1.0}}})}});
+  // Must NOT throw page_reader_failed!
+  const json search_res = core.call({{"op", "search_book_text"},
+                                     {"documentId", book_id},
+                                     {"query", "nonexistent phrase"},
+                                     {"mode", "vector"}});
+  EXPECT_TRUE(search_res.contains("matches"));
+
+  // 2. meowo_render_epub_reflow_rgba renders reflowed EPUB pages at custom
+  //    (width, height, fontSize), including pages beyond fixed A4 count.
+  const fs::path epub_path(fixture_path("sample.epub"));
+  if (!fs::exists(epub_path)) return;
+  const json epub = core.call({{"op", "import_book"},
+                               {"sourcePath", epub_path.string()},
+                               {"title", "Reflow RGBA EPUB"}});
+  const std::string epub_id = epub["id"];
+  const json reflow = core.call({{"op", "get_epub_reflow_page"},
+                                 {"documentId", epub_id},
+                                 {"pageIndex", 0},
+                                 {"width", 260.0},
+                                 {"height", 340.0},
+                                 {"fontSize", 24.0}});
+  const int reflow_count = reflow["pageCount"].get<int>();
+  ASSERT_GT(reflow_count, 0);
+  const int last_reflow_idx = reflow_count - 1;
+  int32_t w = 0, h = 0, stride = 0;
+  char* err = nullptr;
+  uint8_t* px = meowo_render_epub_reflow_rgba(
+      core.handle(), epub_id.c_str(), last_reflow_idx, 260.0, 340.0, 24.0, 1.0,
+      &w, &h, &stride, &err);
+  if (err) {
+    const std::string emsg(err);
+    meowo_free(err);
+    FAIL() << "meowo_render_epub_reflow_rgba failed: " << emsg;
+  }
+  ASSERT_NE(px, nullptr);
+  EXPECT_NEAR(w, 260, 2);
+  EXPECT_NEAR(h, 340, 2);
+  EXPECT_GE(stride, w * 4);
+  meowo_buffer_free(px);
 }

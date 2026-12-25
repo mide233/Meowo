@@ -414,6 +414,41 @@ class NativeRenderWorker {
     );
   }
 
+  Future<RenderedRgbaBytes> renderEpubReflowRgba(
+    String documentId,
+    int pageIndex, {
+    required double width,
+    required double height,
+    required double fontSize,
+    required double scale,
+    bool lowPriority = false,
+    RenderCancelToken? cancelToken,
+  }) async {
+    final effectiveLowPriority =
+        lowPriority || (Zone.current[_lowPriorityZoneKey] == true);
+    final response = await _send(
+      {
+        'cmd': 'render_epub_reflow_rgba',
+        'documentId': documentId,
+        'pageIndex': pageIndex,
+        'width': width,
+        'height': height,
+        'fontSize': fontSize,
+        'scale': scale,
+      },
+      lowPriority: effectiveLowPriority,
+      cancelToken: cancelToken,
+    );
+    final ttd = response['pixels'] as TransferableTypedData;
+    final pixels = ttd.materialize().asUint8List();
+    return (
+      pixels: pixels,
+      width: response['width'] as int,
+      height: response['height'] as int,
+      stride: response['stride'] as int,
+    );
+  }
+
   Future<Map<String, dynamic>> invoke(
     String op,
     Map<String, dynamic> args, {
@@ -604,6 +639,23 @@ class NativeRenderWorker {
             clipY: (raw['clipY'] as int?) ?? 0,
             clipW: (raw['clipW'] as int?) ?? 0,
             clipH: (raw['clipH'] as int?) ?? 0,
+          );
+          init.responsePort.send({
+            'id': id,
+            'ok': true,
+            'pixels': TransferableTypedData.fromList([rendered.pixels]),
+            'width': rendered.width,
+            'height': rendered.height,
+            'stride': rendered.stride,
+          });
+        } else if (cmd == 'render_epub_reflow_rgba') {
+          final rendered = core.renderEpubReflowRgba(
+            raw['documentId'] as String,
+            raw['pageIndex'] as int,
+            width: (raw['width'] as num).toDouble(),
+            height: (raw['height'] as num).toDouble(),
+            fontSize: (raw['fontSize'] as num).toDouble(),
+            scale: (raw['scale'] as num).toDouble(),
           );
           init.responsePort.send({
             'id': id,
