@@ -270,9 +270,11 @@ class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
                   final messenger = ScaffoldMessenger.maybeOf(context);
                   final l10n = context.l10n;
                   try {
-                    await widget.workspace.todoController.setQueryAsync(
-                      widget.query.trim(),
-                    );
+                    await widget.workspace.todoController
+                        .selectSmartFilterAndQueryAsync(
+                          TodoSmartFilter.all,
+                          widget.query.trim(),
+                        );
                   } catch (error) {
                     if (messenger != null && messenger.mounted) {
                       messenger
@@ -287,9 +289,6 @@ class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
                   }
                   if (!mounted) return;
                   widget.workspace.setHomeSection(HomeSection.todo);
-                  widget.workspace.todoController.selectSmartFilter(
-                    TodoSmartFilter.all,
-                  );
                   if (widget.onDismissPreservingQuery != null) {
                     widget.onDismissPreservingQuery!(widget.query);
                   } else {

@@ -102,8 +102,11 @@ BlobRecord BlobStore::upsert_blob_row(Database& db, const std::string& sha256,
       "ON CONFLICT(sha256) DO UPDATE SET "
       "local_state = 'local', "
       "size = excluded.size, "
-      "mime = excluded.mime, "
-      "kind = excluded.kind, "
+      "mime = CASE WHEN blobs.local_state != 'local' OR blobs.mime = '' OR "
+      "blobs.mime = 'application/octet-stream' THEN excluded.mime "
+      "ELSE blobs.mime END, "
+      "kind = CASE WHEN blobs.local_state != 'local' OR "
+      "blobs.kind = 'attachment' THEN excluded.kind ELSE blobs.kind END, "
       "pinned = MAX(blobs.pinned, excluded.pinned), "
       "last_accessed_at = excluded.last_accessed_at;");
   stmt.bind_text_static(1, sha256);

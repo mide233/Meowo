@@ -231,7 +231,12 @@ class OutlineScreenState extends State<OutlineScreen> {
       return;
     }
     final b = ctrl.blocks[m.blockIndex];
-    ctrl.focusBlock(b.id, offset: m.start.clamp(0, b.text.length));
+    if (b.kind == OutlineBlockKind.toggle &&
+        b.collapsed &&
+        m.field == OutlineFindField.secondaryText) {
+      ctrl.toggleCollapseBlock(m.blockIndex);
+    }
+    _revealBlock(b.id);
   }
 
   bool handleBack() {
@@ -1714,7 +1719,14 @@ class OutlineScreenState extends State<OutlineScreen> {
                             unawaited(_openAttachment(u, n, m)),
                         onCopyFeedback: () =>
                             showPlainSnackBar(context, l10n.outlineCodeCopied),
-                        onActiveControllerChanged: (tc) => _activeTextCtrl = tc,
+                        onActiveControllerChanged: (tc, {previous}) {
+                          if (tc != null) {
+                            _activeTextCtrl = tc;
+                          } else if (previous == null ||
+                              identical(_activeTextCtrl, previous)) {
+                            _activeTextCtrl = null;
+                          }
+                        },
                       ),
                     ),
                   );

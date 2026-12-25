@@ -493,6 +493,9 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     }
   }
 
+  bool _flushDockedDetailIfOpen() =>
+      _dockedDetailKey.currentState?.flushBeforeLeave() ?? true;
+
   Future<void> _openTaskDetail(
     TodoItemModel item, {
     required bool inlineDetail,
@@ -500,9 +503,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     FocusManager.instance.primaryFocus?.unfocus();
     if (inlineDetail) {
       if (_selectedTaskId != null && _selectedTaskId != item.id) {
-        final flushed =
-            _dockedDetailKey.currentState?.flushBeforeLeave() ?? true;
-        if (!flushed) return;
+        if (!_flushDockedDetailIfOpen()) return;
       }
       setState(() => _selectedTaskId = item.id);
       return;
@@ -606,6 +607,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     final selectedIdx = _primarySelectedIndex();
 
     void selectSmart(TodoSmartFilter filter) {
+      if (!_flushDockedDetailIfOpen()) return;
       unawaited(HapticFeedback.selectionClick());
       if (_showEmbeddedView) setState(() => _showEmbeddedView = false);
       todo.selectSmartFilter(filter);
@@ -674,6 +676,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                   selected: selectedIdx == 5,
                   height: stride,
                   onTap: () {
+                    if (!_flushDockedDetailIfOpen()) return;
                     unawaited(HapticFeedback.selectionClick());
                     setState(() => _showEmbeddedView = true);
                     _refreshEmbeddedTasks();
@@ -771,6 +774,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                     todo.selectedListId == list.id,
                 height: stride,
                 onTap: () {
+                  if (!_flushDockedDetailIfOpen()) return;
                   unawaited(HapticFeedback.selectionClick());
                   if (_showEmbeddedView) {
                     setState(() => _showEmbeddedView = false);
@@ -905,6 +909,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
             count: counts.myDay,
             selected: !_showEmbeddedView && todo.filter == TodoSmartFilter.myDay,
             onTap: () {
+              if (!_flushDockedDetailIfOpen()) return;
               if (_showEmbeddedView) setState(() => _showEmbeddedView = false);
               todo.selectSmartFilter(TodoSmartFilter.myDay);
             },
@@ -915,6 +920,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
             count: _openEmbeddedCount,
             selected: _showEmbeddedView,
             onTap: () {
+              if (!_flushDockedDetailIfOpen()) return;
               setState(() => _showEmbeddedView = true);
               _refreshEmbeddedTasks();
             },
@@ -926,6 +932,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
             selected:
                 !_showEmbeddedView && todo.filter == TodoSmartFilter.important,
             onTap: () {
+              if (!_flushDockedDetailIfOpen()) return;
               if (_showEmbeddedView) setState(() => _showEmbeddedView = false);
               todo.selectSmartFilter(TodoSmartFilter.important);
             },
@@ -937,6 +944,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
             selected:
                 !_showEmbeddedView && todo.filter == TodoSmartFilter.planned,
             onTap: () {
+              if (!_flushDockedDetailIfOpen()) return;
               if (_showEmbeddedView) setState(() => _showEmbeddedView = false);
               todo.selectSmartFilter(TodoSmartFilter.planned);
             },
@@ -947,6 +955,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
             count: counts.all,
             selected: !_showEmbeddedView && todo.filter == TodoSmartFilter.all,
             onTap: () {
+              if (!_flushDockedDetailIfOpen()) return;
               if (_showEmbeddedView) setState(() => _showEmbeddedView = false);
               todo.selectSmartFilter(TodoSmartFilter.all);
             },
@@ -958,6 +967,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
             selected:
                 !_showEmbeddedView && todo.filter == TodoSmartFilter.tasks,
             onTap: () {
+              if (!_flushDockedDetailIfOpen()) return;
               if (_showEmbeddedView) setState(() => _showEmbeddedView = false);
               todo.selectSmartFilter(TodoSmartFilter.tasks);
             },
@@ -973,6 +983,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                   todo.filter == TodoSmartFilter.list &&
                   todo.selectedListId == list.id,
               onTap: () {
+                if (!_flushDockedDetailIfOpen()) return;
                 if (_showEmbeddedView) {
                   setState(() => _showEmbeddedView = false);
                 }

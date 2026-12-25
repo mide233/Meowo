@@ -790,7 +790,9 @@ extension _WorkspaceControllerCatalog on WorkspaceController {
       final saved = await previous.flush();
       if (_disposed ||
           token != _activationGeneration ||
-          !identical(activeTab, previous)) {
+          !identical(activeTab, previous) ||
+          controller.isDisposed ||
+          !_tabs.contains(controller)) {
         return;
       }
       if (!saved) throw MeowoException('save_failed', 'Unable to save the current document.');

@@ -57,7 +57,16 @@ extension _WorkspaceControllerIo on WorkspaceController {
       throw MeowoException('invalid_handle', 'Workspace has been disposed.');
     }
 
-    final result = repository.restoreWorkspaceBackup(sourcePath);
+    final WorkspaceBackupRestoreResult result;
+    try {
+      result = repository.restoreWorkspaceBackup(sourcePath);
+    } catch (_) {
+      if (!_disposed) {
+        _notifyShell();
+        unawaited(refresh(reloadFolders: true, reloadReadingProgress: true));
+      }
+      rethrow;
+    }
     if (_disposed) return result;
 
     _workspaceEpoch++;

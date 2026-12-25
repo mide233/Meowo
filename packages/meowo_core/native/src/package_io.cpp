@@ -622,7 +622,7 @@ json import_document_package(
   std::vector<TempPath> guards;
 
   const auto blob_available = [&](const std::string& sha) {
-    return blobs_meta.contains(sha) || blobs.has_local_file(sha);
+    return blobs_meta.contains(sha);
   };
   const auto require_blob_reference = [&](const std::string& sha,
                                           const char* label) {

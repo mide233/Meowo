@@ -83,12 +83,16 @@ class OpenTempRegistry {
   List<String> get protectedPaths =>
       List<String>.unmodifiable(_protectedAt.keys);
 
-  void _pruneExpired(DateTime now, Duration retention) {
+  void pruneExpired(
+    DateTime now, {
+    Duration retention = openTempRetention,
+  }) {
     if (_protectedAt.isEmpty) return;
+    final effectiveRetention = retention.isNegative ? Duration.zero : retention;
     final expired = <String>[];
     for (final entry in _protectedAt.entries) {
       final age = now.difference(entry.value);
-      if (!age.isNegative && age >= retention) {
+      if (!age.isNegative && age >= effectiveRetention) {
         expired.add(entry.key);
       }
     }
@@ -101,6 +105,7 @@ class OpenTempRegistry {
   bool isProtected(String leafPath) => isProtectedAt(leafPath, DateTime.now());
 
   /// Whether [leafPath] has an unexpired protection at [now].
+  /// Pure query: does not mutate the registry.
   bool isProtectedAt(
     String leafPath,
     DateTime now, {
@@ -108,8 +113,13 @@ class OpenTempRegistry {
   }) {
     final normalized = normalizeOpenTempPath(leafPath);
     if (normalized.isEmpty) return false;
-    _pruneExpired(now, retention);
-    return _overlapsAny(normalized, _protectedAt.keys);
+    final effectiveRetention = retention.isNegative ? Duration.zero : retention;
+    for (final entry in _protectedAt.entries) {
+      final age = now.difference(entry.value);
+      if (!age.isNegative && age >= effectiveRetention) continue;
+      if (_overlapsAny(normalized, [entry.key])) return true;
+    }
+    return false;
   }
 }
 
@@ -256,10 +266,18 @@ abstract class _BoundedCleanupRunner {
     return true;
   }
 
+  Duration get _protectionRetention => openTempRetention;
+
   bool _isProtectedNow(String dirPath) {
     final normalized = normalizeOpenTempPath(dirPath);
     if (normalized.isEmpty) return false;
-    if (activeRegistry.isProtectedAt(normalized, now)) return true;
+    if (activeRegistry.isProtectedAt(
+      normalized,
+      now,
+      retention: _protectionRetention,
+    )) {
+      return true;
+    }
     return _overlapsAny(normalized, protectedPaths);
   }
 }
@@ -277,9 +295,14 @@ class _OpenTempCleanup extends _BoundedCleanupRunner {
 
   final Duration minAge;
 
+  @override
+  Duration get _protectionRetention =>
+      minAge > openTempRetention ? minAge : openTempRetention;
+
   String get _rootPath => _joinPath(tempRoot.path, openTempDirectoryName);
 
   Future<OpenTempCleanupReport> run() async {
+    activeRegistry.pruneExpired(now, retention: _protectionRetention);
     if (maxEntries <= 0 || maxDeletions <= 0) return _report;
     if (await _entityType(_rootPath) != FileSystemEntityType.directory) {
       return _report;
@@ -531,6 +554,10 @@ class _OrphanWorkDirCleanup extends _BoundedCleanupRunner {
 
   final Duration maxAge;
 
+  @override
+  Duration get _protectionRetention =>
+      maxAge > openTempRetention ? maxAge : openTempRetention;
+
   static bool _matchesOrphanPrefix(String name) {
     for (final prefix in orphanWorkDirPrefixes) {
       if (name.startsWith(prefix) && name.length > prefix.length) return true;
@@ -539,6 +566,7 @@ class _OrphanWorkDirCleanup extends _BoundedCleanupRunner {
   }
 
   Future<OpenTempCleanupReport> run() async {
+    activeRegistry.pruneExpired(now, retention: _protectionRetention);
     if (maxEntries <= 0 || maxDeletions <= 0) return _report;
     if (await _entityType(tempRoot.path) != FileSystemEntityType.directory) {
       return _report;

@@ -321,8 +321,10 @@ class AudioNoteBridge(private val activity: Activity) {
             result.success(null)
             return
         }
+        var stoppedOk = false
         try {
             rec.stop()
+            stoppedOk = true
         } catch (_: Exception) {
             // Very short (< 200ms) recordings can throw RuntimeException on stop.
         } finally {
@@ -336,7 +338,7 @@ class AudioNoteBridge(private val activity: Activity) {
             }
         }
         val f = File(path)
-        if (!f.exists() || f.length() == 0L) {
+        if (!stoppedOk || !f.exists() || f.length() == 0L) {
             try {
                 f.delete()
             } catch (_: Exception) {
@@ -362,8 +364,10 @@ class AudioNoteBridge(private val activity: Activity) {
         }
         val gen = ++loadGeneration
         pendingLoadResult = result
+        var createdPlayer: MediaPlayer? = null
         try {
             val mp = MediaPlayer()
+            createdPlayer = mp
             mp.setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -405,6 +409,12 @@ class AudioNoteBridge(private val activity: Activity) {
             player = mp
             mp.prepareAsync()
         } catch (e: Exception) {
+            if (createdPlayer != null && player !== createdPlayer) {
+                try {
+                    createdPlayer.release()
+                } catch (_: Exception) {
+                }
+            }
             val pending = pendingLoadResult
             pendingLoadResult = null
             releasePlayer()

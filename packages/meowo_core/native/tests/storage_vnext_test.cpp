@@ -1588,3 +1588,190 @@ TEST(StorageVNext, SyncEngineHardensFoldersTombstonesAttachmentsAndRollback) {
       "bad_request");
   EXPECT_EQ(dev_a.call({{"op", "sync_status"}})["hlc"], hlc_before);
 }
+
+TEST(StorageVNext, VaultRestoreRejectsForeignKeyViolations) {
+  TempDir dir;
+  TempDir ext;
+  Core core(dir.path);
+  core.call({{"op", "create_document"}, {"title", "Keep Me"}, {"kind", "paged"}});
+
+  const fs::path vault_path = ext.path / "good.meowo-vault";
+  core.call({{"op", "export_workspace_backup"},
+             {"targetPath", vault_path.string()}});
+
+  // Extract workspace.sqlite + manifest.json from vault, inject dangling FK.
+  meowo::ZipReader reader;
+  reader.open(vault_path);
+  const meowo::ZipReadEntry* db_entry = reader.find("workspace.sqlite");
+  const meowo::ZipReadEntry* mf_entry = reader.find("manifest.json");
+  ASSERT_NE(db_entry, nullptr);
+  ASSERT_NE(mf_entry, nullptr);
+  const fs::path tmp_db = ext.path / "tampered.sqlite";
+  {
+    std::string db_bytes =
+        reader.read_entry_bytes(*db_entry, 64ull * 1024ull * 1024ull);
+    write_binary_file(tmp_db, db_bytes);
+  }
+  json manifest =
+      json::parse(reader.read_entry_bytes(*mf_entry, 8ull * 1024ull * 1024ull));
+  reader.close();
+
+  sqlite3* raw_db = nullptr;
+  ASSERT_EQ(sqlite3_open(tmp_db.string().c_str(), &raw_db), SQLITE_OK);
+  char* errmsg = nullptr;
+  const char* sql =
+      "PRAGMA foreign_keys = OFF;"
+      "INSERT INTO pages(id, document_id, sort_key, page_index, width, height, "
+      "background, is_note_page, source_index, margin_json, title, updated_at, "
+      "hlc, local_seq, deleted_at) "
+      "VALUES('orphan-p1', 'missing-doc-id', 'a00000', 0, 595.0, 842.0, "
+      "'blank', 1, NULL, '{}', '', 1, '0000000000001-0000-dev', 1, NULL);";
+  ASSERT_EQ(sqlite3_exec(raw_db, sql, nullptr, nullptr, &errmsg), SQLITE_OK)
+      << (errmsg ? errmsg : "");
+  sqlite3_close(raw_db);
+
+  const fs::path bad_vault = ext.path / "bad_fk.meowo-vault";
+  meowo::ZipWriter writer;
+  writer.open(bad_vault, false);
+  const std::string bad_db_bytes = read_all_bytes(tmp_db);
+  const auto db_stats = writer.write_string("workspace.sqlite", bad_db_bytes,
+                                            meowo::ZipCompression::kDeflate);
+  for (auto& entry : manifest["entries"]) {
+    if (entry["name"] == "workspace.sqlite") {
+      entry["size"] = db_stats.uncompressed_size;
+      entry["sha256"] = db_stats.sha256;
+    }
+  }
+  writer.write_string("manifest.json", manifest.dump(),
+                      meowo::ZipCompression::kDeflate);
+  writer.finish();
+
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "restore_workspace_backup"},
+                 {"sourcePath", bad_vault.string()}}),
+      "invalid_backup");
+
+  const json docs = core.call({{"op", "list_documents"}});
+  ASSERT_EQ(docs["items"].size(), 1u);
+  EXPECT_EQ(docs["items"][0]["title"], "Keep Me");
+}
+
+TEST(StorageVNext, BlobDedupPreservesSpecificKindAndMime) {
+  TempDir dir;
+  Core core(dir.path);
+  const json created =
+      core.call({{"op", "create_document"}, {"title", "Dedup"}, {"kind", "paged"}});
+  const std::string doc_id = created["document"]["id"];
+
+  const auto img_bytes = png_top_red_bottom_blue();
+  const fs::path img_path = dir.path / "pic.png";
+  write_binary_file(img_path, img_bytes);
+  const json first = core.call({{"op", "add_asset_file"},
+                                {"documentId", doc_id},
+                                {"sourcePath", img_path.string()},
+                                {"name", "pic.png"},
+                                {"mime", "image/png"},
+                                {"kind", "image"}});
+  const std::string sha = first["id"];
+
+  // Re-add identical bytes as generic attachment/octet-stream.
+  const fs::path bin_path = dir.path / "copy.bin";
+  write_binary_file(bin_path, img_bytes);
+  core.call({{"op", "add_asset_file"},
+             {"documentId", doc_id},
+             {"sourcePath", bin_path.string()},
+             {"name", "copy.bin"},
+             {"mime", "application/octet-stream"},
+             {"kind", "attachment"}});
+
+  const json info = core.call({{"op", "asset_info"}, {"assetId", sha}});
+  EXPECT_EQ(info["mime"], "image/png");
+  EXPECT_EQ(info["kind"], "image");
+}
+
+TEST(StorageVNext, PackageImportRejectsBlobOmittedFromManifestEvenIfPresentLocally) {
+  TempDir source_dir;
+  TempDir import_dir;
+  Core source_core(source_dir.path);
+  Core import_core(import_dir.path);
+
+  const json created = source_core.call(
+      {{"op", "create_document"}, {"title", "Unlisted Blob"}, {"kind", "paged"}});
+  const std::string doc_id = created["document"]["id"];
+  const json page = source_core.call(
+      {{"op", "get_page"}, {"documentId", doc_id}, {"pageIndex", 0}});
+  const std::string layer_id = page["layers"][0]["id"];
+
+  const auto img_bytes = png_top_red_bottom_blue();
+  const fs::path img_path = source_dir.path / "pic.png";
+  write_binary_file(img_path, img_bytes);
+  const std::string sha = source_core.call({{"op", "add_asset_file"},
+                                            {"documentId", doc_id},
+                                            {"sourcePath", img_path.string()},
+                                            {"name", "pic.png"},
+                                            {"mime", "image/png"},
+                                            {"kind", "image"}})["id"];
+  source_core.call({{"op", "save_document"},
+                    {"documentId", doc_id},
+                    {"upsertElements",
+                     json::array({json{{"id", "img-1"},
+                                       {"layerId", layer_id},
+                                       {"index", 0},
+                                       {"data",
+                                        {{"id", "img-1"},
+                                         {"type", "image"},
+                                         {"x", 10.0},
+                                         {"y", 10.0},
+                                         {"w", 100.0},
+                                         {"h", 80.0},
+                                         {"assetId", sha}}}}})}});
+  const fs::path exported = source_dir.path / "orig.meowo";
+  source_core.call({{"op", "export_document"},
+                    {"documentId", doc_id},
+                    {"targetPath", exported.string()}});
+
+  // Strip the blob from document.json["blobs"] while placing the raw file on
+  // disk in import_dir/blobs/<xx>/<sha>.
+  meowo::ZipReader reader;
+  reader.open(exported);
+  const meowo::ZipReadEntry* doc_entry = reader.find("document.json");
+  const meowo::ZipReadEntry* strokes_entry = reader.find("strokes.mpt1");
+  ASSERT_NE(doc_entry, nullptr);
+  ASSERT_NE(strokes_entry, nullptr);
+  json doc_json =
+      json::parse(reader.read_entry_bytes(*doc_entry, 8ull * 1024ull * 1024ull));
+  const std::string strokes_raw =
+      reader.read_entry_bytes(*strokes_entry, 64ull * 1024ull * 1024ull);
+  reader.close();
+
+  doc_json["blobs"] = json::object();
+  const fs::path pkg = source_dir.path / "omitted_blob.meowo";
+  meowo::ZipWriter writer;
+  writer.open(pkg, false);
+  json entries = json::array();
+  const auto record = [&](const meowo::ZipWriteEntryStats& st) {
+    entries.push_back(json{{"name", st.name},
+                           {"size", st.uncompressed_size},
+                           {"sha256", st.sha256}});
+  };
+  record(writer.write_string("document.json", doc_json.dump(),
+                             meowo::ZipCompression::kDeflate));
+  record(writer.write_string("strokes.mpt1", strokes_raw,
+                             meowo::ZipCompression::kDeflate));
+  const json manifest{{"format", "meowo-doc-zip"},
+                      {"version", 1},
+                      {"schemaVersion", meowo::kWorkspaceSchemaVNext},
+                      {"createdAt", 1},
+                      {"entries", entries}};
+  writer.write_string("manifest.json", manifest.dump(),
+                      meowo::ZipCompression::kDeflate);
+  writer.finish();
+
+  const fs::path local_blob = import_dir.path / "blobs" / sha.substr(0, 2) / sha;
+  fs::create_directories(local_blob.parent_path());
+  write_binary_file(local_blob, img_bytes);
+
+  EXPECT_CORE_ERROR(
+      import_core.call({{"op", "import_document"}, {"sourcePath", pkg.string()}}),
+      "invalid_document_format");
+}

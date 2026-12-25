@@ -166,6 +166,17 @@ class TodoController extends ChangeNotifier {
     await refreshAsync();
   }
 
+  Future<void> selectSmartFilterAndQueryAsync(
+    TodoSmartFilter next,
+    String value,
+  ) async {
+    showEmbeddedTasks = false;
+    filter = next;
+    if (next != TodoSmartFilter.list) selectedListId = null;
+    query = value;
+    await refreshAsync();
+  }
+
   void toggleShowCompleted() {
     showCompleted = !showCompleted;
     _notify();

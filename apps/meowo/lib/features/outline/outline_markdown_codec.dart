@@ -117,13 +117,22 @@ String _unescapeBracketText(String raw) {
   return out.toString();
 }
 
+bool _isHorizontalWhitespace(int codeUnit) =>
+    codeUnit == 0x20 || // space
+    codeUnit == 0x09 || // tab
+    codeUnit == 0x0B || // vertical tab
+    codeUnit == 0x0C || // form feed
+    codeUnit == 0xA0 || // NBSP
+    codeUnit == 0x3000 || // ideographic space
+    codeUnit == 0xFEFF; // BOM
+
 String _escapeBodyLine(String line, String delimiter) {
   var start = 0;
-  while (start < line.length && line.codeUnitAt(start) == 32) {
+  while (start < line.length && _isHorizontalWhitespace(line.codeUnitAt(start))) {
     start++;
   }
   var end = line.length;
-  while (end > start && line.codeUnitAt(end - 1) == 32) {
+  while (end > start && _isHorizontalWhitespace(line.codeUnitAt(end - 1))) {
     end--;
   }
   final core = line.substring(start, end);
@@ -135,11 +144,11 @@ String _escapeBodyLine(String line, String delimiter) {
 
 String _unescapeBodyLine(String line) {
   var start = 0;
-  while (start < line.length && line.codeUnitAt(start) == 32) {
+  while (start < line.length && _isHorizontalWhitespace(line.codeUnitAt(start))) {
     start++;
   }
   var end = line.length;
-  while (end > start && line.codeUnitAt(end - 1) == 32) {
+  while (end > start && _isHorizontalWhitespace(line.codeUnitAt(end - 1))) {
     end--;
   }
   final core = line.substring(start, end);

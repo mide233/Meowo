@@ -44,7 +44,10 @@ class OutlineBlockRow extends StatefulWidget {
   final ValueChanged<String> onOpenPage;
   final void Function(String url, String name, String mime) onOpenAttachment;
   final VoidCallback onCopyFeedback;
-  final ValueChanged<OutlineTextEditingController?> onActiveControllerChanged;
+  final void Function(
+    OutlineTextEditingController? next, {
+    OutlineTextEditingController? previous,
+  }) onActiveControllerChanged;
 
   @override
   State<OutlineBlockRow> createState() => _OutlineBlockRowState();
@@ -155,7 +158,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
       widget.onActiveControllerChanged(_textCtrl);
       widget.controller.focusBlock(widget.block.id);
     } else if (widget.controller.focusedBlockId == widget.block.id) {
-      widget.onActiveControllerChanged(null);
+      widget.onActiveControllerChanged(null, previous: _textCtrl);
       widget.controller.focusBlock(null);
     }
   }
@@ -213,7 +216,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
 
   @override
   void dispose() {
-    if (widget.isFocused) widget.onActiveControllerChanged(null);
+    widget.onActiveControllerChanged(null, previous: _textCtrl);
     _focusNode.removeListener(_onFocusChanged);
     _focusNode.dispose();
     _textCtrl.dispose();

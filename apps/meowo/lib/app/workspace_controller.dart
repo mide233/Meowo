@@ -295,6 +295,10 @@ class WorkspaceController extends ChangeNotifier {
             'Unable to save the active pane before leaving split view.',
           );
         }
+        if (keep.isDisposed || !identical(secondaryTab, keep)) {
+          _restoreUsableSplitRatio();
+          return;
+        }
         activeTab = keep;
         secondaryTab = null;
         splitScreenOpen = false;
@@ -359,6 +363,7 @@ class WorkspaceController extends ChangeNotifier {
           'Unable to save the secondary pane before closing split view.',
         );
       }
+      if (!identical(secondaryTab, closing)) return false;
     }
     secondaryTab = null;
     splitScreenOpen = false;

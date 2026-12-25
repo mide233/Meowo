@@ -1061,10 +1061,10 @@ extension OutlineControllerEditing on OutlineController {
     final needle = _findQuery.trim();
     if (needle.isEmpty) return;
     final re = RegExp(RegExp.escape(needle), caseSensitive: false);
-    _pushUndo(null);
     var changed = false;
-    for (var i = 0; i < _blocks.length; i++) {
-      final b = _blocks[i];
+    final nextBlocks = List<OutlineBlock>.of(_blocks);
+    for (var i = 0; i < nextBlocks.length; i++) {
+      final b = nextBlocks[i];
       var updated = b;
       var blockChanged = false;
       if (b.kind == OutlineBlockKind.table) {
@@ -1093,9 +1093,11 @@ extension OutlineControllerEditing on OutlineController {
           }
         }
       }
-      if (blockChanged) _blocks[i] = updated;
+      if (blockChanged) nextBlocks[i] = updated;
     }
     if (!changed) return;
+    _pushUndo(null);
+    _blocks = nextBlocks;
     _bufferVersion++;
     _onBlockContentChanged();
     _recomputeFindMatches();

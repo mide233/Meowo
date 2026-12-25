@@ -267,6 +267,34 @@ void main() {
     expect(registry.isProtectedAt(fresh.path, _now), isTrue);
   });
 
+  test('isProtectedAt does not destructively prune protectedPaths', () {
+    final registry = OpenTempRegistry();
+    final leaf = '${tempRoot.path}/meowo-open/$_docA/${_uuid(99)}';
+    final normalized = normalizeOpenTempPath(leaf);
+    final t0 = DateTime.utc(2026, 12, 20, 12);
+    registry.protect(leaf, at: t0);
+
+    // Query with a short retention after t0: should report unprotected,
+    // without removing the entry from protectedPaths.
+    expect(
+      registry.isProtectedAt(
+        leaf,
+        t0.add(const Duration(minutes: 5)),
+        retention: const Duration(minutes: 1),
+      ),
+      isFalse,
+    );
+    expect(registry.protectedPaths, contains(normalized));
+    // Subsequent query with normal retention still sees it protected.
+    expect(
+      registry.isProtectedAt(
+        leaf,
+        t0.add(const Duration(minutes: 5)),
+      ),
+      isTrue,
+    );
+  });
+
   test('skips symlink root, doc and leaf entries without touching targets', () async {
     final externalRootTarget = Directory('${tempRoot.path}/external-open')
       ..createSync();

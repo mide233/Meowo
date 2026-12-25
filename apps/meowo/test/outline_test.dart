@@ -1241,5 +1241,55 @@ final greeting = 'hello';
       expect(ctrl.blocks[0].text, 'İstanbul beta İstanbul');
       ctrl.dispose();
     });
+
+    test('replaceAllMatches with no changes preserves redo stack and undo depth',
+        () async {
+      final created = repo.createDocument(
+        title: 'ReplaceAll NoOp',
+        kind: DocumentKind.outline,
+      );
+      final ctrl = OutlineController(
+        repository: repo,
+        meta: created.document,
+        readOnly: false,
+      );
+      await ctrl.initialize();
+      ctrl.updateBlockText(0, 'Hello world', cursorOffset: 11);
+      expect(ctrl.canUndo, isTrue);
+      ctrl.undo();
+      expect(ctrl.canRedo, isTrue);
+      ctrl.setFindOpen(true);
+      ctrl.setFindQuery('nonexistent');
+      ctrl.replaceAllMatches('replacement');
+      expect(ctrl.canRedo, isTrue);
+      ctrl.setFindQuery('Hello');
+      ctrl.replaceAllMatches('Hello');
+      expect(ctrl.canRedo, isTrue);
+      ctrl.dispose();
+    });
+
+    test('markdown roundtrip preserves tab-indented callout and toggle delimiters',
+        () {
+      final blocks = [
+        OutlineBlock(
+          kind: OutlineBlockKind.callout,
+          calloutVariant: CalloutVariant.info,
+          text: 'Line before\n\t:::\nLine after',
+        ),
+        OutlineBlock(
+          kind: OutlineBlockKind.toggle,
+          text: 'Summary',
+          secondaryText: 'Inner before\n\t+++\nInner after',
+        ),
+      ];
+
+      final serialized = serializeOutlineBlocks(blocks);
+      final reparsed = parseOutlineMarkdown(serialized);
+      expect(reparsed, hasLength(2));
+      expect(reparsed[0].kind, OutlineBlockKind.callout);
+      expect(reparsed[0].text, blocks[0].text);
+      expect(reparsed[1].kind, OutlineBlockKind.toggle);
+      expect(reparsed[1].secondaryText, blocks[1].secondaryText);
+    });
   });
 }

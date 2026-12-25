@@ -30,6 +30,8 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
   bool _visitedTodo = false;
   bool _visitedMemo = false;
   bool _globalSearchScope = false;
+  ChangeNotifier? _listenedTodo;
+  ChangeNotifier? _listenedMemo;
 
   bool handleBack() {
     if (_globalSearchScope) {
@@ -270,8 +272,10 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
     _sharedSearch.addListener(_onSharedSearchControllerChanged);
     _sharedSearchFocus.addListener(_onSharedSearchFocusChanged);
     widget.workspace.addListener(_onSectionQueryChanged);
-    widget.workspace.todoController.addListener(_onSectionQueryChanged);
-    widget.workspace.memoController.addListener(_onSectionQueryChanged);
+    _listenedTodo = widget.workspace.todoController
+      ..addListener(_onSectionQueryChanged);
+    _listenedMemo = widget.workspace.memoController
+      ..addListener(_onSectionQueryChanged);
     _lastSection = widget.workspace.homeSection;
     if (_lastSection == HomeSection.todo) _visitedTodo = true;
     if (_lastSection == HomeSection.memo) _visitedMemo = true;
@@ -283,11 +287,13 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.workspace != widget.workspace) {
       oldWidget.workspace.removeListener(_onSectionQueryChanged);
-      oldWidget.workspace.todoController.removeListener(_onSectionQueryChanged);
-      oldWidget.workspace.memoController.removeListener(_onSectionQueryChanged);
+      _listenedTodo?.removeListener(_onSectionQueryChanged);
+      _listenedMemo?.removeListener(_onSectionQueryChanged);
       widget.workspace.addListener(_onSectionQueryChanged);
-      widget.workspace.todoController.addListener(_onSectionQueryChanged);
-      widget.workspace.memoController.addListener(_onSectionQueryChanged);
+      _listenedTodo = widget.workspace.todoController
+        ..addListener(_onSectionQueryChanged);
+      _listenedMemo = widget.workspace.memoController
+        ..addListener(_onSectionQueryChanged);
       _searchDebounce?.cancel();
       _syncSharedSearchFromSection(widget.workspace.homeSection);
     }
@@ -307,8 +313,10 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
   @override
   void dispose() {
     widget.workspace.removeListener(_onSectionQueryChanged);
-    widget.workspace.todoController.removeListener(_onSectionQueryChanged);
-    widget.workspace.memoController.removeListener(_onSectionQueryChanged);
+    _listenedTodo?.removeListener(_onSectionQueryChanged);
+    _listenedMemo?.removeListener(_onSectionQueryChanged);
+    _listenedTodo = null;
+    _listenedMemo = null;
     _searchDebounce?.cancel();
     _searchSnapCtrl.removeListener(_onSearchSnapTick);
     _sharedSearch.removeListener(_onSharedSearchControllerChanged);
@@ -336,7 +344,11 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
     if (_sharedSearchFocus.hasFocus || (_searchDebounce?.isActive ?? false)) {
       return;
     }
+    final hadText = _hasSearchText;
     _syncSharedSearchFromSection(section);
+    if (mounted && _hasSearchText != hadText) {
+      setState(() {});
+    }
   }
 
   void _syncSharedSearchFromSection(HomeSection section) {

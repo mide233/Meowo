@@ -164,6 +164,7 @@ class MemoController extends ChangeNotifier {
   void refresh() {
     if (_disposed) return;
     _refreshGen++;
+    _failedThumbs.clear();
     final result = repository.listMemos(
       query: query,
       tag: selectedTag,
@@ -192,6 +193,7 @@ class MemoController extends ChangeNotifier {
     );
     final nextTags = await repository.listMemoTagsAsync();
     if (_disposed || gen != _refreshGen) return;
+    _failedThumbs.clear();
     memos = result.memos;
     total = result.total;
     hasMore = result.hasMore;

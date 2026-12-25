@@ -85,6 +85,9 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
     if (oldWidget.taskId != widget.taskId) {
       _saveDebounce?.cancel();
       _deleted = false;
+      _cachedItem = null;
+      _loadedId = null;
+      _newStep.clear();
     }
   }
 
