@@ -107,8 +107,8 @@ void main() {
     await tester.pumpWidget(MeowoApp(workspace: workspace));
     await tester.pumpAndSettle();
 
-    // Unified top tab bar hosts document title in portrait too (SHELL-06).
-    expect(find.byKey(const ValueKey('meowo-tabs-bar')), findsOneWidget);
+    // Narrow phone (< 600dp) hides redundant outer tab bar for 1 tab.
+    expect(find.byKey(const ValueKey('meowo-tabs-bar')), findsNothing);
     // Quick ink color dots are visible on first screen without scrolling!
     final firstColorHex =
         AppColors.penPalette.first.toARGB32().toRadixString(16).padLeft(8, '0');
@@ -116,10 +116,70 @@ void main() {
     expect(dotFinder, findsOneWidget);
     expect(tester.getRect(dotFinder).right, lessThanOrEqualTo(412.0));
 
-    // Opening a second tab keeps the same unified tab bar cleanly.
+    // Opening a second tab reveals the compact outer tab bar cleanly.
     await tester.runAsync(() => workspace.openDocument(doc2));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('meowo-tabs-bar')), findsOneWidget);
+  });
+
+  testWidgets('Tablet portrait (711dp) and landscape (1138dp) share single 48dp merged top bar and smooth multi-tab flight', (tester) async {
+    _setPhoneSurface(tester, const Size(1138, 711));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async {
+      harness.repository.dispose();
+      await harness.dispose();
+    });
+    final workspace = WorkspaceController(repository: harness.repository);
+    addTearDown(workspace.dispose);
+    late String noteId;
+    late String outlineId;
+    await tester.runAsync(() async {
+      await workspace.initialize();
+      noteId = harness.repository
+          .createDocument(title: 'Alpha Note', kind: DocumentKind.paged)
+          .document
+          .id;
+      outlineId = harness.repository
+          .createDocument(title: 'Beta Wiki', kind: DocumentKind.outline)
+          .document
+          .id;
+      await workspace.refresh();
+      await workspace.openDocument(noteId);
+      await workspace.openDocument(outlineId);
+      await workspace.activeTab?.outlineController?.initialize();
+    });
+
+    await tester.pumpWidget(MeowoApp(workspace: workspace));
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+
+    // Landscape: inline tabs sit inside the single 48dp top bar (not stacked above it).
+    final landTabsRect = tester.getRect(find.byKey(const ValueKey('meowo-tabs-bar')));
+    expect(landTabsRect.top, lessThanOrEqualTo(12.0));
+    expect(landTabsRect.height, lessThanOrEqualTo(48.0));
+
+    // Return to Home -> tabs fly cleanly without throwing and land inside Home.
+    await tester.runAsync(() => workspace.showLibrary());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(find.byKey(const ValueKey('meowo-tabs-flight')), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('meowo-tabs-flight')), findsNothing);
+    expect(find.byKey(const ValueKey('meowo-tabs-bar')), findsOneWidget);
+
+    // Rotate to Xiaomi Pad 5 portrait (711x1138) and re-enter Note:
+    // Portrait >= 600dp also uses the unified single 48dp merged top bar!
+    _setPhoneSurface(tester, const Size(711, 1138));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => workspace.openDocument(noteId));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(find.byKey(const ValueKey('meowo-tabs-flight')), findsOneWidget);
+    await tester.pumpAndSettle();
+    final portTabsRect = tester.getRect(find.byKey(const ValueKey('meowo-tabs-bar')));
+    expect(portTabsRect.top, lessThanOrEqualTo(12.0));
+    expect(portTabsRect.height, lessThanOrEqualTo(48.0));
   });
 
   testWidgets('EPUB Reflow Aa typography sheet fits 360dp narrow phone with zero overflow', (tester) async {

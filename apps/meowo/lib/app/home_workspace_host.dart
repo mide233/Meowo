@@ -7,12 +7,14 @@ class _HomeWorkspaceHost extends StatefulWidget {
   const _HomeWorkspaceHost({
     super.key,
     required this.workspace,
+    this.topTabsBar,
     required this.wide,
     required this.keyboardOpen,
     this.onBackTargetChanged,
   });
 
   final WorkspaceController workspace;
+  final Widget? topTabsBar;
   final bool wide;
   final bool keyboardOpen;
   final VoidCallback? onBackTargetChanged;
@@ -652,9 +654,10 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  MeowoTopTabsReveal(topTabsBar: widget.topTabsBar),
                   Expanded(
                     child: SafeArea(
-                      top: true,
+                      top: widget.topTabsBar == null,
                       left: isRtl,
                       right: !isRtl,
                       child: Column(
@@ -752,12 +755,18 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
 
     return ColoredBox(
       color: MeowoSurface.pageColor(scheme),
-      child: SafeArea(
-        bottom: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (widget.workspace.readOnly) const MeowoReadOnlyBanner(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          MeowoTopTabsReveal(topTabsBar: widget.topTabsBar),
+          Expanded(
+            child: SafeArea(
+              top: widget.topTabsBar == null,
+              bottom: false,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (widget.workspace.readOnly) const MeowoReadOnlyBanner(),
           // Shared persistent top bar + search pill: stay rock-steady across
           // Library / To Do / Memos transitions while only the page content
           // below glides smoothly.
@@ -984,6 +993,9 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
         ],
       ),
     ),
+          ),
+        ],
+      ),
     );
   }
 }

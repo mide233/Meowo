@@ -7,6 +7,10 @@ class _TabsBar extends StatefulWidget {
     this.inline = false,
     this.showLibraryTab = true,
     this.showSplitActions = true,
+    this.showSaveIndicator = true,
+    this.tabsStripKey,
+    this.tabsVisibility,
+    this.scrollOffsetNotifier,
     required this.onShowLibrary,
     required this.onActivate,
     required this.onClose,
@@ -20,6 +24,10 @@ class _TabsBar extends StatefulWidget {
   final bool inline;
   final bool showLibraryTab;
   final bool showSplitActions;
+  final bool showSaveIndicator;
+  final GlobalKey? tabsStripKey;
+  final Animation<double>? tabsVisibility;
+  final ValueNotifier<double>? scrollOffsetNotifier;
   final VoidCallback onShowLibrary;
   final ValueChanged<EditorController> onActivate;
   final ValueChanged<EditorController> onClose;
@@ -54,12 +62,25 @@ class _TabsBarState extends State<_TabsBar> {
   bool _initializedTabs = false;
   final List<_ClosingTabSlot> _closingSlots = [];
   int _closingSeq = 0;
+  late final ScrollController _scrollCtrl;
 
   @override
   void initState() {
     super.initState();
+    _scrollCtrl = ScrollController(
+      initialScrollOffset: widget.scrollOffsetNotifier?.value ?? 0.0,
+    )..addListener(_onScrollChanged);
     _syncTabsFromWorkspace(initial: true);
     widget.workspace.shellListenable.addListener(_onWorkspaceChanged);
+  }
+
+  void _onScrollChanged() {
+    final notifier = widget.scrollOffsetNotifier;
+    if (notifier == null || !_scrollCtrl.hasClients) return;
+    final off = _scrollCtrl.offset;
+    if ((notifier.value - off).abs() > 0.5) {
+      notifier.value = off;
+    }
   }
 
   @override
@@ -79,6 +100,8 @@ class _TabsBarState extends State<_TabsBar> {
 
   @override
   void dispose() {
+    _scrollCtrl.removeListener(_onScrollChanged);
+    _scrollCtrl.dispose();
     widget.workspace.shellListenable.removeListener(_onWorkspaceChanged);
     super.dispose();
   }
@@ -222,86 +245,103 @@ class _TabsBarState extends State<_TabsBar> {
           const SizedBox(width: 4),
         ],
         Expanded(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              // On narrow/portrait viewports (including 200% font scale),
-              // fit up to 2 tabs without clipping the trailing close button.
-              final count = workspace.tabs.length;
-              final double tabMaxWidth;
-              if (narrow &&
-                  count > 0 &&
-                  count <= 2 &&
-                  constraints.maxWidth.isFinite) {
-                tabMaxWidth = (constraints.maxWidth / count).clamp(112.0, 220.0);
-              } else {
-                tabMaxWidth = narrow
-                    ? 168.0
-                    : (count == 1 ? 280.0 : 220.0);
-              }
-              final children = <Widget>[];
-              void appendClosingAfter(String? anchorId) {
-                if (reduced) return;
-                for (final slot in _closingSlots) {
-                  if (slot.insertAfterId == anchorId) {
-                    children.add(
-                      _ClosingTabPhantom(
-                        key: ValueKey('closing-tab-${slot.token}'),
-                        snapshot: slot.snapshot,
-                        maxWidth: tabMaxWidth,
-                        height: tabHeight,
-                        onDone: () {
-                          if (!mounted) return;
-                          setState(() {
-                            _closingSlots.removeWhere(
-                              (s) => s.token == slot.token,
-                            );
-                          });
-                        },
-                      ),
-                    );
-                  }
-                }
-              }
+          child: KeyedSubtree(
+            key: widget.tabsStripKey,
+            child: Builder(
+              builder: (context) {
+                final strip = LayoutBuilder(
+                  builder: (context, constraints) {
+                    // On narrow/portrait viewports (including 200% font scale),
+                    // fit up to 2 tabs without clipping the trailing close button.
+                    final count = workspace.tabs.length;
+                    final double tabMaxWidth;
+                    if (narrow &&
+                        count > 0 &&
+                        count <= 2 &&
+                        constraints.maxWidth.isFinite) {
+                      tabMaxWidth = (constraints.maxWidth / count).clamp(
+                        112.0,
+                        220.0,
+                      );
+                    } else {
+                      tabMaxWidth = narrow
+                          ? 168.0
+                          : (count == 1 ? 280.0 : 220.0);
+                    }
+                    final children = <Widget>[];
+                    void appendClosingAfter(String? anchorId) {
+                      if (reduced) return;
+                      for (final slot in _closingSlots) {
+                        if (slot.insertAfterId == anchorId) {
+                          children.add(
+                            _ClosingTabPhantom(
+                              key: ValueKey('closing-tab-${slot.token}'),
+                              snapshot: slot.snapshot,
+                              maxWidth: tabMaxWidth,
+                              height: tabHeight,
+                              onDone: () {
+                                if (!mounted) return;
+                                setState(() {
+                                  _closingSlots.removeWhere(
+                                    (s) => s.token == slot.token,
+                                  );
+                                });
+                              },
+                            ),
+                          );
+                        }
+                      }
+                    }
 
-              appendClosingAfter(null);
-              for (final tab in workspace.tabs) {
-                final isNewlyAdded = !_knownTabIds.contains(tab.documentId);
-                if (isNewlyAdded) {
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    _knownTabIds.add(tab.documentId);
-                  });
-                }
-                children.add(
-                  _TabEntrance(
-                    key: ValueKey('tab-slot-${tab.documentId}'),
-                    animateIn: isNewlyAdded && !reduced,
-                    child: Padding(
-                      padding: const EdgeInsetsDirectional.only(end: 4),
-                      child: _buildTab(
-                        context,
-                        tab,
-                        scheme,
-                        active: tab == workspace.activeTab,
-                        secondary: tab == workspace.secondaryTab,
-                        importing: importing,
-                        l10n: l10n,
-                        maxWidth: tabMaxWidth,
-                        height: tabHeight,
-                      ),
-                    ),
-                  ),
+                    appendClosingAfter(null);
+                    for (final tab in workspace.tabs) {
+                      final isNewlyAdded = !_knownTabIds.contains(tab.documentId);
+                      if (isNewlyAdded) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          _knownTabIds.add(tab.documentId);
+                        });
+                      }
+                      children.add(
+                        _TabEntrance(
+                          key: ValueKey('tab-slot-${tab.documentId}'),
+                          animateIn: isNewlyAdded && !reduced,
+                          child: Padding(
+                            padding: const EdgeInsetsDirectional.only(end: 4),
+                            child: _buildTab(
+                              context,
+                              tab,
+                              scheme,
+                              active: tab == workspace.activeTab,
+                              secondary: tab == workspace.secondaryTab,
+                              importing: importing,
+                              l10n: l10n,
+                              maxWidth: tabMaxWidth,
+                              height: tabHeight,
+                            ),
+                          ),
+                        ),
+                      );
+                      appendClosingAfter(tab.documentId);
+                    }
+                    return SingleChildScrollView(
+                      controller: _scrollCtrl,
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(vertical: 3),
+                      child: Row(children: children),
+                    );
+                  },
                 );
-                appendClosingAfter(tab.documentId);
-              }
-              return SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(vertical: 3),
-                child: Row(children: children),
-              );
-            },
+                final vis = widget.tabsVisibility;
+                return vis != null
+                    ? FadeTransition(opacity: vis, child: strip)
+                    : strip;
+              },
+            ),
           ),
         ),
-        if (widget.inline && workspace.activeTab != null)
+        if (widget.inline &&
+            widget.showSaveIndicator &&
+            workspace.activeTab != null)
           Padding(
             padding: const EdgeInsetsDirectional.only(end: 4),
             child: EditorSaveIndicator(

@@ -552,7 +552,34 @@ class EditorScreenState extends State<EditorScreen>
       builder: (context, _) {
         final page = controller.page;
         if (controller.loading && page == null) {
-          return const Center(child: CircularProgressIndicator());
+          final actions = _actions();
+          return ColoredBox(
+            color: MeowoSurface.pageColor(Theme.of(context).colorScheme),
+            child: Column(
+              children: [
+                if (controller.readerMode)
+                  ReaderTopChrome(
+                    controller: controller,
+                    actions: actions,
+                    onExitReadingMode: () {},
+                    leadingTabsSlot: widget.leadingTabsSlot,
+                    hideTitle: widget.hideTitleInTopBar,
+                  )
+                else
+                  EditorTopBar(
+                    controller: controller,
+                    actions: actions,
+                    layersPanelOpen: false,
+                    leadingTabsSlot: widget.leadingTabsSlot,
+                    hideTitle: widget.hideTitleInTopBar,
+                    onToggleNavPanel: () {},
+                  ),
+                const Expanded(
+                  child: Center(child: CircularProgressIndicator()),
+                ),
+              ],
+            ),
+          );
         }
         if (page == null) {
           return Center(
