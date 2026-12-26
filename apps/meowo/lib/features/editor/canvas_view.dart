@@ -267,6 +267,7 @@ class CanvasViewState extends State<CanvasView>
   int _cachedElementCount = 0;
   Rect _cachedEffectiveInfiniteBounds = kInfiniteCanvasBounds;
   List<StrokeElement> _staticDeltaStrokes = const [];
+  double _staticDeltaOpacity = 1.0;
   _StaticSceneKey? _staticLatestKey;
 
   double _fitScale = 1.0;
@@ -289,6 +290,15 @@ class CanvasViewState extends State<CanvasView>
   int _staticBakeGeneration = 0;
   bool _staticBakePending = false;
   Timer? _staticBakeTimer;
+  ui.Image? _detailBackingImage;
+  _StaticSceneKey? _detailBackingImageKey;
+  _StaticSceneKey? _detailPendingBakeKey;
+  Rect? _detailPendingBakeWorld;
+  Rect? _detailBackingWorldRect;
+  double _detailBackingScale = 0;
+  int _detailBakeGeneration = 0;
+  bool _detailBakePending = false;
+  Timer? _detailBakeTimer;
   int _staticRecordCount = 0;
   final _pageImages = PageImageCache();
 
@@ -804,7 +814,9 @@ class CanvasViewState extends State<CanvasView>
     _staticKey = null;
     _staticLatestKey = null;
     _staticDeltaStrokes = const [];
+    _staticDeltaOpacity = 1.0;
     _clearStaticBacking();
+    _clearDetailBacking();
     setState(() {});
   }
 
@@ -823,6 +835,7 @@ class CanvasViewState extends State<CanvasView>
     _liveInk.dispose();
     _staticPicture?.dispose();
     _clearStaticBacking(immediate: true);
+    _clearDetailBacking(immediate: true);
     _flushRetiredBackingImages();
     controller.removeListener(_onControllerChanged);
     controller.brushState.removeListener(_onBrushStateChanged);

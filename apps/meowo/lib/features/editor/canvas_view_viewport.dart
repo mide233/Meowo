@@ -359,8 +359,10 @@ extension _CanvasViewViewport on CanvasViewState {
     _staticKey = null;
     _staticLatestKey = null;
     _staticDeltaStrokes = const [];
+    _staticDeltaOpacity = 1.0;
     _cachedMetaPage = null;
     _clearStaticBacking();
+    _clearDetailBacking();
   }
 
   void _retireStaticPicture(ui.Picture? picture, {bool immediate = false}) {
@@ -419,6 +421,48 @@ extension _CanvasViewViewport on CanvasViewState {
     _retireStaticBackingImage(old, immediate: immediate);
   }
 
+  void _clearDetailBacking({bool immediate = false}) {
+    _detailBakeGeneration++;
+    _detailBakePending = false;
+    _detailBakeTimer?.cancel();
+    _detailBakeTimer = null;
+    final old = _detailBackingImage;
+    _detailBackingImage = null;
+    _detailBackingImageKey = null;
+    _detailPendingBakeKey = null;
+    _detailPendingBakeWorld = null;
+    _detailBackingWorldRect = null;
+    _detailBackingScale = 0;
+    _retireStaticBackingImage(old, immediate: immediate);
+  }
+
+  bool _sameSceneIgnoringCull(
+    _StaticSceneKey? a,
+    _StaticSceneKey? b, {
+    bool ignorePagedCull = false,
+    bool ignoreInfiniteCull = false,
+    bool ignoreRasterTile = false,
+  }) {
+    if (a == null || b == null) return false;
+    if (identical(a, b)) return true;
+    return a.kind == b.kind &&
+        a.readingTheme == b.readingTheme &&
+        a.paperTone == b.paperTone &&
+        a.hiddenElementId == b.hiddenElementId &&
+        a.hiddenElementsVersion == b.hiddenElementsVersion &&
+        a.revealedTapeVersion == b.revealedTapeVersion &&
+        a.audioDimmedVersion == b.audioDimmedVersion &&
+        a.infiniteHeaderTitle == b.infiniteHeaderTitle &&
+        (ignoreInfiniteCull || a.infiniteCullRect == b.infiniteCullRect) &&
+        (ignorePagedCull || a.pagedCullRect == b.pagedCullRect) &&
+        identical(a.paper, b.paper) &&
+        identical(a.brushes, b.brushes) &&
+        identical(a.page, b.page) &&
+        identical(a.raster, b.raster) &&
+        (ignoreRasterTile || identical(a.rasterTile, b.rasterTile)) &&
+        listEquals(a.imageTokens, b.imageTokens);
+  }
+
   void _maybeBakeStaticBacking(
     ui.Picture picture,
     _StaticSceneKey key,
@@ -426,7 +470,11 @@ extension _CanvasViewViewport on CanvasViewState {
     double screenScale,
     double dpr,
   ) {
-    if (_isInfinite || !mounted || screenScale <= 0 || !screenScale.isFinite) {
+    if (_isInfinite ||
+        key.pagedCullRect != null ||
+        !mounted ||
+        screenScale <= 0 ||
+        !screenScale.isFinite) {
       return;
     }
     // Skip async raster-thread texture baking under headless widget tests so
@@ -444,7 +492,11 @@ extension _CanvasViewViewport on CanvasViewState {
     }
     if (!bakeScale.isFinite || bakeScale <= 0) return;
 
-    if (_staticBackingImageKey == key &&
+    if (_sameSceneIgnoringCull(
+          _staticBackingImageKey,
+          key,
+          ignorePagedCull: true,
+        ) &&
         _staticBackingImage != null &&
         (_staticBackingScale - bakeScale).abs() <= bakeScale * 0.15) {
       return;
@@ -457,10 +509,10 @@ extension _CanvasViewViewport on CanvasViewState {
     _staticBakePending = true;
     _staticPendingBakeKey = key;
     _staticBakeTimer?.cancel();
-    // Defer GPU texture baking by 250ms so entry slide transitions and rapid
-    // consecutive ink strokes never contend with picture.toImage() on the
-    // raster thread.
-    _staticBakeTimer = Timer(const Duration(milliseconds: 250), () {
+    // Defer GPU texture baking slightly so entry transitions and rapid
+    // consecutive strokes never contend with picture.toImage().
+    final delayMs = _staticBackingImage == null ? 140 : 250;
+    _staticBakeTimer = Timer(Duration(milliseconds: delayMs), () {
       _staticBakeTimer = null;
       if (!mounted ||
           generation != _staticBakeGeneration ||
@@ -481,10 +533,14 @@ extension _CanvasViewViewport on CanvasViewState {
         nextKey: key,
         prevScale: _staticBackingScale,
         nextScale: bakeScale,
+        ignorePagedCull: true,
       );
-      if (prevImage != null && appended != null && appended.isNotEmpty) {
+      if (prevImage != null &&
+          appended != null &&
+          appended.strokes.isNotEmpty) {
         // O(k) incremental ink backing update: blit previous backing texture
-        // and paint only the newly committed delta strokes on top.
+        // and paint only the newly committed delta strokes on top (including
+        // semi-transparent layers!).
         final isBookSource = controller.meta.isBook && !page.isNotePage;
         final isDarkSurface = isBookSource
             ? controller.readingTheme.isDark
@@ -494,11 +550,11 @@ extension _CanvasViewViewport on CanvasViewState {
         canvas.save();
         canvas.translate(margins.left * bakeScale, margins.top * bakeScale);
         canvas.scale(bakeScale, bakeScale);
-        for (final stroke in appended) {
+        for (final stroke in appended.strokes) {
           paintStroke(
             canvas,
             stroke,
-            1.0,
+            appended.layerOpacity,
             controller.meta.brushes,
             darkSurface: isDarkSurface,
             tapeRevealed:
@@ -521,7 +577,7 @@ extension _CanvasViewViewport on CanvasViewState {
             paintStroke(
               canvas,
               stroke,
-              1.0,
+              _staticDeltaOpacity,
               controller.meta.brushes,
               darkSurface: isDarkSurface,
               tapeRevealed:
@@ -561,15 +617,245 @@ extension _CanvasViewViewport on CanvasViewState {
     });
   }
 
+  /// Bakes a razor-sharp native-DPI viewport-overscan GPU backing texture for:
+  /// 1. Zoomed Paged/Book pages (`_zoom > 1.35`, e.g. `152%`..`800%`), AND
+  /// 2. Dense Infinite Canvas boards (`_cachedElementCount >= 12`).
+  ///
+  /// Eliminates per-frame vector path replay, `BlendMode.multiply` FBO passes,
+  /// and multi-layer overdraw during panning, zooming, and live drawing at any
+  /// magnification.
+  void _maybeBakeDetailBacking(
+    _StaticSceneKey key,
+    PageModel page,
+    double screenScale,
+    double dpr,
+  ) {
+    if (!mounted ||
+        screenScale <= 0 ||
+        !screenScale.isFinite ||
+        _viewportSize.isEmpty) {
+      return;
+    }
+    if (WidgetsBinding.instance is! WidgetsFlutterBinding) return;
+
+    final liveWorld = Rect.fromLTWH(
+      -_offset.dx / screenScale,
+      -_offset.dy / screenScale,
+      _viewportSize.width / screenScale,
+      _viewportSize.height / screenScale,
+    );
+    final visibleRequired = _isInfinite
+        ? liveWorld
+        : liveWorld.intersect(page.expandedRect);
+    if (visibleRequired.isEmpty ||
+        visibleRequired.width < 1.0 ||
+        visibleRequired.height < 1.0) {
+      return;
+    }
+
+    final margin = math.max(liveWorld.width, liveWorld.height) * 0.35;
+    var backingWorld = liveWorld.inflate(margin);
+    if (!_isInfinite) {
+      backingWorld = backingWorld.intersect(page.expandedRect);
+    }
+    // Never extend past the active culled picture rect so baked edges stay
+    // 100% populated.
+    final cullBounds = _isInfinite ? key.infiniteCullRect : key.pagedCullRect;
+    if (cullBounds != null) {
+      backingWorld = backingWorld.intersect(cullBounds);
+    }
+    if (backingWorld.isEmpty ||
+        backingWorld.width < 1.0 ||
+        backingWorld.height < 1.0) {
+      return;
+    }
+
+    var bakeScale = screenScale * dpr;
+    final maxDim = math.max(backingWorld.width, backingWorld.height);
+    if (maxDim * bakeScale > 2048.0) {
+      bakeScale = 2048.0 / maxDim;
+    }
+    if (!bakeScale.isFinite || bakeScale <= 0) return;
+
+    final existingRect = _detailBackingWorldRect;
+    final existingCovers =
+        existingRect != null &&
+        existingRect.left <= visibleRequired.left + 0.5 &&
+        existingRect.top <= visibleRequired.top + 0.5 &&
+        existingRect.right >= visibleRequired.right - 0.5 &&
+        existingRect.bottom >= visibleRequired.bottom - 0.5;
+    if (_detailBackingImage != null &&
+        _sameSceneIgnoringCull(
+          _detailBackingImageKey,
+          key,
+          ignorePagedCull: !_isInfinite,
+          ignoreInfiniteCull: _isInfinite,
+        ) &&
+        existingCovers &&
+        (_detailBackingScale - bakeScale).abs() <= bakeScale * 0.15) {
+      return;
+    }
+    final pendingRect = _detailPendingBakeWorld;
+    final pendingCovers =
+        pendingRect != null &&
+        pendingRect.left <= visibleRequired.left + 0.5 &&
+        pendingRect.top <= visibleRequired.top + 0.5 &&
+        pendingRect.right >= visibleRequired.right - 0.5 &&
+        pendingRect.bottom >= visibleRequired.bottom - 0.5;
+    if (_detailBakePending &&
+        _detailPendingBakeKey == key &&
+        pendingCovers) {
+      return;
+    }
+
+    final prevImage = _detailBackingImage;
+    final prevKey = _detailBackingImageKey;
+    final prevWorld = _detailBackingWorldRect;
+    final prevScale = _detailBackingScale;
+    final canIncrementBlit =
+        prevImage != null &&
+        prevWorld != null &&
+        existingCovers &&
+        (prevScale - bakeScale).abs() <= bakeScale * 0.15 &&
+        _appendedTopStrokes(
+              prevKey: prevKey,
+              nextKey: key,
+              prevScale: prevScale,
+              nextScale: prevScale,
+              ignorePagedCull: !_isInfinite,
+              ignoreInfiniteCull: _isInfinite,
+            ) !=
+            null;
+    final targetWorld = canIncrementBlit ? prevWorld : backingWorld;
+    final targetScale = canIncrementBlit ? prevScale : bakeScale;
+    final pixelW = (targetWorld.width * targetScale).round().clamp(1, 2048);
+    final pixelH = (targetWorld.height * targetScale).round().clamp(1, 2048);
+    final generation = ++_detailBakeGeneration;
+    _detailBakePending = true;
+    _detailPendingBakeKey = key;
+    _detailPendingBakeWorld = targetWorld;
+    _detailBakeTimer?.cancel();
+    final delayMs = canIncrementBlit ? 220 : 120;
+    _detailBakeTimer = Timer(Duration(milliseconds: delayMs), () {
+      _detailBakeTimer = null;
+      if (!mounted ||
+          generation != _detailBakeGeneration ||
+          (_staticLatestKey ?? _staticKey) != key ||
+          _staticPicture == null) {
+        if (generation == _detailBakeGeneration) {
+          _detailBakePending = false;
+          _detailPendingBakeKey = null;
+          _detailPendingBakeWorld = null;
+        }
+        return;
+      }
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      final curPrevImg = _detailBackingImage;
+      final curPrevKey = _detailBackingImageKey;
+      final curPrevWorld = _detailBackingWorldRect;
+      final curPrevScale = _detailBackingScale;
+      final appended =
+          (curPrevImg != null &&
+                  curPrevWorld == targetWorld &&
+                  (curPrevScale - targetScale).abs() <= 1e-4)
+              ? _appendedTopStrokes(
+                  prevKey: curPrevKey,
+                  nextKey: key,
+                  prevScale: curPrevScale,
+                  nextScale: targetScale,
+                  ignorePagedCull: !_isInfinite,
+                  ignoreInfiniteCull: _isInfinite,
+                )
+              : null;
+      final isBookSource = controller.meta.isBook && !page.isNotePage;
+      final isDarkSurface = isBookSource
+          ? controller.readingTheme.isDark
+          : controller.paperTone.isDark;
+      final revealedTapeIds = controller.revealedTapeIds;
+      if (curPrevImg != null &&
+          appended != null &&
+          appended.strokes.isNotEmpty) {
+        canvas.drawImage(curPrevImg, Offset.zero, Paint());
+        canvas.save();
+        canvas.scale(targetScale, targetScale);
+        canvas.translate(-targetWorld.left, -targetWorld.top);
+        for (final stroke in appended.strokes) {
+          paintStroke(
+            canvas,
+            stroke,
+            appended.layerOpacity,
+            controller.meta.brushes,
+            darkSurface: isDarkSurface,
+            tapeRevealed:
+                stroke.brush == BrushKind.tape &&
+                revealedTapeIds.contains(stroke.id),
+          );
+        }
+        canvas.restore();
+      } else {
+        canvas.scale(targetScale, targetScale);
+        canvas.translate(-targetWorld.left, -targetWorld.top);
+        canvas.drawPicture(_staticPicture!);
+        if (_staticDeltaStrokes.isNotEmpty) {
+          for (final stroke in _staticDeltaStrokes) {
+            paintStroke(
+              canvas,
+              stroke,
+              _staticDeltaOpacity,
+              controller.meta.brushes,
+              darkSurface: isDarkSurface,
+              tapeRevealed:
+                  stroke.brush == BrushKind.tape &&
+                  revealedTapeIds.contains(stroke.id),
+            );
+          }
+        }
+      }
+      final scaledPicture = recorder.endRecording();
+      unawaited(() async {
+        ui.Image? baked;
+        try {
+          baked = await scaledPicture.toImage(pixelW, pixelH);
+        } catch (_) {
+          baked = null;
+        } finally {
+          scaledPicture.dispose();
+        }
+        if (!mounted ||
+            generation != _detailBakeGeneration ||
+            (_staticLatestKey ?? _staticKey) != key) {
+          baked?.dispose();
+          return;
+        }
+        _detailBakePending = false;
+        _detailPendingBakeKey = null;
+        _detailPendingBakeWorld = null;
+        if (baked == null) return;
+        final previous = _detailBackingImage;
+        _detailBackingImage = baked;
+        _detailBackingImageKey = key;
+        _detailBackingWorldRect = targetWorld;
+        _detailBackingScale = targetScale;
+        _retireStaticBackingImage(previous);
+        _setState(() {});
+      }());
+    });
+  }
+
   /// Detects the continuous handwriting hot path: [nextKey] differs from
   /// [prevKey] ONLY by `1..64` newly appended [StrokeElement]s on the topmost
-  /// visible layer, enabling O(k) incremental overlay & GPU backing blits
-  /// without ever disposing `_staticBackingImage` while writing continuously.
-  List<StrokeElement>? _appendedTopStrokes({
+  /// visible layer (at ANY non-zero layer opacity, including semi-transparent
+  /// layers!), enabling O(k) incremental overlay & GPU backing blits without
+  /// ever disposing backing textures while writing continuously.
+  ({List<StrokeElement> strokes, double layerOpacity})? _appendedTopStrokes({
     required _StaticSceneKey? prevKey,
     required _StaticSceneKey nextKey,
     required double prevScale,
     required double nextScale,
+    bool ignorePagedCull = false,
+    bool ignoreInfiniteCull = false,
+    bool ignoreRasterTile = false,
   }) {
     if (prevKey == null) return null;
     if ((prevScale - nextScale).abs() > 1e-4) return null;
@@ -581,12 +867,14 @@ extension _CanvasViewViewport on CanvasViewState {
         prevKey.revealedTapeVersion != nextKey.revealedTapeVersion ||
         prevKey.audioDimmedVersion != nextKey.audioDimmedVersion ||
         prevKey.infiniteHeaderTitle != nextKey.infiniteHeaderTitle ||
-        prevKey.infiniteCullRect != nextKey.infiniteCullRect ||
-        prevKey.pagedCullRect != nextKey.pagedCullRect ||
+        (!ignoreInfiniteCull &&
+            prevKey.infiniteCullRect != nextKey.infiniteCullRect) ||
+        (!ignorePagedCull && prevKey.pagedCullRect != nextKey.pagedCullRect) ||
         !identical(prevKey.paper, nextKey.paper) ||
         !identical(prevKey.brushes, nextKey.brushes) ||
         !identical(prevKey.raster, nextKey.raster) ||
-        !identical(prevKey.rasterTile, nextKey.rasterTile) ||
+        (!ignoreRasterTile &&
+            !identical(prevKey.rasterTile, nextKey.rasterTile)) ||
         !listEquals(prevKey.imageTokens, nextKey.imageTokens)) {
       return null;
     }
@@ -610,7 +898,7 @@ extension _CanvasViewViewport on CanvasViewState {
           a.visible != b.visible ||
           !b.visible ||
           (a.opacity - b.opacity).abs() > 1e-4 ||
-          b.opacity < 0.999) {
+          b.opacity <= 0.01) {
         return null;
       }
       changedLayer = i;
@@ -633,7 +921,10 @@ extension _CanvasViewViewport on CanvasViewState {
       if (el is! StrokeElement) return null;
       added.add(el);
     }
-    return added;
+    return (
+      strokes: added,
+      layerOpacity: newPage.layers[changedLayer].opacity,
+    );
   }
 
   void _resetWheelState() {

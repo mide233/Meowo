@@ -626,6 +626,7 @@ void _paintStrokeData(
   BrushKind brush = BrushKind.ballpoint,
   bool darkSurface = false,
   bool tapeRevealed = false,
+  bool useMultiplyHighlighter = true,
 }) {
   if (count <= 0 || opacity <= 0 || width <= 0) return;
   final effectiveAlpha = highlighter
@@ -691,7 +692,7 @@ void _paintStrokeData(
     final paint = Paint()
       ..color = displayColor.withValues(alpha: effectiveAlpha)
       ..style = PaintingStyle.fill;
-    if (highlighter && !darkSurface) {
+    if (highlighter && !darkSurface && useMultiplyHighlighter) {
       paint.blendMode = BlendMode.multiply;
     }
     canvas.drawCircle(
@@ -789,7 +790,7 @@ void _paintStrokeData(
       ..strokeWidth = strokeWidth
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
-    if (highlighter && !darkSurface) {
+    if (highlighter && !darkSurface && useMultiplyHighlighter) {
       // Multiply blend keeps underlying PDF/note ink razor-sharp instead of
       // washing black text into grey (matches PDF export /BM /Multiply).
       // On dark reading themes, srcOver keeps highlights softly glowing.
@@ -813,14 +814,14 @@ void _paintStrokeData(
     ..style = PaintingStyle.fill
     ..isAntiAlias = true;
   if (brush == BrushKind.pencil) {
-    final grain = PencilGrainCache.shaderFor(displayColor);
+    final grain = PencilGrainCache.tintedShaderFor(
+      displayColor,
+      (effectiveAlpha * 0.78).clamp(0.0, 1.0),
+    );
     if (grain != null) {
       paint
-        ..shader = grain
-        ..colorFilter = ColorFilter.mode(
-          displayColor.withValues(alpha: (effectiveAlpha * 0.78).clamp(0.0, 1.0)),
-          BlendMode.srcIn,
-        );
+        ..color = const Color(0xFFFFFFFF)
+        ..shader = grain;
     } else {
       paint.color = displayColor.withValues(
         alpha: (effectiveAlpha * 0.74).clamp(0.0, 1.0),
@@ -914,7 +915,12 @@ abstract class LiveInkState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void paintLive(Canvas canvas, BrushSettings brushes, {bool darkSurface = false}) {
+  void paintLive(
+    Canvas canvas,
+    BrushSettings brushes, {
+    bool darkSurface = false,
+    bool useMultiplyHighlighter = true,
+  }) {
     if (points.isEmpty) return;
     liveStroke.paint(
       canvas,
@@ -928,6 +934,7 @@ abstract class LiveInkState extends ChangeNotifier {
       curve: brushes.curveFor(highlighter),
       brush: brush,
       darkSurface: darkSurface,
+      useMultiplyHighlighter: useMultiplyHighlighter,
     );
   }
 }
@@ -1201,6 +1208,7 @@ class IncrementalLiveStroke {
     BrushKind brush = BrushKind.ballpoint,
     bool darkSurface = false,
     bool tapeRevealed = false,
+    bool useMultiplyHighlighter = true,
   }) {
     final count = points.length;
     if (count <= 0 || opacity <= 0 || width <= 0) {
@@ -1244,6 +1252,7 @@ class IncrementalLiveStroke {
         brush: brush,
         darkSurface: darkSurface,
         tapeRevealed: tapeRevealed,
+        useMultiplyHighlighter: useMultiplyHighlighter,
       );
       return;
     }
@@ -1273,16 +1282,14 @@ class IncrementalLiveStroke {
         ..style = PaintingStyle.fill
         ..isAntiAlias = true;
       if (brush == BrushKind.pencil) {
-        final grain = PencilGrainCache.shaderFor(displayColor);
+        final grain = PencilGrainCache.tintedShaderFor(
+          displayColor,
+          (effectiveAlpha * 0.78).clamp(0.0, 1.0),
+        );
         if (grain != null) {
           paint
-            ..shader = grain
-            ..colorFilter = ColorFilter.mode(
-              displayColor.withValues(
-                alpha: (effectiveAlpha * 0.78).clamp(0.0, 1.0),
-              ),
-              BlendMode.srcIn,
-            );
+            ..color = const Color(0xFFFFFFFF)
+            ..shader = grain;
         } else {
           paint.color = displayColor.withValues(
             alpha: (effectiveAlpha * 0.74).clamp(0.0, 1.0),
@@ -1392,7 +1399,7 @@ class IncrementalLiveStroke {
       ..strokeWidth = strokeWidth
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
-    if (highlighter && !darkSurface) {
+    if (highlighter && !darkSurface && useMultiplyHighlighter) {
       paint.blendMode = BlendMode.multiply;
     }
     if (!highlighter && effectiveAlpha >= 0.999) {
@@ -1495,12 +1502,12 @@ class _StrokeChunkEntry {
   final Rect bounds;
 }
 
-/// Bounded LRU cache of 128-stroke pre-recorded [ui.Picture] chunks with union
-/// bounding boxes. Enables O(N/128) chunk culling and 1 GPU replay call per
-/// 128 immutable strokes for smooth 10,000+ stroke pages.
+/// Bounded LRU cache of 64-stroke pre-recorded [ui.Picture] chunks with union
+/// bounding boxes. Enables O(N/64) chunk culling and 1 GPU replay call per
+/// 64 immutable strokes (with batched single-pass multiply highlighters).
 abstract final class _StrokeChunkCache {
-  static const int chunkSize = 128;
-  static const int _maxChunks = 256; // 32,768 strokes
+  static const int chunkSize = 64;
+  static const int _maxChunks = 384; // 24,576 strokes
   static final LinkedHashMap<Object, _StrokeChunkEntry> _cache =
       LinkedHashMap<Object, _StrokeChunkEntry>();
   static final List<ui.Picture> _retired = <ui.Picture>[];
@@ -1671,6 +1678,7 @@ void paintStrokeElement(
   BrushKind brush = BrushKind.ballpoint,
   bool darkSurface = false,
   bool tapeRevealed = false,
+  bool useMultiplyHighlighter = true,
 }) {
   _paintStrokeData(
     canvas,
@@ -1686,6 +1694,7 @@ void paintStrokeElement(
     brush: brush,
     darkSurface: darkSurface,
     tapeRevealed: tapeRevealed,
+    useMultiplyHighlighter: useMultiplyHighlighter,
   );
 }
 
@@ -1696,6 +1705,7 @@ void paintStroke(
   BrushSettings brushes, {
   bool darkSurface = false,
   bool tapeRevealed = false,
+  bool useMultiplyHighlighter = true,
 }) {
   final opacity = layerOpacity * element.opacity;
   final count = element.points.length;
@@ -1715,6 +1725,7 @@ void paintStroke(
       brush: element.brush,
       darkSurface: darkSurface,
       tapeRevealed: tapeRevealed,
+      useMultiplyHighlighter: useMultiplyHighlighter,
     );
     return;
   }
@@ -1796,7 +1807,7 @@ void paintStroke(
       ..strokeWidth = geom.strokeWidth
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
-    if (element.highlighter && !darkSurface) {
+    if (element.highlighter && !darkSurface && useMultiplyHighlighter) {
       paint.blendMode = BlendMode.multiply;
     }
     canvas.drawPath(geom.path, paint);
@@ -1808,16 +1819,14 @@ void paintStroke(
     ..style = PaintingStyle.fill
     ..isAntiAlias = true;
   if (element.brush == BrushKind.pencil) {
-    final grain = PencilGrainCache.shaderFor(displayColor);
+    final grain = PencilGrainCache.tintedShaderFor(
+      displayColor,
+      (effectiveAlpha * 0.78).clamp(0.0, 1.0),
+    );
     if (grain != null) {
       paint
-        ..shader = grain
-        ..colorFilter = ColorFilter.mode(
-          displayColor.withValues(
-            alpha: (effectiveAlpha * 0.78).clamp(0.0, 1.0),
-          ),
-          BlendMode.srcIn,
-        );
+        ..color = const Color(0xFFFFFFFF)
+        ..shader = grain;
     } else {
       paint.color = displayColor.withValues(
         alpha: (effectiveAlpha * 0.74).clamp(0.0, 1.0),
@@ -2059,6 +2068,86 @@ void paintAttachmentElement(
   if (rotated) canvas.restore();
 }
 
+/// Paints a contiguous run of non-tape [StrokeElement]s while batching
+/// light-surface multiply highlighters into a SINGLE tightly-bounded
+/// `saveLayer(BlendMode.multiply)` pass instead of issuing one full-screen
+/// `AdvancedBlend` framebuffer readback per highlighter stroke on Impeller.
+void _paintBatchedStrokeRun(
+  Canvas canvas,
+  List<({StrokeElement stroke, double layerOpacity})> run,
+  BrushSettings brushes, {
+  required bool darkSurface,
+  Rect? visibleWorld,
+}) {
+  if (run.isEmpty) return;
+  if (darkSurface) {
+    for (final item in run) {
+      paintStroke(
+        canvas,
+        item.stroke,
+        item.layerOpacity,
+        brushes,
+        darkSurface: true,
+      );
+    }
+    return;
+  }
+  var hlCount = 0;
+  Rect? hlUnion;
+  for (final item in run) {
+    if (!item.stroke.highlighter) continue;
+    hlCount++;
+    final b = item.stroke.bounds;
+    if (!b.isEmpty) {
+      hlUnion = hlUnion == null ? b : hlUnion.expandToInclude(b);
+    }
+  }
+  if (hlCount < 2 || hlUnion == null || hlUnion.isEmpty) {
+    for (final item in run) {
+      paintStroke(
+        canvas,
+        item.stroke,
+        item.layerOpacity,
+        brushes,
+        darkSurface: false,
+      );
+    }
+    return;
+  }
+  var layerBounds = hlUnion.inflate(2.0);
+  if (visibleWorld != null) {
+    layerBounds = layerBounds.intersect(visibleWorld.inflate(8.0));
+  }
+  if (!layerBounds.isEmpty) {
+    canvas.saveLayer(
+      layerBounds,
+      Paint()..blendMode = BlendMode.multiply,
+    );
+    for (final item in run) {
+      if (!item.stroke.highlighter) continue;
+      paintStroke(
+        canvas,
+        item.stroke,
+        item.layerOpacity,
+        brushes,
+        darkSurface: false,
+        useMultiplyHighlighter: false,
+      );
+    }
+    canvas.restore();
+  }
+  for (final item in run) {
+    if (item.stroke.highlighter) continue;
+    paintStroke(
+      canvas,
+      item.stroke,
+      item.layerOpacity,
+      brushes,
+      darkSurface: false,
+    );
+  }
+}
+
 void paintPageLayers(
   Canvas canvas, {
   required DocumentMeta document,
@@ -2077,6 +2166,19 @@ void paintPageLayers(
       hiddenElementIds.isNotEmpty ||
       audioDimmedElementIds.isNotEmpty;
   final grainVersion = PencilGrainCache.readyVersion.value;
+  final pendingRun = <({StrokeElement stroke, double layerOpacity})>[];
+  void flushPendingRun() {
+    if (pendingRun.isEmpty) return;
+    _paintBatchedStrokeRun(
+      canvas,
+      pendingRun,
+      document.brushes,
+      darkSurface: darkSurface,
+      visibleWorld: visibleWorld,
+    );
+    pendingRun.clear();
+  }
+
   for (final layer in page.layers) {
     if (!layer.visible || layer.opacity <= 0.01) continue;
     final elements = layer.elements;
@@ -2102,6 +2204,7 @@ void paintPageLayers(
           }
         }
         if (allStrokes) {
+          flushPendingRun();
           final first = elements[i] as StrokeElement;
           final last = elements[chunkEnd - 1] as StrokeElement;
           final chunkKey = (
@@ -2125,6 +2228,7 @@ void paintPageLayers(
             final rec = ui.PictureRecorder();
             final chunkCanvas = Canvas(rec);
             final refs = <WeakReference<StrokeElement>>[];
+            final chunkRun = <({StrokeElement stroke, double layerOpacity})>[];
             for (var k = i; k < chunkEnd; k++) {
               final stroke = elements[k] as StrokeElement;
               refs.add(WeakReference(stroke));
@@ -2132,14 +2236,14 @@ void paintPageLayers(
               if (!b.isEmpty) {
                 union = union == null ? b : union.expandToInclude(b);
               }
-              paintStroke(
-                chunkCanvas,
-                stroke,
-                layer.opacity,
-                document.brushes,
-                darkSurface: darkSurface,
-              );
+              chunkRun.add((stroke: stroke, layerOpacity: layer.opacity));
             }
+            _paintBatchedStrokeRun(
+              chunkCanvas,
+              chunkRun,
+              document.brushes,
+              darkSurface: darkSurface,
+            );
             entry = _StrokeChunkEntry(
               strokes: refs,
               grainVersion: grainVersion,
@@ -2172,20 +2276,30 @@ void paintPageLayers(
               audioDimmedElementIds.contains(element.id)
           ? 0.22
           : 1.0;
+      if (element is StrokeElement) {
+        if (!paintStrokes) continue;
+        if (!element.highlighter && element.brush == BrushKind.tape) {
+          flushPendingRun();
+          paintStroke(
+            canvas,
+            element,
+            layer.opacity * dimFactor,
+            document.brushes,
+            darkSurface: darkSurface,
+            tapeRevealed: revealedTapeIds.contains(element.id),
+          );
+        } else {
+          pendingRun.add((
+            stroke: element,
+            layerOpacity: layer.opacity * dimFactor,
+          ));
+        }
+        continue;
+      }
+      flushPendingRun();
       switch (element) {
         case StrokeElement():
-          if (paintStrokes) {
-            paintStroke(
-              canvas,
-              element,
-              layer.opacity * dimFactor,
-              document.brushes,
-              darkSurface: darkSurface,
-              tapeRevealed:
-                  element.brush == BrushKind.tape &&
-                  revealedTapeIds.contains(element.id),
-            );
-          }
+          break;
         case TextElement():
           final rot = normalizeElementRotation(element.rotation);
           if (rot > 1e-4 && (360.0 - rot) > 1e-4) {
@@ -2226,6 +2340,7 @@ void paintPageLayers(
           paintAttachmentElement(canvas, element, layer.opacity);
       }
     }
+    flushPendingRun();
   }
 }
 

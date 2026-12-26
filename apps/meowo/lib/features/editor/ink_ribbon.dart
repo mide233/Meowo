@@ -514,76 +514,125 @@ class IncrementalRibbonBuilder {
   }
 }
 
-/// Generates and caches a tiny 64x64 procedural graphite paper-grain mask
-/// (`ui.Image`) so [BrushKind.pencil] strokes have authentic tactile texture
-/// with zero bundled asset weight and zero per-frame allocations.
+/// Generates and caches tiny 64x64 pre-tinted procedural graphite paper-grain
+/// textures (`ui.Image` + `ui.ImageShader`) so [BrushKind.pencil] strokes render
+/// in a single direct hardware textured draw call with ZERO per-stroke
+/// `ColorFilter` offscreen subpasses on Impeller.
 abstract final class PencilGrainCache {
-  static ui.Image? _grainImage;
-  static ui.ImageShader? _shader;
-  static bool _building = false;
+  static const int _grainSize = 64;
+  static const int _maxTintedEntries = 24;
+  static Uint8List? _alphaMask;
+  static final Map<int, ({ui.Image image, ui.ImageShader shader})> _tinted =
+      <int, ({ui.Image image, ui.ImageShader shader})>{};
+  static final Set<int> _buildingKeys = <int>{};
+  static final Float64List _tileMatrix = Float64List.fromList(const [
+    0.55, 0, 0, 0,
+    0, 0.55, 0, 0,
+    0, 0, 1, 0,
+    0, 0, 0, 1,
+  ]);
   static final ValueNotifier<int> readyVersion = ValueNotifier<int>(0);
 
-  /// Returns a cached graphite [ui.ImageShader] when ready, or kicks off an
-  /// async 1-time 64x64 texture bake and returns null on the very first frame.
-  static ui.ImageShader? shaderFor(ui.Color color) {
-    final img = _grainImage;
-    if (img == null) {
-      _ensureBaked();
-      return null;
-    }
-    return _shader ??= ui.ImageShader(
-      img,
-      ui.TileMode.repeated,
-      ui.TileMode.repeated,
-      Float64List.fromList(const [
-        0.55, 0, 0, 0,
-        0, 0.55, 0, 0,
-        0, 0, 1, 0,
-        0, 0, 0, 1,
-      ]),
-    );
-  }
-
-  static void _ensureBaked() {
-    if (_building || _grainImage != null) return;
-    _building = true;
-    const size = 64;
-    final rgba = Uint8List(size * size * 4);
+  static Uint8List _ensureAlphaMask() {
+    final existing = _alphaMask;
+    if (existing != null) return existing;
+    const size = _grainSize;
+    final mask = Uint8List(size * size);
     var seed = 0x5A17C3E1;
     for (var y = 0; y < size; y++) {
       for (var x = 0; x < size; x++) {
         // Deterministic LCG + subtle diagonal paper weave.
         seed = (seed * 1664525 + 1013904223) & 0xFFFFFFFF;
         final noise = ((seed >> 16) & 0xFF) / 255.0;
-        final mediumSeed = ((x ~/ 2) * 374761393 + (y ~/ 2) * 668265263) & 0xFFFFFFFF;
-        final mediumNoise = (((mediumSeed ^ (mediumSeed >> 13)) * 1274126177) & 0xFF) / 255.0;
+        final mediumSeed =
+            ((x ~/ 2) * 374761393 + (y ~/ 2) * 668265263) & 0xFFFFFFFF;
+        final mediumNoise =
+            (((mediumSeed ^ (mediumSeed >> 13)) * 1274126177) & 0xFFFFFFFF) /
+                4294967295.0;
         final weave =
             0.5 +
             0.25 * math.sin((x + y * 0.5) * 0.85) +
             0.25 * math.cos((x * 0.6 - y) * 0.95);
-        final combined = (noise * 0.50 + mediumNoise * 0.25 + weave * 0.25).clamp(0.0, 1.0);
+        final combined =
+            (noise * 0.50 + mediumNoise * 0.25 + weave * 0.25).clamp(0.0, 1.0);
         // High-contrast graphite paper-tooth mask (0.25..0.95 alpha).
-        final alpha = (64 + (combined * combined) * 178).round().clamp(64, 242);
-        final idx = (y * size + x) * 4;
-        rgba[idx] = 255;
-        rgba[idx + 1] = 255;
-        rgba[idx + 2] = 255;
-        rgba[idx + 3] = alpha;
+        mask[y * size + x] = (64 + (combined * combined) * 178)
+            .round()
+            .clamp(64, 242);
       }
+    }
+    _alphaMask = mask;
+    return mask;
+  }
+
+  /// Returns a cached pre-tinted graphite [ui.ImageShader] for [color] and
+  /// [alpha] (in `0..1`), eliminating per-stroke `ColorFilter` subpasses.
+  /// On first request for a new color/alpha, kicks off an async 64x64 texture
+  /// decode and notifies [readyVersion] on completion.
+  static ui.ImageShader? tintedShaderFor(ui.Color color, double alpha) {
+    final aByte = (alpha.clamp(0.0, 1.0) * 255.0).round();
+    if (aByte <= 0) return null;
+    // Quantize alpha to 64 steps (~1.5%) so animated/layer-opacity strokes hit
+    // the cache without unbounded texture churn.
+    final qAlpha = (aByte & 0xFC) == 0 ? math.min(aByte, 4) : (aByte & 0xFC);
+    final rgb = color.toARGB32() & 0x00FFFFFF;
+    final key = (qAlpha << 24) | rgb;
+    final hit = _tinted.remove(key);
+    if (hit != null) {
+      _tinted[key] = hit;
+      return hit.shader;
+    }
+    _bakeTinted(key, rgb, qAlpha);
+    return null;
+  }
+
+  /// Backwards-compatible white grain shader lookup (returns pre-tinted opaque
+  /// white grain when needed by legacy callers).
+  static ui.ImageShader? shaderFor(ui.Color color) =>
+      tintedShaderFor(color, 0.78);
+
+  static void _bakeTinted(int key, int rgb, int alphaByte) {
+    if (_buildingKeys.contains(key)) return;
+    _buildingKeys.add(key);
+    final mask = _ensureAlphaMask();
+    const pixelCount = _grainSize * _grainSize;
+    final rgba = Uint8List(pixelCount * 4);
+    final r = (rgb >> 16) & 0xFF;
+    final g = (rgb >> 8) & 0xFF;
+    final b = rgb & 0xFF;
+    for (var i = 0; i < pixelCount; i++) {
+      final outAlpha = (mask[i] * alphaByte + 127) ~/ 255;
+      final idx = i * 4;
+      rgba[idx] = r;
+      rgba[idx + 1] = g;
+      rgba[idx + 2] = b;
+      rgba[idx + 3] = outAlpha;
     }
     final completer = Completer<ui.Image>();
     ui.decodeImageFromPixels(
       rgba,
-      size,
-      size,
+      _grainSize,
+      _grainSize,
       ui.PixelFormat.rgba8888,
       completer.complete,
     );
     unawaited(
       completer.future.then((image) {
-        _grainImage = image;
-        _shader = null;
-        _building = false;
+        _buildingKeys.remove(key);
+        final shader = ui.ImageShader(
+          image,
+          ui.TileMode.repeated,
+          ui.TileMode.repeated,
+          _tileMatrix,
+        );
+        final prev = _tinted.remove(key);
+        prev?.image.dispose();
+        _tinted[key] = (image: image, shader: shader);
+        while (_tinted.length > _maxTintedEntries) {
+          final oldestKey = _tinted.keys.first;
+          final evicted = _tinted.remove(oldestKey);
+          evicted?.image.dispose();
+        }
         readyVersion.value++;
       }),
     );

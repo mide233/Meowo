@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:meowo/core/meowo_core.dart';
 import 'package:meowo/core/models.dart';
 import 'package:meowo/data/repository.dart';
+import 'package:meowo/features/editor/canvas_view.dart';
 import 'package:meowo/features/editor/editor_bars.dart';
 import 'package:meowo/features/editor/editor_controller.dart';
 import 'package:meowo/features/editor/ink_ribbon.dart';
@@ -409,6 +410,161 @@ void main() {
           rec.endRecording().dispose();
         }
       }
+    },
+  );
+
+  testWidgets(
+    'Heavy highlighters, pre-tinted pencil grain, and semi-transparent layers keep O(1) incremental canvas fast path',
+    (tester) async {
+      // 1. Pre-tinted PencilGrainCache builds shader with zero ColorFilter subpass.
+      await tester.runAsync(() async {
+        final initialVer = PencilGrainCache.readyVersion.value;
+        if (PencilGrainCache.tintedShaderFor(const Color(0xFF2B2A27), 0.78) == null) {
+          for (var i = 0; i < 40 && PencilGrainCache.readyVersion.value == initialVer; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+          }
+        }
+      });
+      expect(
+        PencilGrainCache.tintedShaderFor(const Color(0xFF2B2A27), 0.78),
+        isNotNull,
+      );
+
+      // 2. Heavy highlighters + pencil + Study Tape across 6 semi-transparent
+      //    layers render cleanly via batched single-pass multiply highlighters.
+      final meta = DocumentMeta(
+        id: 'd-heavy-hl',
+        title: 'HeavyHL',
+        kind: DocumentKind.paged,
+        createdAt: 0,
+        updatedAt: 0,
+        paper: PaperSpec.forRequest(),
+        brushes: BrushSettings.defaults(),
+        book: null,
+      );
+      final layers = <PageLayer>[
+        for (var li = 0; li < 6; li++)
+          PageLayer(
+            id: 'hl-layer-$li',
+            index: li,
+            name: 'L$li',
+            visible: true,
+            locked: false,
+            opacity: 0.35 + li * 0.1,
+            elements: [
+              for (var si = 0; si < 50; si++)
+                StrokeElement(
+                  id: 's-$li-$si',
+                  color: si % 3 == 0
+                      ? const Color(0xFFFACC15)
+                      : const Color(0xFF2B2A27),
+                  width: si % 3 == 0 ? 18.0 : 2.5,
+                  opacity: 1.0,
+                  highlighter: si % 3 == 0,
+                  brush: si == 25
+                      ? BrushKind.tape
+                      : (si % 3 == 1 ? BrushKind.pencil : BrushKind.ballpoint),
+                  points: [
+                    for (var p = 0; p < 8; p++)
+                      StrokePoint(
+                        Offset(20.0 + p * 22.0 + li * 8.0, 20.0 + si * 10.0),
+                        0.4 + p * 0.07,
+                      ),
+                  ],
+                ),
+            ],
+          ),
+      ];
+      final heavyPage = PageModel(
+        id: 'p-heavy-hl',
+        index: 0,
+        width: 800,
+        height: 1100,
+        background: PageBackground.ruled,
+        isNotePage: true,
+        sourceAssetId: null,
+        sourceIndex: null,
+        layers: layers,
+      );
+      final rec = ui.PictureRecorder();
+      paintPagedContent(
+        Canvas(rec),
+        document: meta,
+        page: heavyPage,
+        images: const {},
+        paintBackground: true,
+        paintStrokes: true,
+      );
+      rec.endRecording().dispose();
+
+      // 3. CanvasView keeps O(1) incremental static-picture fast path when
+      //    appending strokes onto a semi-transparent layer (opacity = 0.45).
+      final dir = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('meowo_semitrans_layer_'),
+      ))!;
+      late MeowoRepository repo;
+      late EditorController editor;
+      await tester.runAsync(() async {
+        final core = await MeowoCore.open(dir.path);
+        repo = MeowoRepository(core: core, libraryRoot: dir.path);
+        final created = repo.createDocument(
+          title: 'SemiTrans',
+          kind: DocumentKind.paged,
+        );
+        final opened = repo.openDocument(created.document.id);
+        editor = EditorController(
+          repository: repo,
+          opened: opened,
+          readOnly: false,
+        );
+        await editor.initialize();
+        final topLayerId = editor.page!.layers.last.id;
+        editor.setLayerOpacity(topLayerId, 0.45);
+        for (var i = 0; i < 36; i++) {
+          editor.addStroke(
+            [Offset(40.0 + i * 8.0, 60.0), Offset(60.0 + i * 8.0, 120.0)],
+            const [0.8, 0.8],
+            i.isEven,
+            brush: BrushKind.pencil,
+          );
+        }
+      });
+      addTearDown(() async {
+        await tester.runAsync(() async {
+          editor.dispose();
+          repo.dispose();
+          if (dir.existsSync()) await dir.delete(recursive: true);
+        });
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(body: CanvasView(controller: editor)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final state = tester.state<CanvasViewState>(find.byType(CanvasView));
+      final beforeRecords = state.staticPictureRecordCount;
+      expect(beforeRecords, greaterThan(0));
+
+      // Appending 3 highlighter/pencil strokes to the 0.45-opacity layer must
+      // NOT re-record the static ui.Picture!
+      for (var i = 0; i < 3; i++) {
+        editor.addStroke(
+          [Offset(80.0 + i * 20.0, 200.0), Offset(180.0 + i * 20.0, 240.0)],
+          const [0.7, 0.7],
+          i == 0,
+          brush: i == 1 ? BrushKind.pencil : BrushKind.ballpoint,
+        );
+        await tester.pump();
+      }
+      expect(state.staticPictureRecordCount, beforeRecords);
+      await tester.runAsync(editor.flush);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
     },
   );
 }

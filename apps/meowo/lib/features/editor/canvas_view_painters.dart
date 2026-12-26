@@ -173,7 +173,15 @@ class _CanvasPainter extends CustomPainter {
       scale: scale,
       showLinkOverlays: showLinkOverlays,
     );
-    liveInk.paintLive(canvas, brushes, darkSurface: darkSurface);
+    // _CanvasPainter sits in its own transparent RepaintBoundary where
+    // BlendMode.multiply == srcOver; skipping multiply avoids a full-screen
+    // AdvancedBlend FBO readback on every 120Hz live highlighter move event.
+    liveInk.paintLive(
+      canvas,
+      brushes,
+      darkSurface: darkSurface,
+      useMultiplyHighlighter: false,
+    );
     if (liveInk.laserTrail.isNotEmpty) {
       final invScale = 1.0 / math.max(scale, 0.25);
       final trail = liveInk.laserTrail;
@@ -481,7 +489,9 @@ class _CanvasStaticPainter extends CustomPainter {
     required this.staticPicture,
     this.paperTone = PaperTone.paper,
     this.staticBackingImage,
+    this.staticBackingWorldRect,
     this.staticBackingDeltaStrokes = const [],
+    this.staticBackingDeltaOpacity = 1.0,
     this.brushes,
     this.darkSurface = false,
     this.revealedTapeIds = const {},
@@ -496,12 +506,31 @@ class _CanvasStaticPainter extends CustomPainter {
   final ui.Picture staticPicture;
   final PaperTone paperTone;
   final ui.Image? staticBackingImage;
+  final Rect? staticBackingWorldRect;
   final List<StrokeElement> staticBackingDeltaStrokes;
+  final double staticBackingDeltaOpacity;
   final BrushSettings? brushes;
   final bool darkSurface;
   final Set<String> revealedTapeIds;
   final double originMinX;
   final double originMinY;
+
+  void _paintDeltaStrokes(Canvas canvas) {
+    if (staticBackingDeltaStrokes.isEmpty) return;
+    final activeBrushes = brushes ?? BrushSettings.defaults();
+    for (final stroke in staticBackingDeltaStrokes) {
+      paintStroke(
+        canvas,
+        stroke,
+        staticBackingDeltaOpacity,
+        activeBrushes,
+        darkSurface: darkSurface,
+        tapeRevealed:
+            stroke.brush == BrushKind.tape &&
+            revealedTapeIds.contains(stroke.id),
+      );
+    }
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -518,23 +547,36 @@ class _CanvasStaticPainter extends CustomPainter {
       );
       canvas.save();
       canvas.clipRect(Offset.zero & size);
-      canvas.translate(offset.dx, offset.dy);
-      canvas.scale(scale);
-      canvas.drawPicture(staticPicture);
-      if (staticBackingDeltaStrokes.isNotEmpty) {
-        final activeBrushes = brushes ?? BrushSettings.defaults();
-        for (final stroke in staticBackingDeltaStrokes) {
-          paintStroke(
-            canvas,
-            stroke,
-            1.0,
-            activeBrushes,
-            darkSurface: darkSurface,
-            tapeRevealed:
-                stroke.brush == BrushKind.tape &&
-                revealedTapeIds.contains(stroke.id),
-          );
+      final backing = staticBackingImage;
+      final bw = staticBackingWorldRect;
+      if (backing != null && bw != null && !bw.isEmpty) {
+        final dst = Rect.fromLTRB(
+          offset.dx + bw.left * scale,
+          offset.dy + bw.top * scale,
+          offset.dx + bw.right * scale,
+          offset.dy + bw.bottom * scale,
+        );
+        canvas.drawImageRect(
+          backing,
+          Rect.fromLTWH(
+            0,
+            0,
+            backing.width.toDouble(),
+            backing.height.toDouble(),
+          ),
+          dst,
+          Paint()..filterQuality = FilterQuality.low,
+        );
+        if (staticBackingDeltaStrokes.isNotEmpty) {
+          canvas.translate(offset.dx, offset.dy);
+          canvas.scale(scale);
+          _paintDeltaStrokes(canvas);
         }
+      } else {
+        canvas.translate(offset.dx, offset.dy);
+        canvas.scale(scale);
+        canvas.drawPicture(staticPicture);
+        _paintDeltaStrokes(canvas);
       }
       canvas.restore();
       return;
@@ -562,8 +604,15 @@ class _CanvasStaticPainter extends CustomPainter {
     );
     final backing = staticBackingImage;
     if (backing != null) {
+      final bw = staticBackingWorldRect ?? page.expandedRect;
+      final dstRect = Rect.fromLTRB(
+        offset.dx + bw.left * scale,
+        offset.dy + bw.top * scale,
+        offset.dx + bw.right * scale,
+        offset.dy + bw.bottom * scale,
+      );
       // Single GPU textured quad — eliminates per-frame path tessellation,
-      // saveLayer highlighters, and markdown glyph redraw on Impeller OpenGLES.
+      // multiply highlighters, and markdown glyph redraw on Impeller.
       canvas.drawImageRect(
         backing,
         Rect.fromLTWH(
@@ -572,48 +621,22 @@ class _CanvasStaticPainter extends CustomPainter {
           backing.width.toDouble(),
           backing.height.toDouble(),
         ),
-        rect,
+        dstRect,
         Paint()..filterQuality = FilterQuality.low,
       );
       if (staticBackingDeltaStrokes.isNotEmpty) {
-        final activeBrushes = brushes ?? BrushSettings.defaults();
         canvas.save();
         canvas.clipRect(rect);
         canvas.translate(offset.dx, offset.dy);
         canvas.scale(scale);
-        for (final stroke in staticBackingDeltaStrokes) {
-          paintStroke(
-            canvas,
-            stroke,
-            1.0,
-            activeBrushes,
-            darkSurface: darkSurface,
-            tapeRevealed:
-                stroke.brush == BrushKind.tape &&
-                revealedTapeIds.contains(stroke.id),
-          );
-        }
+        _paintDeltaStrokes(canvas);
         canvas.restore();
       }
     } else {
       canvas.translate(offset.dx, offset.dy);
       canvas.scale(scale);
       canvas.drawPicture(staticPicture);
-      if (staticBackingDeltaStrokes.isNotEmpty) {
-        final activeBrushes = brushes ?? BrushSettings.defaults();
-        for (final stroke in staticBackingDeltaStrokes) {
-          paintStroke(
-            canvas,
-            stroke,
-            1.0,
-            activeBrushes,
-            darkSurface: darkSurface,
-            tapeRevealed:
-                stroke.brush == BrushKind.tape &&
-                revealedTapeIds.contains(stroke.id),
-          );
-        }
-      }
+      _paintDeltaStrokes(canvas);
     }
     canvas.restore();
   }
@@ -627,6 +650,9 @@ class _CanvasStaticPainter extends CustomPainter {
       darkSurface != oldDelegate.darkSurface ||
       originMinX != oldDelegate.originMinX ||
       originMinY != oldDelegate.originMinY ||
+      staticBackingWorldRect != oldDelegate.staticBackingWorldRect ||
+      (staticBackingDeltaOpacity - oldDelegate.staticBackingDeltaOpacity).abs() >
+          1e-4 ||
       !identical(page, oldDelegate.page) ||
       !identical(staticPicture, oldDelegate.staticPicture) ||
       !identical(staticBackingImage, oldDelegate.staticBackingImage) ||

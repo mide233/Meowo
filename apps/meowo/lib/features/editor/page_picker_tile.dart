@@ -33,7 +33,7 @@ class _PageTile extends StatefulWidget {
 }
 
 class _PageTileState extends State<_PageTile> {
-  static const Duration _kThumbDebounce = Duration(milliseconds: 250);
+  static const Duration _kThumbDebounce = Duration(milliseconds: 900);
 
   Future<Uint8List?>? _future;
   Timer? _debounceTimer;
