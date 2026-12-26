@@ -22,11 +22,13 @@
 ## 2. 当前可担保的结果（alpha.27 / `fix/qa-hardening-curated`）
 
 - `python3 scripts/check_android_bridge.py`：通过。
-- C++ GTest：**196/196**（构建目录 `packages/meowo_core/native/build`，二进制 `meowo_core_tests`，15 suites；含 Round-2 新增 `Round2FtsMapOutlineTrashPublishReadOnlyAndMemoCurrencyTag` 与 `Round2BookNotePageFullScanSearchAndEpubReflowRgba`）。
+- C++ GTest：**196/196**（构建目录 `packages/meowo_core/native/build`，二进制 `meowo_core_tests`，15 suites；含 Round-2 新增 `Round2FtsMapOutlineTrashPublishReadOnlyAndMemoCurrencyTag` 与 `Round2BookNotePageFullScanSearchAndEpubReflowRgba`；`meowo_core.map` 已补齐导出 `meowo_render_epub_reflow_rgba`）。
 - `flutter analyze`：无问题。
-- Flutter：**808/808**（`flutter test -j 2 --timeout=60s` 全量实测，含新增 `commonmark_gfm_conformance_test.dart` **652/652 CommonMark 0.31.2** + **30/30 GFM Extensions** + 682 编解码冒烟、`outline_upstream_parity_test.dart` 全过、`latex_katex_conformance_test.dart` **KaTeX expectPass 336/336、expectFail 153/153、tolerant(non-crash) 81** + 20 学术公式 × 2 模式 + 基线对齐渲染、`outline_test.dart` 42/42；标签栏关闭按钮已按紧凑 `<= 34dp` 标准统一，`audit_hardening_test.dart:208` 与 `alpha24_md3_ui_test.dart:1098` 均通过）。
+- Flutter：**818/818**（`flutter test -j 2 --timeout=60s` 全量实测，含 `commonmark_gfm_conformance_test.dart` **652/652 CommonMark 0.31.2** + **30/30 GFM Extensions** + 682 编解码冒烟、`outline_upstream_parity_test.dart` 全过、`latex_katex_conformance_test.dart` **KaTeX expectPass 336/336、expectFail 153/153、tolerant(non-crash) 81** + 20 学术公式 × 2 模式 + 基线对齐渲染、`outline_test.dart`、以及平板 6 批次修复回归测试）。
+- 社区 PDF / EPUB 语料库 E2E（44 份样本，真实 Dart FFI 驱动本地 `libmeowo_core.so`）：**43/43** 通过（16 份 `mozilla/pdf.js` + 600 页压测 PDF 导入 87 ms + 加密 PDF 正常拒绝 + 3 份畸形 PDF 拒绝；20 份 IDPF `epub3-samples` 含日文竖排/阿拉伯 RTL/MathML/FXL/SVG/混淆字体 + CJK EPUB2 均通过 `renderEpubReflowRgba` 1.5x 与 `bakeEpubToPdf` + 3 份畸形 EPUB 拒绝；批量后 `getWorkspaceHealthAsync` 返回 `ok=true`、`orphanDocumentFiles=0`）。已知上游限制：1 份 `bug_jpx.pdf`（OpenJPEG 2.5.4 生成的 HTJ2K）触发 MuPDF 1.26.3 内置 OpenJPEG 2.5.3 `ht_dec.c` 堆错误。
 - arm64 release APK：**33.7 MB**（`scripts/build_android_apk.sh` 静态校验通过 `arm64-v8a` / `1.0.0-alpha.27+27`，Gradle daemon 已通过 `./gradlew --stop` 停止，预算 `< 50 MB`）。
-- Pixel 3 XL（`8AFY0K01A`，Android 15）：已安装最新 Release APK（**33.7 MB**，`Success`），冷启动 **`721 ms`**（`WaitTime: 724`，`Status: ok`）；已实测 Outline 实时编辑与预览：① `## ` 实时转为 H2 标题；② 行内 `$e^{i\pi}+1=0$` 聚焦光标在公式内时在下方弹出实时 2D 预览胶囊，工具栏紧贴键盘；③ 嵌套 `**bold *it***`、`==mark==` 与行内分式 `$\frac{-b\pm\sqrt{b^2-4ac}}{2a}$` 在阅读态明/暗主题均基线对齐、无溢出与对比度良好；④ `logcat` 零 Flutter/Dart 异常或崩溃。未覆盖真机路径：本次 adb 坐标点击落回换行段落，**未**在真机完成块级矩阵+求和公式的目视截图（仅单测/Widget 测试覆盖）；另外既有 Round-2 冒烟仍覆盖深色设置、健康检查、便签、待办、Outline 抽屉搜索、229 页 EPUB 切标签恢复。
+- Xiaomi Pad 5（`4ade5150`，`nabu`，1600×2560 @ 360dpi，获负责人明确授权用于本轮调试）：已安装最新 Release APK（**33.7 MB**，`Success`），冷启动 **`1782 ms`**（`WaitTime: 1788`，`Status: ok`）；已实机截屏验收：① 横屏资料库 Hero Spotlight 卡片无重复且侧栏文件夹下可见「根目录」；② 待办快速添加无 `+` 图标、右侧独立拖拽手柄分离长按多选；③ 横屏便签去重分段且底部输入与发送按钮齐平；④ 横屏输入搜索词后展示「当前页/全局」切换；⑤ 大纲显示 `0 字 · 约 0 分钟` 且移除页面模板；⑥ 无限画布等距网格与「揭开全部胶带」浮标位于缩放条下方不遮挡；⑦ 多标签统一顶栏、编辑器顶栏不重复标题、分屏中缝干净且控制迁入顶栏；`app.meowo` (`PID=3848`) `logcat` 零 Flutter/Dart/原生异常。未在平板自动点击覆盖的路径：触控笔实时书写压感/延迟、双页左右滑翻页手势、大纲图片拖拽调宽与列表键盘保活、竖屏切换（已由 818 项单元/Widget 测试覆盖，待负责人手动体验确认）。
+- Pixel 3 XL（`8AFY0K01A`，Android 15）：此前已实测 Outline 实时编辑与预览（冷启动 `721 ms`，`## ` 标题、行内 `$e^{i\pi}+1=0$` 实时 2D 预览胶囊、嵌套行内格式与明/暗主题行内公式基线对齐，`logcat` 0 异常）及 Round-2 冒烟。
 
 以上数字是本分支最新实测确认结果。每次变更后请重跑并更新此节，不得沿用旧数字。
 

@@ -1,6 +1,6 @@
 # HANDOFF — 当前状态与交接
 
-最后更新：2026-12-25 · 版本 `1.0.0-alpha.27` · 分支 `fix/qa-hardening-curated`（基于 `feat/outline-notebook` `16c83ba` 精选并修复审计项，**未 push**）
+最后更新：2026-12-26 · 版本 `1.0.0-alpha.27` · 分支 `fix/qa-hardening-curated`（基于 `feat/outline-notebook` `16c83ba` 精选并修复审计项及平板 118 项实测清单中的全部 30 项行动项，**未 push**）
 
 ## 1. 状态一览
 
@@ -8,8 +8,8 @@
 |---|---|
 | 存储 | Storage vNext：单 `workspace.sqlite`（schema v5，自动无损迁移 v4）+ `blobs/` + ZIP vault；新增 `outline_pages` 与 `outline_page_blobs` |
 | 平台 | Android arm64（主力）、Linux x64；Windows 工程就绪但未在真实 Windows 验证 |
-| 门禁 | C++ GTest **196/196**（15 suites）；`flutter analyze` 无问题；Flutter **808/808**（含 CommonMark 0.31.2 **652/652**、GFM **30/30**、Outline 上游对标、KaTeX **570/570** 分类测试；标签栏关闭按钮已统一为紧凑 `<= 34dp` 标准）；`check_android_bridge.py` 通过；arm64 Release APK **33.7 MB**（`arm64-v8a` / `1.0.0-alpha.27+27` 静态校验通过） |
-| 设备 | Pixel 3 XL（`8AFY0K01A`，Android 15）已安装最新 Release APK（**33.7 MB**，冷启动 **`721 ms`**）并实测 Outline 实时编辑与预览（H2 输入规则、行内 `$e^{i\pi}+1=0$` 实时 2D 预览胶囊、嵌套 `**bold *it***`/`==mark==`、阅读态明暗主题基线对齐 2D 行内公式 `$\frac{-b\pm\sqrt{b^2-4ac}}{2a}$`、`logcat` 0 异常）；此前已通过 Round-2 全栈冒烟；用户平板/手机仅人工查看 |
+| 门禁 | C++ GTest **196/196**（15 suites）；`flutter analyze` 无问题；Flutter **818/818**（含 CommonMark 0.31.2 **652/652**、GFM **30/30**、Outline 上游对标、KaTeX **570/570** 分类测试及 6 批次平板 QA 回归测试）；社区 44 份 PDF/EPUB 语料库 E2E **43/43**（排除 1 份上游 MuPDF 1.26.3 / OpenJPEG 2.5.3 `ht_dec.c` HTJ2K 缺陷样本 `bug_jpx.pdf`）；`check_android_bridge.py` 通过；arm64 Release APK **33.7 MB**（`arm64-v8a` / `1.0.0-alpha.27+27` 静态校验通过，含导出 `meowo_render_epub_reflow_rgba` 的重编 `libmeowo_core.so`） |
+| 设备 | Xiaomi Pad 5（`4ade5150`，`nabu`，1600×2560 @ 360dpi，获负责人明确授权用于本轮调试）已安装最新 Release APK（**33.7 MB**，冷启动 **`1782 ms`**）并实机截屏验收 7 项界面：横屏资料库 Hero Spotlight 与侧栏「根目录」、待办去 `+` 快速添加与右侧独立拖拽手柄、便签对齐发送栏与去冗余横屏切换、横屏「当前页/全局」搜索切换、大纲 0 字 `约 0 分钟` 与模板彻底移除、无限画布等距网格与胶带浮标防遮挡、统一顶栏标签条与无重复标题/分屏清理（`pid=3848` `logcat` 0 异常）；此前 Pixel 3 XL（`8AFY0K01A`）已实测 Outline 实时编辑与预览 |
 | 同步 | 仅数据层就绪（HLC、`local_seq`、墓碑、blob 状态），无传输层/UI |
 
 ## 2. 分支
@@ -26,7 +26,15 @@
 
 ### fix/qa-hardening-curated（基于 `16c83ba`）
 
-- **Outline 实时编辑与预览 + 社区规范对标（未提交工作区，保留此前 13 个平板/分割线修复文件）**：
+- **Xiaomi Pad 5 118 项平板 QA 清单 — 30 项行动项全量修复（6 批次：`3645758` / `2217518` / `c890765` / `f308741` / `a0ed722` / `ec74326` / `b589ec8`）**：
+  - **Batch 1（P0 画布墨水 + 大纲空/分割线焦点，`3645758`）**：精简笔刷选择器为 4 款差异化笔刷（圆珠笔/钢笔/铅笔/虚线笔）+ 遮盖胶带；重构各向同性 2D One-Euro 平滑器、零延迟 `liveTip`、12,000 条 LRU `_StrokeGeometryCache`、128 笔 `_StrokeChunkCache` 及 `O(1)` 增量笔画热路径（10,000 笔渲染 `< 150ms`）；修复 `***`/`---`/`[TOC]` 等 void 块后的焦点恢复（`focusRequestSeq`）、始终保证尾部可编辑段落、安全退格删除/合并与底部点击编辑区扩展。
+  - **Batch 2（画布与无限画布，`2217518`）**：下移 `canvas-tape-toggle-pill` 至 `top: 62.0` 避让右上角缩放胶囊；QuickShape 统一以 `ballpoint`/`dashed` 渲染并加 `count > 5` ribbon 守卫；支持旋转选区渲染与局部坐标系命中测试、剪贴板非空且无选区时显示「粘贴」按钮；隐藏图层新增 1 键「显示图层」SnackBar 动作（同时移除画布重复文字角标）；修复无限画布等距网格随缩放漂移。
+  - **Batch 3（大纲修复与精简，`c890765`）**：修复 `countOutlineWords` 剥离链接/图片/双链/HTML 标签且跳过 void/附件块并修正 0 字阅读时长为 `0 分钟`；彻底移除大纲页面模板功能（删除 `outline_templates.dart` 及全部入口与文案，保留 schema `is_template` 列）；侧栏新增根级拖拽投放区支持子页拖回根级；为 `_OutlineBlockRowState` 的 `TextField` 绑定 `GlobalKey` 防止 `- `/`1. `/`[] ` 列表规则转换时软键盘收起；新增图片块左右拖拽调节宽度手柄（实时宽度徽标 + 单步 Undo + `=Wx` 持久化）。
+  - **Batch 4（阅读器、待办与便签，`f308741`）**：双页阅读器新增绕过 `InteractiveViewer` 竞争的单指左右滑翻页、手势拖拽反馈与翻页动画，连续滚动阅读器新增平滑缩放/重置动画；阅读选区工具栏新增一键「取消高亮」（支持完整删除与水平高亮线段拆分，单步 Undo）并抬高高亮提示 SnackBar 避免遮挡选区栏；彻底移除伴读小窗（删除 `companion_peek_sheet.dart` 及入口/文案）；待办长按多选改由右侧独立拖拽手柄分离，所有视图/自定义清单均支持长按多选；待办详情清空标题编辑期间不再防抖回弹；移除待办快速添加左侧误导 `+` 图标，校准便签输入框与圆形发送按钮视觉对齐。
+  - **Batch 5（壳层、导航、分屏与资料库，`a0ed722` / `b589ec8`）**：横竖屏统一使用单层持久 `_TabsBar`（移除 ~330 行易跳动的浮动标签过渡层），阅读模式通过 `leadingTabsSlot` 保持全屏沉浸与隐藏，编辑器顶栏隐藏与标签重复的文档标题（分屏保留并在更多菜单补齐重命名）；移除分屏中缝局促菜单按钮、新增双击/菜单平滑 50/50 复位并将分屏控制迁入顶栏；恢复横屏「当前页 / 全局」搜索切换；移除竖屏重复左上/右上位置抽屉按钮与横屏便签重复「全部/置顶」分段；资料库侧栏「文件夹」下新增可选「根目录」筛选项；宽屏资料库根视图接入 Hero Spotlight 主卡片且与下方网格无重复。
+  - **Batch 6（社区 PDF/EPUB 语料测试与原生符号导出修复，`ec74326`）**：使用 44 份真实/压力/畸形样本（20 份 `mozilla/pdf.js` + 600 页压测 + 畸形 PDF；24 份 IDPF `epub3-samples` 含日文竖排/阿拉伯 RTL/MathML/FXL/SVG/混淆字体 + CJK EPUB2 + 畸形 EPUB）执行真实 Dart FFI 端到端测试；**捕获并修复致命缺陷**：`packages/meowo_core/native/meowo_core.map` 遗漏 `meowo_render_epub_reflow_rgba;` 导致 Linux/Android FFI 找不到该符号，补齐导出并重编桌面与 Android arm64 `libmeowo_core.so`；最终 **43/43** 样本通过且 `getWorkspaceHealthAsync` 健康（`ok=true`、`orphanDocumentFiles=0`）；另记录 1 份样本 `bug_jpx.pdf`（OpenJPEG 2.5.4 生成的 HTJ2K）触发上游 MuPDF 1.26.3 内置 OpenJPEG 2.5.3 `ht_dec.c` 堆错误。
+
+- **Outline 实时编辑与预览 + 社区规范对标**：
   - 新增 `outline_markdown_engine.dart`（三模式隔离：`commonMark` / `gfm` / `outline`），修平 `package:markdown 7.3.1` 全部已知差异，达成 **CommonMark 0.31.2: 652/652**、**GFM 0.29 Extensions: 30/30**（Ex 20 `<IGNORE>` 崩溃防护通过）。
   - 新增 `outline_markdown_utils.dart`（移植 Outline `normalizePastedMarkdown`、`isMarkdown`、`headingToSlug`/`OutlineHeadingSlugger`、emoji 短代码表）。
   - 升级 `outline_block_model.dart` / `outline_markdown_codec.dart` / `outline_menus.dart`（新增 H5/H6、`listStart`/`listMarker` 自定义起始编号与字母列表、`quoteDepth` 嵌套引用、`=WxH` 图片尺寸、表格 `<br>` 与 `commonMark: true` 硬换行往返）。
