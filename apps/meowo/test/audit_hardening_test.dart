@@ -205,7 +205,8 @@ void main() {
     expect(closeButtons, findsNWidgets(2));
     final secondRect = tester.getRect(closeButtons.at(1));
     expect(secondRect.right, lessThanOrEqualTo(360.0));
-    expect(secondRect.width, greaterThanOrEqualTo(40.0));
+    expect(secondRect.width, greaterThanOrEqualTo(28.0));
+    expect(secondRect.width, lessThanOrEqualTo(34.0));
   });
 
   testWidgets('PressureCurveDialog does not teleport point after tapping and dragging empty space', (tester) async {

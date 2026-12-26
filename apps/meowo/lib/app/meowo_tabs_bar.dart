@@ -517,7 +517,6 @@ class _TabsBarState extends State<_TabsBar> {
                 ),
                 IconButton(
                   tooltip: l10n.closeTab,
-                  visualDensity: VisualDensity.compact,
                   style: IconButton.styleFrom(
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
