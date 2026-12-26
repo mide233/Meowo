@@ -465,41 +465,64 @@ void paintInfiniteBackdrop(
         }
       } else if (background == PageBackground.isometric) {
         const tan30 = 0.5773502691896257;
-        final sheetW = size.width - sheetLeft;
-        final spanY = sheetW * tan30;
-        final countX = ((size.width - firstX) / step).floor() + 1;
-        final diagStart = firstY - spanY;
-        final diagEnd = size.height + spanY;
-        final countDiag = ((diagEnd - diagStart) / step).floor() + 1;
-        final totalLines =
-            (math.max(0, countX) + math.max(0, countDiag) * 2).toInt();
-        if (totalLines > 0) {
-          final buf = _ensureBackdropBuf(totalLines * 4);
-          var ptr = 0;
-          for (double x = firstX; x <= size.width; x += step) {
-            buf[ptr++] = x;
-            buf[ptr++] = sheetTop;
-            buf[ptr++] = x;
-            buf[ptr++] = size.height;
+        final isoStepX = 28.0 * scale;
+        final rowStep = 2.0 * isoStepX * tan30;
+        if (isoStepX >= 6.0 && rowStep >= 6.0) {
+          final isoFade = ((isoStepX - 6.0) / 10.0).clamp(0.0, 1.0);
+          final sheetW = size.width - sheetLeft;
+          final spanY = sheetW * tan30;
+          final isoFirstX =
+              sheetLeft + _positiveModulo(viewOffset.dx - sheetLeft, isoStepX);
+          final countX = ((size.width - isoFirstX) / isoStepX).floor() + 1;
+
+          // World-anchored +30° diagonals: y_screen - x_screen * tan30 ==
+          // (viewOffset.dy - viewOffset.dx * tan30) + k * rowStep.
+          final anchorA = viewOffset.dy + (sheetLeft - viewOffset.dx) * tan30;
+          final minA = sheetTop - spanY;
+          final firstA = minA + _positiveModulo(anchorA - minA, rowStep);
+          final countA = ((size.height - firstA) / rowStep).floor() + 1;
+
+          // World-anchored -30° diagonals: y_screen + x_screen * tan30 ==
+          // (viewOffset.dy + viewOffset.dx * tan30) + k * rowStep.
+          final anchorB = viewOffset.dy - (sheetLeft - viewOffset.dx) * tan30;
+          final minB = sheetTop;
+          final firstB = minB + _positiveModulo(anchorB - minB, rowStep);
+          final maxB = size.height + spanY;
+          final countB = ((maxB - firstB) / rowStep).floor() + 1;
+
+          final int totalLines =
+              (math.max(0, countX) + math.max(0, countA) + math.max(0, countB))
+                  .toInt();
+          if (totalLines > 0) {
+            final buf = _ensureBackdropBuf(totalLines * 4);
+            var ptr = 0;
+            for (double x = isoFirstX; x <= size.width + 0.5; x += isoStepX) {
+              buf[ptr++] = x;
+              buf[ptr++] = sheetTop;
+              buf[ptr++] = x;
+              buf[ptr++] = size.height;
+            }
+            for (double y = firstA; y <= size.height + 0.5; y += rowStep) {
+              buf[ptr++] = sheetLeft;
+              buf[ptr++] = y;
+              buf[ptr++] = size.width;
+              buf[ptr++] = y + spanY;
+            }
+            for (double y = firstB; y <= maxB + 0.5; y += rowStep) {
+              buf[ptr++] = sheetLeft;
+              buf[ptr++] = y;
+              buf[ptr++] = size.width;
+              buf[ptr++] = y - spanY;
+            }
+            final isoPaint = Paint()
+              ..color = paperTone.lineColor.withValues(alpha: 0.36 * isoFade)
+              ..strokeWidth = 0.65;
+            canvas.drawRawPoints(
+              ui.PointMode.lines,
+              Float32List.sublistView(buf, 0, ptr),
+              isoPaint,
+            );
           }
-          for (double y = diagStart; y <= diagEnd; y += step) {
-            buf[ptr++] = sheetLeft;
-            buf[ptr++] = y;
-            buf[ptr++] = size.width;
-            buf[ptr++] = y + spanY;
-            buf[ptr++] = sheetLeft;
-            buf[ptr++] = y;
-            buf[ptr++] = size.width;
-            buf[ptr++] = y - spanY;
-          }
-          final isoPaint = Paint()
-            ..color = paperTone.lineColor.withValues(alpha: 0.36 * fade)
-            ..strokeWidth = 0.65;
-          canvas.drawRawPoints(
-            ui.PointMode.lines,
-            Float32List.sublistView(buf, 0, ptr),
-            isoPaint,
-          );
         }
       } else {
         // PageBackground.dotted — 1 GPU batched drawRawPoints call instead of
@@ -703,6 +726,7 @@ void _paintStrokeData(
   }
   final isRibbonBrush =
       !highlighter &&
+      count > 5 &&
       (brush == BrushKind.fountain ||
           brush == BrushKind.brush ||
           brush == BrushKind.marker ||
@@ -1022,6 +1046,7 @@ class IncrementalLiveStroke {
     final isDashed = !highlighter && brush == BrushKind.dashed;
     final isRibbonBrush =
         !highlighter &&
+        count > 5 &&
         (brush == BrushKind.fountain ||
             brush == BrushKind.brush ||
             brush == BrushKind.marker ||
@@ -1531,6 +1556,7 @@ _CompiledStrokeGeometry? _compileStrokeGeometry(
   } else {
     final isRibbonBrush =
         !highlighter &&
+        count > 5 &&
         (brush == BrushKind.fountain ||
             brush == BrushKind.brush ||
             brush == BrushKind.marker ||

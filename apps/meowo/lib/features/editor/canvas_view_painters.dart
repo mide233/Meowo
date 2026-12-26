@@ -67,6 +67,9 @@ class _CanvasLiveInk extends LiveInkState {
   int laserNowMs = 0;
   List<SnapGuideLine> snapGuides = const [];
   double? rotateLiveDegrees;
+  double rotateLiveRadians = 0.0;
+  Offset? rotatePivot;
+  Rect? rotateStartBounds;
   CanvasRulerState? rulerState;
   int rulerActiveEdge = 0;
   double? rulerStrokeLengthMm;
@@ -81,6 +84,8 @@ class _CanvasPainter extends CustomPainter {
     required this.scale,
     required this.swipeDx,
     required this.selectionBounds,
+    this.selectionLocalBounds,
+    this.selectionRotationRadians = 0.0,
     required this.accentColor,
     this.showRotateHandle = false,
     this.showTextReflowHandles = false,
@@ -105,6 +110,8 @@ class _CanvasPainter extends CustomPainter {
   final double scale;
   final double swipeDx;
   final Rect? selectionBounds;
+  final Rect? selectionLocalBounds;
+  final double selectionRotationRadians;
   final Color accentColor;
   final bool showRotateHandle;
   final bool showTextReflowHandles;
@@ -317,15 +324,34 @@ class _CanvasPainter extends CustomPainter {
         activeLengthMm: liveInk.rulerStrokeLengthMm,
       );
     }
-    final bounds = selectionBounds;
+    final activeRotateBounds = liveInk.rotateStartBounds;
+    final activeRotatePivot = liveInk.rotatePivot;
+    final bool liveRotating =
+        activeRotateBounds != null && activeRotatePivot != null;
+    final Rect? bounds = liveRotating
+        ? activeRotateBounds
+        : (selectionLocalBounds ?? selectionBounds);
     if (bounds == null) return;
+    final double rotationRad = liveRotating
+        ? liveInk.rotateLiveRadians
+        : selectionRotationRadians;
+    final Offset pivot = liveRotating ? activeRotatePivot : bounds.center;
+    final bool hasRotation = rotationRad.abs() > 1e-4;
     final paint = Paint()
       ..color = accent
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.5 / scale;
-    canvas.drawRect(bounds, paint);
     final handleSize = 9 / scale;
     final fill = Paint()..color = const Color(0xFFFFFCF5);
+    final invScale = 1.0 / math.max(scale, 0.01);
+
+    if (hasRotation) {
+      canvas.save();
+      canvas.translate(pivot.dx, pivot.dy);
+      canvas.rotate(rotationRad);
+      canvas.translate(-pivot.dx, -pivot.dy);
+    }
+    canvas.drawRect(bounds, paint);
     for (final corner in [
       bounds.topLeft,
       bounds.topRight,
@@ -336,9 +362,9 @@ class _CanvasPainter extends CustomPainter {
       canvas.drawRect(handle, fill);
       canvas.drawRect(handle, paint);
     }
-    if (showTextReflowHandles) {
-      final pillW = 4.5 / math.max(scale, 0.01);
-      final pillH = math.min(bounds.height * 0.45, 22 / math.max(scale, 0.01));
+    if (showTextReflowHandles && !hasRotation) {
+      final pillW = 4.5 * invScale;
+      final pillH = math.min(bounds.height * 0.45, 22 * invScale);
       final pillRadius = Radius.circular(pillW * 0.5);
       for (final edgeCenter in [bounds.centerLeft, bounds.centerRight]) {
         final pill = RRect.fromRectAndRadius(
@@ -349,16 +375,30 @@ class _CanvasPainter extends CustomPainter {
         canvas.drawRRect(pill, paint);
       }
     }
+    final topCenter = bounds.topCenter;
+    final localRotCenter = Offset(topCenter.dx, topCenter.dy - 24 * invScale);
     if (showRotateHandle) {
-      final invScale = 1.0 / math.max(scale, 0.01);
-      final topCenter = bounds.topCenter;
-      final rotCenter = Offset(topCenter.dx, topCenter.dy - 24 * invScale);
-      canvas.drawLine(topCenter, rotCenter, paint);
+      canvas.drawLine(topCenter, localRotCenter, paint);
       final r = 5.5 * invScale;
-      canvas.drawCircle(rotCenter, r, fill);
-      canvas.drawCircle(rotCenter, r, paint);
+      canvas.drawCircle(localRotCenter, r, fill);
+      canvas.drawCircle(localRotCenter, r, paint);
+    }
+    if (hasRotation) {
+      canvas.restore();
+    }
+    if (showRotateHandle) {
       final liveDeg = liveInk.rotateLiveDegrees ?? rotateLiveDegrees;
       if (liveDeg != null) {
+        final cosA = math.cos(rotationRad);
+        final sinA = math.sin(rotationRad);
+        final dx = localRotCenter.dx - pivot.dx;
+        final dy = localRotCenter.dy - pivot.dy;
+        final worldRotCenter = hasRotation
+            ? Offset(
+                pivot.dx + dx * cosA - dy * sinA,
+                pivot.dy + dx * sinA + dy * cosA,
+              )
+            : localRotCenter;
         final label = '${liveDeg.round()}°';
         final tp = TextPainter(
           text: TextSpan(
@@ -375,7 +415,7 @@ class _CanvasPainter extends CustomPainter {
         final padY = 2.5 * invScale;
         final badge = RRect.fromRectAndRadius(
           Rect.fromCenter(
-            center: Offset(rotCenter.dx, rotCenter.dy - 18 * invScale),
+            center: Offset(worldRotCenter.dx, worldRotCenter.dy - 18 * invScale),
             width: tp.width + padX * 2,
             height: tp.height + padY * 2,
           ),
@@ -405,6 +445,8 @@ class _CanvasPainter extends CustomPainter {
       return true;
     }
     if (selectionBounds != oldDelegate.selectionBounds ||
+        selectionLocalBounds != oldDelegate.selectionLocalBounds ||
+        selectionRotationRadians != oldDelegate.selectionRotationRadians ||
         accentColor != oldDelegate.accentColor ||
         showRotateHandle != oldDelegate.showRotateHandle ||
         showTextReflowHandles != oldDelegate.showTextReflowHandles ||

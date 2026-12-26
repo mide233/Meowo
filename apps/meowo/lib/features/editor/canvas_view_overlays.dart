@@ -299,6 +299,16 @@ extension _CanvasViewOverlays on CanvasViewState {
                                   selectionBounds: controller.isInlineEditing
                                       ? null
                                       : controller.selectionBounds,
+                                  selectionLocalBounds:
+                                      controller.isInlineEditing
+                                      ? null
+                                      : _singleRotatedSelectionFrame()?.bounds,
+                                  selectionRotationRadians:
+                                      controller.isInlineEditing
+                                      ? 0.0
+                                      : (_singleRotatedSelectionFrame()
+                                                ?.radians ??
+                                            0.0),
                                   accentColor:
                                       Theme.of(context).colorScheme.primary,
                                   showRotateHandle:
@@ -383,7 +393,10 @@ extension _CanvasViewOverlays on CanvasViewState {
                     controller.pageHasTapeStrokes &&
                     !controller.isInlineEditing)
                   Positioned(
-                    top: 12,
+                    top: (widget.floatingCornerPillsVisible &&
+                            viewport.width >= 760)
+                        ? 62.0
+                        : 12.0,
                     right: 12,
                     child: ConstrainedBox(
                       constraints: BoxConstraints(
@@ -422,6 +435,31 @@ extension _CanvasViewOverlays on CanvasViewState {
                           ),
                         ],
                       ),
+                    ),
+                  ),
+                if (_interactionPolicy.allowsInkMutation &&
+                    !controller.readOnly &&
+                    !controller.isInlineEditing &&
+                    !controller.hasSelection &&
+                    controller.canPaste &&
+                    controller.tool == EditorTool.select)
+                  Positioned(
+                    left: 14,
+                    bottom: widget.minimapBottomInset,
+                    child: ActionChip(
+                      key: const ValueKey('canvas-floating-paste'),
+                      avatar: const Icon(Icons.content_paste_rounded, size: 16),
+                      label: Text(
+                        context.l10n.paste,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      onPressed: () {
+                        unawaited(HapticFeedback.selectionClick());
+                        controller.pasteClipboard();
+                      },
                     ),
                   ),
                 if (_interactionPolicy.allowsCanvasOverlays &&

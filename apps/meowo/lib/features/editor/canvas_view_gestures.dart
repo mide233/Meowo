@@ -1,6 +1,45 @@
 part of 'canvas_view.dart';
 
 extension _CanvasViewGestures on CanvasViewState {
+  bool _checkDrawingAllowed() {
+    if (controller.requestDrawingAllowed()) return true;
+    if (!controller.readOnly && mounted) {
+      unawaited(HapticFeedback.lightImpact());
+      final layer = controller.activeLayer;
+      final msg = (layer == null || !layer.visible)
+          ? context.l10n.activeLayerHidden
+          : context.l10n.activeLayerLocked;
+      _showFeedbackBadge(msg);
+    }
+    return false;
+  }
+
+  ({Rect bounds, double radians})? _singleRotatedSelectionFrame() {
+    final single = controller.singleSelectedElement;
+    if (single == null) return null;
+    final double deg = switch (single) {
+      TextElement() => normalizeElementRotation(single.rotation),
+      ImageElement() => normalizeElementRotation(single.rotation),
+      AttachmentElement() => normalizeElementRotation(single.rotation),
+      StrokeElement() => 0.0,
+    };
+    if (deg <= 1e-3 || (360.0 - deg) <= 1e-3) return null;
+    return (bounds: single.bounds, radians: deg * math.pi / 180.0);
+  }
+
+  Offset _toSelectionLocalPoint(Offset point, Rect bounds, double radians) {
+    if (radians.abs() <= 1e-4) return point;
+    final pivot = bounds.center;
+    final cosA = math.cos(-radians);
+    final sinA = math.sin(-radians);
+    final dx = point.dx - pivot.dx;
+    final dy = point.dy - pivot.dy;
+    return Offset(
+      pivot.dx + dx * cosA - dy * sinA,
+      pivot.dy + dx * sinA + dy * cosA,
+    );
+  }
+
   void _resetTextSelectionGesture() {
     _textSelecting = false;
     _textSelectMoved = false;
@@ -206,7 +245,7 @@ extension _CanvasViewGestures on CanvasViewState {
     if (event.kind == PointerDeviceKind.invertedStylus &&
         effectiveTool != EditorTool.eraser &&
         _interactionPolicy.allowsInkMutation) {
-      if (!controller.requestDrawingAllowed()) return;
+      if (!_checkDrawingAllowed()) return;
       final point = _toPage(event.localPosition);
       _toolPointer = event.pointer;
       _toolKind = event.kind;
@@ -299,7 +338,7 @@ extension _CanvasViewGestures on CanvasViewState {
         _toolKind = event.kind;
         _pointerTextSelectDown(point);
       case EditorTool.eraser:
-        if (!controller.requestDrawingAllowed()) return;
+        if (!_checkDrawingAllowed()) return;
         _toolPointer = event.pointer;
         _toolKind = event.kind;
         _invertedEraser = false;
@@ -311,7 +350,7 @@ extension _CanvasViewGestures on CanvasViewState {
         _notifyLiveInk();
       case EditorTool.pen:
       case EditorTool.highlighter:
-        if (!controller.requestDrawingAllowed()) return;
+        if (!_checkDrawingAllowed()) return;
         _toolPointer = event.pointer;
         _toolKind = event.kind;
         _cancelQuickShapeTimer();
@@ -380,7 +419,7 @@ extension _CanvasViewGestures on CanvasViewState {
         _drawingNotifier.value = true;
         _notifyLiveInk();
       case EditorTool.shape:
-        if (!controller.requestDrawingAllowed()) return;
+        if (!_checkDrawingAllowed()) return;
         final page = controller.page;
         if (page == null) return;
         _toolPointer = event.pointer;
@@ -823,11 +862,16 @@ extension _CanvasViewGestures on CanvasViewState {
             );
             break;
           }
+          final commitBrush = snapped != null
+              ? (brush == BrushKind.dashed
+                    ? BrushKind.dashed
+                    : BrushKind.ballpoint)
+              : brush;
           controller.addStroke(
             processed.points,
             processed.pressures,
             highlighter,
-            brush: brush,
+            brush: commitBrush,
           );
         }
       case EditorTool.shape:
@@ -1281,17 +1325,25 @@ extension _CanvasViewGestures on CanvasViewState {
   bool _beginSelectionTransform(Offset point) {
     final bounds = controller.selectionBounds;
     if (bounds == null || controller.readOnly) return false;
-    if (_hitRotateHandle(point, bounds)) {
+    final rotFrame = _singleRotatedSelectionFrame();
+    final frameBounds = rotFrame?.bounds ?? bounds;
+    final frameRad = rotFrame?.radians ?? 0.0;
+    final localPt = _toSelectionLocalPoint(point, frameBounds, frameRad);
+    if (_hitRotateHandle(localPt, frameBounds)) {
       controller.beginSelectionTransform();
-      final pivot = bounds.center;
+      final pivot = frameBounds.center;
       _setState(() {
         _selecting = true;
         _selectGesture = 'rotate';
         _rotatePivot = pivot;
+        _rotateBaseRadians = frameRad;
         _rotateStartAngle = math.atan2(point.dy - pivot.dy, point.dx - pivot.dx);
-        _rotateLiveDegrees = 0;
+        _rotateLiveDegrees = normalizeElementRotation(frameRad * 180.0 / math.pi);
         _wasRotateSnapped = true;
-        _liveInk.rotateLiveDegrees = 0;
+        _liveInk.rotateLiveDegrees = _rotateLiveDegrees;
+        _liveInk.rotateLiveRadians = frameRad;
+        _liveInk.rotatePivot = pivot;
+        _liveInk.rotateStartBounds = frameBounds;
       });
       _liveInk.bump();
       return true;
@@ -1307,7 +1359,7 @@ extension _CanvasViewGestures on CanvasViewState {
       });
       return true;
     }
-    final handle = _hitHandle(point, bounds);
+    final handle = _hitHandle(localPt, frameBounds);
     if (handle >= 0) {
       controller.beginSelectionTransform();
       _setState(() {
@@ -1319,7 +1371,7 @@ extension _CanvasViewGestures on CanvasViewState {
       return true;
     }
     final tolerance = 8 / _lastScale;
-    if (bounds.inflate(tolerance).contains(point)) {
+    if (frameBounds.inflate(tolerance).contains(localPt)) {
       controller.beginSelectionTransform();
       final siblings = <Rect>[];
       final page = controller.page;
@@ -1447,8 +1499,10 @@ extension _CanvasViewGestures on CanvasViewState {
         unawaited(HapticFeedback.selectionClick());
       }
       _wasRotateSnapped = snap.snapped;
-      _rotateLiveDegrees = normalizeElementRotation(snap.displayDegrees);
+      final totalRad = _rotateBaseRadians + snap.radians;
+      _rotateLiveDegrees = normalizeElementRotation(totalRad * 180.0 / math.pi);
       _liveInk.rotateLiveDegrees = _rotateLiveDegrees;
+      _liveInk.rotateLiveRadians = totalRad;
       _liveInk.bump();
       controller.updateSelectionRotation(snap.radians);
       return;
@@ -1560,6 +1614,7 @@ extension _CanvasViewGestures on CanvasViewState {
       _scaleHandle = -1;
       _scaleStartBounds = null;
       _rotatePivot = null;
+      _rotateBaseRadians = 0;
       _rotateStartAngle = 0;
       _rotateLiveDegrees = null;
       _moveStartBounds = null;
@@ -1570,6 +1625,9 @@ extension _CanvasViewGestures on CanvasViewState {
       _wasRotateSnapped = false;
       _liveInk.snapGuides = const [];
       _liveInk.rotateLiveDegrees = null;
+      _liveInk.rotateLiveRadians = 0.0;
+      _liveInk.rotatePivot = null;
+      _liveInk.rotateStartBounds = null;
       _liveInk.bump();
       _textReflowHandle = -1;
       _textReflowStartBounds = null;

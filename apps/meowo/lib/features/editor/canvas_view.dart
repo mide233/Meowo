@@ -91,6 +91,7 @@ class CanvasView extends StatefulWidget {
     this.onCopySelectionOutline,
     this.onSaveFailure,
     this.minimapBottomInset = 12.0,
+    this.floatingCornerPillsVisible = false,
     this.onMinimapVisibilityChanged,
     this.onAudioSeekElementTap,
   });
@@ -103,6 +104,7 @@ class CanvasView extends StatefulWidget {
   final VoidCallback? onCopySelectionOutline;
   final VoidCallback? onSaveFailure;
   final double minimapBottomInset;
+  final bool floatingCornerPillsVisible;
   final ValueChanged<bool>? onMinimapVisibilityChanged;
   final bool Function(String elementId)? onAudioSeekElementTap;
 
@@ -150,6 +152,7 @@ class CanvasViewState extends State<CanvasView>
 
   // Selection rotation state.
   Offset? _rotatePivot;
+  double _rotateBaseRadians = 0;
   double _rotateStartAngle = 0;
   double? _rotateLiveDegrees;
   Rect? _moveStartBounds;

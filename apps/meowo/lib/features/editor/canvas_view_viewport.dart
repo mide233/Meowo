@@ -899,8 +899,9 @@ extension _CanvasViewViewport on CanvasViewState {
     _liveInk.color = _drawingColor;
     _liveInk.width = _drawingWidth;
     _liveInk.highlighter = _shaping ? false : _drawingHighlighter;
-    _liveInk.brush = _shaping
-        ? (controller.brushState.penBrush == BrushKind.dashed
+    _liveInk.brush = (_shaping || _snappedShapePoints != null)
+        ? ((_shaping ? controller.brushState.penBrush : _drawingBrush) ==
+                  BrushKind.dashed
               ? BrushKind.dashed
               : BrushKind.ballpoint)
         : (_drawingHighlighter ? BrushKind.ballpoint : _drawingBrush);

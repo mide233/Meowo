@@ -510,18 +510,6 @@ class EditorBottomBar extends StatelessWidget {
                                   child: Text(l10n.brushFountain),
                                 ),
                                 CheckedPopupMenuItem(
-                                  key: const ValueKey('brush-kind-brush'),
-                                  value: BrushKind.brush,
-                                  checked: currentBrush == BrushKind.brush,
-                                  child: Text(l10n.brushCalligraphy),
-                                ),
-                                CheckedPopupMenuItem(
-                                  key: const ValueKey('brush-kind-marker'),
-                                  value: BrushKind.marker,
-                                  checked: currentBrush == BrushKind.marker,
-                                  child: Text(l10n.brushMarker),
-                                ),
-                                CheckedPopupMenuItem(
                                   key: const ValueKey('brush-kind-pencil'),
                                   value: BrushKind.pencil,
                                   checked: currentBrush == BrushKind.pencil,
@@ -763,6 +751,29 @@ class EditorBottomBar extends StatelessWidget {
                           ),
                         ),
                       ),
+                      if (!controller.readOnly && controller.canPaste)
+                        Semantics(
+                          button: true,
+                          enabled: true,
+                          label: l10n.paste,
+                          child: Tooltip(
+                            message: l10n.paste,
+                            excludeFromSemantics: true,
+                            child: SizedBox(
+                              width: 44,
+                              height: 44,
+                              child: IconButton(
+                                key: const ValueKey('selection-paste-empty'),
+                                padding: EdgeInsets.zero,
+                                onPressed: controller.pasteClipboard,
+                                icon: const Icon(
+                                  Icons.content_paste_rounded,
+                                  size: 20,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                     ],
                     const SizedBox(height: 22, child: VerticalDivider(width: 18)),
                     MeowoAnchoredMenuButton<String>(

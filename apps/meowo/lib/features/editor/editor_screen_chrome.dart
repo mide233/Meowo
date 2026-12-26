@@ -24,21 +24,29 @@ extension _EditorScreenChrome on EditorScreenState {
         return;
       }
       final l10n = context.l10n;
-      if (code == 'layer_locked' && !controller.readOnly) {
+      if ((code == 'layer_locked' || code == 'layer_hidden') &&
+          !controller.readOnly) {
         final activeId = controller.activeLayerId;
         if (activeId != null) {
           final accessible = MediaQuery.accessibleNavigationOf(context);
+          final isLocked = code == 'layer_locked';
           _showSnack(
             _noticeText(l10n, code),
             duration: accessible
                 ? const Duration(minutes: 1)
-                : const Duration(seconds: 10),
+                : const Duration(seconds: 6),
             action: SnackBarAction(
-              key: const ValueKey('notice-unlock-layer'),
-              label: l10n.layerUnlock,
+              key: ValueKey(
+                isLocked ? 'notice-unlock-layer' : 'notice-show-layer',
+              ),
+              label: isLocked ? l10n.layerUnlock : l10n.layerShow,
               onPressed: () {
                 if (!controller.isDisposed) {
-                  controller.setLayerLocked(activeId, false);
+                  if (isLocked) {
+                    controller.setLayerLocked(activeId, false);
+                  } else {
+                    controller.setLayerVisibility(activeId, true);
+                  }
                 }
               },
             ),
@@ -509,6 +517,7 @@ extension _EditorScreenChrome on EditorScreenState {
                 onSaveFailure: _notifySaveFailure,
                 minimapBottomInset:
                     MediaQuery.sizeOf(context).width >= 760 ? 84.0 : 12.0,
+                floatingCornerPillsVisible: !isReader && !hideEditorChrome,
                 onMinimapVisibilityChanged: (visible) {
                   if (mounted && _minimapVisible != visible) {
                     _setState(() => _minimapVisible = visible);
