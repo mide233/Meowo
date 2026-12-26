@@ -8,8 +8,8 @@
 |---|---|
 | 存储 | Storage vNext：单 `workspace.sqlite`（schema v5，自动无损迁移 v4）+ `blobs/` + ZIP vault；新增 `outline_pages` 与 `outline_page_blobs` |
 | 平台 | Android arm64（主力）、Linux x64；Windows 工程就绪但未在真实 Windows 验证 |
-| 门禁 | C++ GTest **196/196**（15 suites）；`flutter analyze` 无问题；Flutter **772/772**（全量实测 769/772 + 修复 3 处后 `alpha18_pro_features_test`/`study_ui_test`/`core_integration_test` 71/71）；`check_android_bridge.py` 通过；arm64 Release APK **33.5 MB**（`33,480,790 bytes`，静态校验通过） |
-| 设备 | Pixel 3 XL（`8AFY0K01A`，Android 15）已安装 Round-2 Release APK（`33,480,790 bytes`）并完成实测：冷启动 **`713 ms`**、深色设置 `资料库位置` 对比度修复、健康检查通过、深色便签浮动工具条/随手画安全区、待办深色层级、Outline 移动抽屉实时搜索 `RFC`、229 页 EPUB 连续滚动切标签恢复（**`logcat` 0 报错**）；用户平板/手机仅人工查看 |
+| 门禁 | C++ GTest **196/196**（15 suites）；`flutter analyze` 无问题；Flutter **807/808**（含 CommonMark 0.31.2 **652/652**、GFM **30/30**、Outline 上游对标、KaTeX **570/570** 分类测试；唯一失败为原有未提交平板标签栏 `meowo_tabs_bar.dart` 与 `audit_hardening_test.dart:208` 按钮宽度断言冲突，详见下）；`check_android_bridge.py` 通过；arm64 Release APK **33.7 MB**（`arm64-v8a` / `1.0.0-alpha.27+27` 静态校验通过） |
+| 设备 | Pixel 3 XL（`8AFY0K01A`，Android 15）已安装最新 Release APK（**33.7 MB**，冷启动 **`721 ms`**）并实测 Outline 实时编辑与预览（H2 输入规则、行内 `$e^{i\pi}+1=0$` 实时 2D 预览胶囊、嵌套 `**bold *it***`/`==mark==`、阅读态明暗主题基线对齐 2D 行内公式 `$\frac{-b\pm\sqrt{b^2-4ac}}{2a}$`、`logcat` 0 异常）；此前已通过 Round-2 全栈冒烟；用户平板/手机仅人工查看 |
 | 同步 | 仅数据层就绪（HLC、`local_seq`、墓碑、blob 状态），无传输层/UI |
 
 ## 2. 分支
@@ -25,6 +25,15 @@
 ## 3. 近期重要变更
 
 ### fix/qa-hardening-curated（基于 `16c83ba`）
+
+- **Outline 实时编辑与预览 + 社区规范对标（未提交工作区，保留此前 13 个平板/分割线修复文件）**：
+  - 新增 `outline_markdown_engine.dart`（三模式隔离：`commonMark` / `gfm` / `outline`），修平 `package:markdown 7.3.1` 全部已知差异，达成 **CommonMark 0.31.2: 652/652**、**GFM 0.29 Extensions: 30/30**（Ex 20 `<IGNORE>` 崩溃防护通过）。
+  - 新增 `outline_markdown_utils.dart`（移植 Outline `normalizePastedMarkdown`、`isMarkdown`、`headingToSlug`/`OutlineHeadingSlugger`、emoji 短代码表）。
+  - 升级 `outline_block_model.dart` / `outline_markdown_codec.dart` / `outline_menus.dart`（新增 H5/H6、`listStart`/`listMarker` 自定义起始编号与字母列表、`quoteDepth` 嵌套引用、`=WxH` 图片尺寸、表格 `<br>` 与 `commonMark: true` 硬换行往返）。
+  - 新增 `latex_symbols.dart`（600+ 符号、字母表、命名色、环境表）与 `latex_parser.dart`（完整 KaTeX 风格 AST 解析器 + `strict` 错误诊断、宏展开、`\frac12` 单数字参数、嵌套 `\text` 校验、AMS 仅 displayMode 环境、`\newcommand`/`\renewcommand`/`\gdef` 校验）；重写 `math_box_painter.dart`（`displayMode` + `LeafRenderObjectWidget` 真实基线报告）并让 `math_text.dart` 复用 `latex_symbols.dart`。
+  - 重写 `outline_inline_editor.dart`（UTF-16 偏移守恒嵌套行内高亮 + `activeInlineMathAtCursor` + 基于 `OutlineMarkdownEngine` 的 `OutlineInlineDisplay` 真基线对齐 2D 行内公式）；升级 `outline_block_widgets.dart`（聚焦行内 `$...$` 实时 2D 预览胶囊与错误提示、块级公式诊断、折叠块失焦富渲染）、`outline_table_block.dart`（失焦/只读 `OutlineInlineDisplay` + 聚焦 `OutlineTextEditingController`）、`outline_controller_editing.dart`（扩展实时输入规则 + `isMarkdown` 智能多行粘贴与单步 Undo）。
+  - 新增测试夹具与 3 套对标测试：`commonmark_gfm_conformance_test.dart`（6/6）、`outline_upstream_parity_test.dart`（全过）、`latex_katex_conformance_test.dart`（KaTeX `expectPass 336/336`、`expectFail 153/153`、`tolerant(non-crash) 81` + 20 学术公式 × 2 模式 + 明暗主题基线 widget 测试），并扩充 `outline_test.dart`（42/42）。
+  - 已知待确认冲突：全量 `flutter test` **807/808**，唯一失败 `audit_hardening_test.dart:208` 要求标签关闭按钮宽度 `>= 40dp`，与原有未提交平板标签栏修复 `meowo_tabs_bar.dart` / `alpha24_md3_ui_test.dart:1098`（要求 `<= 34dp`）冲突，未擅自改动。
 
 - **核心存储、同步与阅读器加固**：精选 107 笔有效修复/架构提交，覆盖同步表补全（bookmarks/progress/annotations/todo_lists/settings/memo 附件与标签）、流式包导入导出、跨文档 ID 归属校验、blob 哈希校验与回滚清理、强制只读 worker 句柄、书籍搜索空白归一化与提取失败检测、EPUB 重排后固定版式恢复、Outline 跨字段查找替换与往返转义、Worker/缓存/音频/分屏/待办/便签生命周期与无障碍加固。
 - **审计 P0/P1 缺陷清零**：修复 `sync_engine.cpp` 与 `blob_store.cpp` 2 处 `SQLITE_STATIC` 悬垂引用 UAF、64 位 ARGB 同步截断、文件夹两阶段同步与可选外键校验、便签/大纲墓碑防复活冲突副本与远端删除清理、`package_io.cpp` 去重 blob 回滚误删、事务回滚 `SyncMetaState` 失同步、`document_store.cpp` 移入空图层与非 `pageOrder` 页序号派生索引刷新、`BookSessionCache` 重排失败状态重置；修复 Flutter 侧 `OutlineController` 跨页异步保存覆盖竞态、Unicode 大小写折叠查找越界、Worker 启动中止孤儿句柄清理、音频保存失败返回可放弃与滚动锚点提交、`SpatialMinimap` 延后帧释放 `ui.Picture`、目录计数刷新及 Android SAF 取消状态码。
