@@ -1,6 +1,6 @@
 # Meowo 协议与 C ABI 规范（vNext / Schema v5）
 
-> 版本：`1.0.0-alpha.27`（`kCoreVersion`）。仅记录当前代码已实现的边界契约；源码：`packages/meowo_core/native/include/meowo_core.h`、`src/core.cpp`、`src/workspace.cpp`、`src/outline_ops.cpp`、`apps/meowo/lib/core/meowo_core.dart`、`apps/meowo/lib/data/repository.dart`。
+> 版本：`1.0.0-alpha.28`（`kCoreVersion`）。仅记录当前代码已实现的边界契约；源码：`packages/meowo_core/native/include/meowo_core.h`、`src/core.cpp`、`src/workspace.cpp`、`src/outline_ops.cpp`、`apps/meowo/lib/core/meowo_core.dart`、`apps/meowo/lib/data/repository.dart`。
 
 ## 1. C ABI 导出函数
 

@@ -375,7 +375,7 @@ extension _EditorScreenReader on EditorScreenState {
                   (_readerSearchBarVisible ? 56.0 : 0.0)
             : (controller.hasTextSelection ? 158.0 : 120.0));
     final messenger = ScaffoldMessenger.of(context);
-    messenger.hideCurrentSnackBar();
+    messenger.clearSnackBars();
     return messenger.showSnackBar(
       SnackBar(
         content: Text(message),

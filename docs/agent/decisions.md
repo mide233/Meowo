@@ -1,6 +1,6 @@
 # Meowo 决策记录（ADR，仅现行有效）
 
-> 版本 `1.0.0-alpha.27`，分支 `dev-agent`。已被取代的决策不再收录；完整旧记录见 `docs/agent/archive/history/legacy-specs/alpha22-decisions.md`（过时，仅供考古）。
+> 版本 `1.0.0-alpha.28`，分支 `dev-agent`。已被取代的决策不再收录；完整旧记录见 `docs/agent/archive/history/legacy-specs/alpha22-decisions.md`（过时，仅供考古）。
 
 **A-01 单一 SQLite 工作区 + 内容寻址 `blobs/`**：结构化数据、笔迹（`MPT1`）、FTS5 与同步元数据放在单一 `workspace.sqlite`，二进制资产（PDF/EPUB/图/音/附件）按 SHA-256 存为 `blobs/<sha256[0..1]>/<sha256>` 不可变文件并在 `blobs` 表登记。原因：ACID 事务一致、全局去重、MuPDF 零拷贝直读。后果：Flutter 不直接碰 SQLite/MuPDF，所有读写经原生核心 C ABI。
 

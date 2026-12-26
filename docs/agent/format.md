@@ -1,6 +1,6 @@
 # Meowo 存储与容器格式规范（Storage vNext / Schema v5）
 
-> 版本：`1.0.0-alpha.27`（分支 `feat/outline-notebook`）。仅记录当前代码已实现的磁盘布局、Schema v5（自动无损迁移 v4）、二进制笔画与容器格式；源码：`packages/meowo_core/native/src/workspace_schema.cpp`、`outline_ops.cpp`、`blob_store.h/.cpp`、`document_store.cpp`、`package_io.cpp`、`vault_backup.cpp`、`sync_engine.cpp`。
+> 版本：`1.0.0-alpha.28`（分支 `dev-agent`）。仅记录当前代码已实现的磁盘布局、Schema v5（自动无损迁移 v4）、二进制笔画与容器格式；源码：`packages/meowo_core/native/src/workspace_schema.cpp`、`outline_ops.cpp`、`blob_store.h/.cpp`、`document_store.cpp`、`package_io.cpp`、`vault_backup.cpp`、`sync_engine.cpp`。
 
 ## 1. 磁盘布局与 SQLite 配置
 

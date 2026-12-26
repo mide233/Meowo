@@ -1,6 +1,6 @@
 # HANDOFF — 当前状态与交接
 
-最后更新：2026-12-26 · 版本 `1.0.0-alpha.27` · 分支 `fix/qa-hardening-curated`（基于 `feat/outline-notebook` `16c83ba` 精选并修复审计项及平板 118 项实测清单中的全部 30 项行动项，**未 push**）
+最后更新：2026-12-26 · 版本 `1.0.0-alpha.28` · 分支 `dev-agent`（已合入 `fix/qa-hardening-curated` 全量 Outline 大纲笔记、2 轮全栈审计加固、平板 118 项实测修复与流畅度优化，**未 push**）
 
 ## 1. 状态一览
 
@@ -8,23 +8,33 @@
 |---|---|
 | 存储 | Storage vNext：单 `workspace.sqlite`（schema v5，自动无损迁移 v4）+ `blobs/` + ZIP vault；新增 `outline_pages` 与 `outline_page_blobs` |
 | 平台 | Android arm64（主力）、Linux x64；Windows 工程就绪但未在真实 Windows 验证 |
-| 门禁 | C++ GTest **196/196**（15 suites，含与 Dart 对齐的 UTF-8 Markdown 感知 `count_outline_words`）；`flutter analyze` 无问题；Flutter **821/821**（含 CommonMark 0.31.2 **652/652**、GFM **30/30**、Outline 上游对标、KaTeX **570/570** 分类测试、平板 6 批次 QA、独立审阅及平板横竖屏单层顶栏+飞行标签回归测试）；社区 44 份 PDF/EPUB 语料库 E2E **43/43**（排除 1 份上游 MuPDF 1.26.3 / OpenJPEG 2.5.3 `ht_dec.c` HTJ2K 缺陷样本 `bug_jpx.pdf`）；`check_android_bridge.py` 通过；arm64 Release APK **33.8 MB**（`arm64-v8a` / `1.0.0-alpha.27+27` 静态校验通过，含最新重编 `libmeowo_core.so`） |
-| 设备 | Xiaomi Pad 5（`4ade5150`，`nabu`，1600×2560 @ 360dpi，获负责人明确授权用于本轮调试）已安装最新 Release APK（**33.8 MB**，冷启动 **`1511 ms`**）并实机复验：平板横竖屏（`>= 600dp`）统一恢复单层 48dp 合并顶栏（大纲/书页/无限画布/阅读器均不再叠加 96dp 双栏）、主页右栏无缝衔接且多标签飞行过渡按真实首帧测量与宽高插值消除跳变/加载闪屏、`pid=4106` `logcat` 0 异常；此前 Pixel 3 XL（`8AFY0K01A`）已实测 Outline 实时编辑与预览 |
+| 门禁 | C++ GTest **196/196**（15 suites，含与 Dart 对齐的 UTF-8 Markdown 感知 `count_outline_words`）；`flutter analyze` 无问题；Flutter **826/826**（含 CommonMark 0.31.2 **652/652**、GFM **30/30**、Outline 上游对标、KaTeX **570/570** 分类测试、平板 6 批次 QA、独立审阅、分屏与重笔画过渡性能及竖屏 Hero 卡片回归测试）；社区 44 份 PDF/EPUB 语料库 E2E **43/43**（排除 1 份上游 MuPDF 1.26.3 / OpenJPEG 2.5.3 `ht_dec.c` HTJ2K 缺陷样本 `bug_jpx.pdf`）；`check_android_bridge.py` 通过；arm64 Release APK **33.8 MB**（`arm64-v8a` / `1.0.0-alpha.28+28` 静态校验通过，含最新重编 `libmeowo_core.so`） |
+| 设备 | 本版本（`1.0.0-alpha.28+28`）尚未在真机实测验证（仅完成构建、静态校验与全量单测）；此前在 `1.0.0-alpha.27` 阶段已于 Xiaomi Pad 5（`4ade5150`，`nabu`，1600×2560 @ 360dpi）和 Pixel 3 XL（`8AFY0K01A`）完成多轮实机验证 |
 | 同步 | 仅数据层就绪（HLC、`local_seq`、墓碑、blob 状态），无传输层/UI |
 
 ## 2. 分支
 
 | 分支 | 说明 |
 |---|---|
-| `dev-agent` | 主开发线，包含 Todo/便签/无极画布/存储 vNext/性能与动效打磨 |
-| `fix/qa-hardening-curated` | 从 `qa/audit-hardening-20261224` 精选的干净加固分支（剔除 30 个二进制/文档计数刷屏提交，修复审计 P0/P1 缺陷并一次性重编 `libmeowo_core.so`） |
+| `dev-agent` | 主开发线（`1.0.0-alpha.28`），已合并 `fix/qa-hardening-curated`，包含 Outline 大纲笔记、Todo/便签/无极画布/存储 vNext 与全栈 QA/性能打磨 |
+| `fix/qa-hardening-curated` | 已合并回 `dev-agent` 的加固分支 |
 | `feat/outline-notebook` | Outline 大纲笔记本功能与 4 批次审计基线（`16c83ba`） |
 | `feat/study-and-command-palette` | 已剥离的 **记忆卡片 / 学习洞察 / 今日回响 / 知识图谱 / 闪电跳转与命令面板**；当前主线**不含**这些功能 |
 | `feat/todo-and-memo`、`feat/storage-vnext-perf`、`feat/flagship-evolution`、`feat/alpha11-reading-studio` | 已合并回主线的历史功能分支 |
 
 ## 3. 近期重要变更
 
-### fix/qa-hardening-curated（基于 `16c83ba`）
+### alpha.27 → alpha.28（合并 `fix/qa-hardening-curated` 回 `dev-agent`）
+
+- **分屏动效与交互打磨（`b0097f4` / `d71c73a` / `d68b684` / `30aae92`）**：平板分屏进入/退出改用零 FBO 的 M3 淡穿遮罩 + 水平飞行标签条，退出分屏与从分屏回主页保留真实副窗与完整顶栏布局，消除闪跳与纵移。
+- **重笔画画布清晰度、流畅度与主页进出性能优化（`7f5d6b2` / `7ea6046` / `15a27e7` / `42b5b44` / `a4b0ba7`）**：
+  - 荧光笔按连续笔画批次合并单次紧包围盒 `saveLayer(BlendMode.multiply)`、`PencilGrainCache` 预着色消除逐笔 `ColorFilter` 子通道、64 笔分块缓存与半透明图层 `O(1)` 增量绘制；重笔记仅在 `<= 1.35×` 适应缩放烘焙严格 1:1 原生 DPI 静态底图（绝不降采样模糊，放大/书页 PDF/无限画布走原生清晰矢量）；
+  - 修复锁定/隐藏图层提示缺失与重复轻触闪烁，覆盖选择/套索/跨层擦除路径，`_showSnack` 改用 `clearSnackBars()` 防通知排队积压；
+  - 便签页改用 `ListView.builder(reverse: true)` 懒构建底部视口 + 启动后静默预热 + 非可选纯文本直出快速路径，消除冷启动进便签页冻结；
+  - 主页 ↔ 重笔画笔记过渡移除首帧离屏矢量重绘、首开经 DB Worker 异步 `getPageAsync`、2 条目单所有权 LRU 复用 1:1 静态底图、遮罩期零延迟烘焙、侧栏缩略图延后 `320ms` 编码、过渡期暂停资料库封面光栅化与延迟目录刷新。
+- **资料库竖屏打磨与大纲字数精准统计（`f479416`）**：放宽卡片入场动效上限至 `24`（`320ms` 窗口）覆盖平板竖屏全屏卡片；平板竖屏网格（`>= 600dp`、按最近更新/打开排序）同步展示 Hero Spotlight（手机竖屏与列表视图不展示）；C++/Dart 双端对齐小数/千分位/版本号（如 `9.99`）、行内格式、URL/自动链接、全角字母数字与列表前缀剥离，大纲页头同时展示词数与字符数（`{words} 词 · {chars} 字符 · 约 {minutes} 分钟`）。
+
+### fix/qa-hardening-curated（早期批次，基于 `16c83ba`）
 
 - **Xiaomi Pad 5 118 项平板 QA 清单 — 30 项行动项全量修复（6 批次：`3645758` / `2217518` / `c890765` / `f308741` / `a0ed722` / `ec74326` / `b589ec8`）**：
   - **Batch 1（P0 画布墨水 + 大纲空/分割线焦点，`3645758`）**：精简笔刷选择器为 4 款差异化笔刷（圆珠笔/钢笔/铅笔/虚线笔）+ 遮盖胶带；重构各向同性 2D One-Euro 平滑器、零延迟 `liveTip`、12,000 条 LRU `_StrokeGeometryCache`、128 笔 `_StrokeChunkCache` 及 `O(1)` 增量笔画热路径（10,000 笔渲染 `< 150ms`）；修复 `***`/`---`/`[TOC]` 等 void 块后的焦点恢复（`focusRequestSeq`）、始终保证尾部可编辑段落、安全退格删除/合并与底部点击编辑区扩展。

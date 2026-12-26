@@ -1,6 +1,6 @@
 # Meowo 测试与验证门禁
 
-> 适用版本：`1.0.0-alpha.27`（分支 `dev-agent`）。旧版 Alpha.11–22 的测试/基准/真机记录已归档于 `docs/agent/archive/history/`（`legacy-specs/alpha22-testing.md`、`reports/`），**已过时，不得当作当前结果**。
+> 适用版本：`1.0.0-alpha.28`（分支 `dev-agent`）。旧版 Alpha.11–22 的测试/基准/真机记录已归档于 `docs/agent/archive/history/`（`legacy-specs/alpha22-testing.md`、`reports/`），**已过时，不得当作当前结果**。
 
 ## 1. 门禁脚本（`scripts/`）
 
@@ -19,16 +19,15 @@
 | `setup_tablet_avd.sh` | 安装 x86_64 API 35 镜像并创建 2560×1600 平板 AVD `meowo_tablet_api35`（仅 devcontainer 辅助，非必须）。 |
 | `check_android_bridge.py` | 纯静态断言 Android 桥（`MainActivity.kt`、Manifest、Gradle、SAF/临时目录清理等）与脚本约定；不运行 Android。 |
 
-## 2. 当前可担保的结果（alpha.27 / `fix/qa-hardening-curated`）
+## 2. 当前可担保的结果（alpha.28 / `dev-agent`）
 
 - `python3 scripts/check_android_bridge.py`：通过。
-- C++ GTest：**196/196**（构建目录 `packages/meowo_core/native/build`，二进制 `meowo_core_tests`，15 suites；含 Round-2 新增 `Round2FtsMapOutlineTrashPublishReadOnlyAndMemoCurrencyTag` 与 `Round2BookNotePageFullScanSearchAndEpubReflowRgba`；`meowo_core.map` 已补齐导出 `meowo_render_epub_reflow_rgba`）。
+- C++ GTest：**196/196**（构建目录 `packages/meowo_core/native/build`，二进制 `meowo_core_tests`，15 suites；含小数/列表前缀/行内格式/URL 对齐的 `count_outline_words`、Round-2 回归测试与 `meowo_core.map` 完整导出）。
 - `flutter analyze`：无问题。
-- Flutter：**821/821**（`flutter test -j 2 --timeout=60s` 全量实测，含 `commonmark_gfm_conformance_test.dart` **652/652 CommonMark 0.31.2** + **30/30 GFM Extensions** + 682 编解码冒烟、`outline_upstream_parity_test.dart` 全过、`latex_katex_conformance_test.dart` **KaTeX expectPass 336/336、expectFail 153/153、tolerant(non-crash) 81** + 20 学术公式 × 2 模式 + 基线对齐渲染、`outline_test.dart`、平板 6 批次修复、独立审阅及平板横竖屏单层顶栏+多标签飞行回归测试）。
-- 社区 PDF / EPUB 语料库 E2E（44 份样本，真实 Dart FFI 驱动本地 `libmeowo_core.so`）：**43/43** 通过（16 份 `mozilla/pdf.js` + 600 页压测 PDF 导入 87 ms + 加密 PDF 正常拒绝 + 3 份畸形 PDF 拒绝；20 份 IDPF `epub3-samples` 含日文竖排/阿拉伯 RTL/MathML/FXL/SVG/混淆字体 + CJK EPUB2 均通过 `renderEpubReflowRgba` 1.5x 与 `bakeEpubToPdf` + 3 份畸形 EPUB 拒绝；批量后 `getWorkspaceHealthAsync` 返回 `ok=true`、`orphanDocumentFiles=0`）。已知上游限制：1 份 `bug_jpx.pdf`（OpenJPEG 2.5.4 生成的 HTJ2K）触发 MuPDF 1.26.3 内置 OpenJPEG 2.5.3 `ht_dec.c` 堆错误。
-- arm64 release APK：**33.8 MB**（`scripts/build_android_apk.sh` 静态校验通过 `arm64-v8a` / `1.0.0-alpha.27+27`，Gradle daemon 已通过 `./gradlew --stop` 停止，预算 `< 50 MB`）。
-- Xiaomi Pad 5（`4ade5150`，`nabu`，1600×2560 @ 360dpi，获负责人明确授权用于本轮调试）：已安装最新 Release APK（**33.8 MB**，`Success`），冷启动 **`1511 ms`**（`WaitTime: 1518`，`Status: ok`）；已实机截屏复验单层 48dp 合并顶栏（大纲、书页笔记 2 标签、主页右栏标签栏、无 96dp 双栏叠加、胶带浮标零遮挡），`app.meowo` (`PID=4106`) `logcat` 零 Flutter/Dart/原生异常。
-- Pixel 3 XL（`8AFY0K01A`，Android 15）：此前已实测 Outline 实时编辑与预览（冷启动 `721 ms`，`## ` 标题、行内 `$e^{i\pi}+1=0$` 实时 2D 预览胶囊、嵌套行内格式与明/暗主题行内公式基线对齐，`logcat` 0 异常）及 Round-2 冒烟。
+- Flutter：**826/826**（`flutter test -j 2 --timeout=60s` 全量实测，含 `commonmark_gfm_conformance_test.dart` **652/652 CommonMark 0.31.2** + **30/30 GFM Extensions** + 682 编解码冒烟、`outline_upstream_parity_test.dart` 全过、`latex_katex_conformance_test.dart` **KaTeX expectPass 336/336、expectFail 153/153、tolerant(non-crash) 81** + 20 学术公式 × 2 模式 + 基线对齐渲染、`outline_test.dart`、`home_portrait_chrome_test.dart`、`ink_ribbon_test.dart`、`alpha24_md3_ui_test.dart` 等全套回归测试）。
+- 社区 PDF / EPUB 语料库 E2E（44 份样本，此前于 alpha.27 同核心代码实测）：**43/43** 通过（已知上游限制：1 份 `bug_jpx.pdf` 触发 MuPDF 1.26.3 内置 OpenJPEG 2.5.3 `ht_dec.c` 堆错误）。
+- arm64 release APK：**33.8 MB**（`scripts/build_android_apk.sh` 静态校验通过 `arm64-v8a` / `1.0.0-alpha.28+28`，含最新重编 `libmeowo_core.so`，Gradle daemon 已通过 `./gradlew --stop` 停止，预算 `< 50 MB`）。
+- 真机验收状态：`1.0.0-alpha.28+28` 尚未在真机实机安装运行（此前 `1.0.0-alpha.27` 阶段已在 Xiaomi Pad 5 `4ade5150` 与 Pixel 3 XL `8AFY0K01A` 上完成多轮人工/调试验证）。
 
 以上数字是本分支最新实测确认结果。每次变更后请重跑并更新此节，不得沿用旧数字。
 
@@ -42,7 +41,7 @@
 ## 4. 原生库与版本（易漏）
 
 - `apps/meowo/android/app/src/main/jniLibs/arm64-v8a/libmeowo_core.so` 是**提交进仓库的预编译产物**。修改任何原生代码后必须 `scripts/build_android_core.sh` 重编并一并提交，否则 APK 仍带旧核心。
-- 版本字符串两处必须同时改：`packages/meowo_core/native/src/common/util.h` 的 `kCoreVersion`（当前 `1.0.0-alpha.27`）与 `apps/meowo/pubspec.yaml` 的 `version`（当前 `1.0.0-alpha.27+27`）。改后重编 Android 核心。
+- 版本字符串两处必须同时改：`packages/meowo_core/native/src/common/util.h` 的 `kCoreVersion`（当前 `1.0.0-alpha.28`）与 `apps/meowo/pubspec.yaml` 的 `version`（当前 `1.0.0-alpha.28+28`）。改后重编 Android 核心。
 
 ## 5. 本地化（l10n）
 
@@ -52,7 +51,7 @@
 
 - 自动化/调试设备只有 **Pixel 3 XL（Android 15，arm64）**，debug 构建。
 - 负责人的其他手机/平板仅**人工查看**，只允许 `adb install -r` 与启动，Agent **绝不**对其发送自动点击或改动用户数据。
-- 只声称有证据的验证：无真机运行记录就只说“构建 + 静态校验 + 单测通过”；模拟器（x86_64 AVD）结果不等于真机。本文档不声称任何 alpha.27 真机功能已验证；其它品牌/OEM/Android 版本均未验证。
+- 只声称有证据的验证：无真机运行记录就只说“构建 + 静态校验 + 单测通过”；模拟器（x86_64 AVD）结果不等于真机。本文档不声称任何 alpha.28 真机功能已验证；其它品牌/OEM/Android 版本均未验证。
 - 不 push、不发布，除非负责人明确要求。
 
 ## 7. 测试文件地图
@@ -77,7 +76,7 @@
 
 ## 8. 已知缺口（如实）
 
-- 无 alpha.27 真机/模拟器功能验收证据记录；Android `MainActivity` 清理逻辑等仅静态断言 + Dart 测试。
+- 无 alpha.28 真机/模拟器功能验收证据记录；Android `MainActivity` 清理逻辑等仅静态断言 + Dart 测试。
 - `test_all.sh` 不带 `-j 2`；`bench.sh`/`stress_large_pdf.sh` 结果未随本次文档重跑。
 - Windows 构建、平板 AVD 脚本未在当前环境验证。
 - Linux 无完整人工交互验收；APK 为 debug/内部签名，发布签名密钥不在仓库。

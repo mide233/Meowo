@@ -2,7 +2,7 @@
 
 本地优先的笔记 / PDF·EPUB 阅读器 / 待办 / 便签应用。Flutter UI + C++23 核心（SQLite + MuPDF），无强制云依赖。
 
-- **当前版本**：`1.0.0-alpha.27`（`apps/meowo/pubspec.yaml` 与核心 `kCoreVersion` 同步），分支 `dev-agent`
+- **当前版本**：`1.0.0-alpha.28`（`apps/meowo/pubspec.yaml` 与核心 `kCoreVersion` 同步），分支 `dev-agent`
 - **平台**：Android（`arm64-v8a`，主力）、Linux x64；Windows 工程与脚本已就绪但**未在真实 Windows 主机验证**
 - **存储**：Storage vNext —— 单个 `workspace.sqlite`（schema **v4**）+ 内容寻址 `blobs/` + ZIP 容器 `.meowo-vault` 备份；v4 为干净起点，**不兼容旧版（v1–v3）资料库**，旧库打开失败时启动错误页提供「导出数据 / 清空数据并重试」
 - **体积预算**：arm64 Release APK `< 50 MB`（当前 32.5 MB）

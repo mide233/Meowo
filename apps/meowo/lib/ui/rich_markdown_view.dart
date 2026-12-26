@@ -191,16 +191,15 @@ class MeowoRichMarkdownView extends StatelessWidget {
     final hasInteractiveTasks =
         onMarkdownChanged != null && _kInteractiveTaskRe.hasMatch(data);
 
-    // Zero-overhead fast path for plain text without any Markdown syntax,
-    // math, wiki-links, or interactive tasks (skips flutter_markdown AST).
+    // Zero-overhead fast path for non-selectable plain text (e.g. Memo
+    // timeline bubbles) without any Markdown syntax, math, wiki-links, or
+    // interactive tasks (skips flutter_markdown AST completely).
     if (!hasMath && !hasWikiLinks && !hasInteractiveTasks) {
-      if (!_mayContainMarkdown(data)) {
+      if (!selectable && !_mayContainMarkdown(data)) {
         final trimmed = data.trim();
         if (trimmed.isEmpty) return const SizedBox.shrink();
         final pStyle = effectiveSheet.p ?? theme.textTheme.bodyMedium;
-        return selectable
-            ? SelectableText(trimmed, style: pStyle)
-            : Text(trimmed, style: pStyle);
+        return Text(trimmed, style: pStyle);
       }
       return MarkdownBody(
         data: data,

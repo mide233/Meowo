@@ -1,5 +1,13 @@
 part of 'workspace_controller.dart';
 
+bool _isRealFlutterBinding() {
+  try {
+    return WidgetsBinding.instance is WidgetsFlutterBinding;
+  } catch (_) {
+    return false;
+  }
+}
+
 extension _WorkspaceControllerStudy on WorkspaceController {
   Future<void> _createDocumentImpl({
     required String title,
@@ -756,7 +764,7 @@ extension _WorkspaceControllerStudy on WorkspaceController {
     _syncReadingPositions(syncIds);
     _notifyShell();
     _flushDeferredCatalogNotify();
-    if (WidgetsBinding.instance is WidgetsFlutterBinding) {
+    if (_isRealFlutterBinding()) {
       unawaited(
         Future<void>.delayed(const Duration(milliseconds: 260), () async {
           if (_disposed || activeTab != null) return;
@@ -832,7 +840,7 @@ extension _WorkspaceControllerStudy on WorkspaceController {
     if (activeTab == null) {
       _flushDeferredCatalogNotify();
     }
-    if (activeTab == null && WidgetsBinding.instance is WidgetsFlutterBinding) {
+    if (activeTab == null && _isRealFlutterBinding()) {
       unawaited(
         Future<void>.delayed(const Duration(milliseconds: 260), () async {
           if (_disposed || activeTab != null) return;
