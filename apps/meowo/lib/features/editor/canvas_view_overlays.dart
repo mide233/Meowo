@@ -142,7 +142,7 @@ extension _CanvasViewOverlays on CanvasViewState {
         );
         if (!_isInfinite &&
             _zoom <= 1.35 &&
-            _staticKey != null &&
+            _staticLatestKey != null &&
             !_zoomAnimController.isAnimating &&
             !_panning &&
             !_viewGesture) {
@@ -153,7 +153,7 @@ extension _CanvasViewOverlays on CanvasViewState {
           if (hasComplexStaticContent) {
             _maybeBakeStaticBacking(
               picture,
-              _staticKey!,
+              _staticLatestKey!,
               page,
               _lastScale,
               MediaQuery.devicePixelRatioOf(context),
@@ -193,16 +193,17 @@ extension _CanvasViewOverlays on CanvasViewState {
                 : controller.paperTone.isDark;
         ui.Image? usableBacking;
         List<StrokeElement> backingDeltaStrokes = const [];
+        final latestKey = _staticLatestKey ?? _staticKey;
         if (!_isInfinite &&
             _zoom <= 1.35 &&
             _staticBackingImage != null &&
-            _staticKey != null) {
-          if (_staticBackingImageKey == _staticKey) {
+            latestKey != null) {
+          if (_staticBackingImageKey == latestKey) {
             usableBacking = _staticBackingImage;
           } else {
             final delta = _appendedTopStrokes(
               prevKey: _staticBackingImageKey,
-              nextKey: _staticKey!,
+              nextKey: latestKey,
               prevScale: _staticBackingScale,
               nextScale: _staticBackingScale,
             );
@@ -212,9 +213,8 @@ extension _CanvasViewOverlays on CanvasViewState {
             }
           }
         }
-        final activeDeltaStrokes = _isInfinite
-            ? _infiniteDeltaStrokes
-            : backingDeltaStrokes;
+        final activeDeltaStrokes =
+            usableBacking != null ? backingDeltaStrokes : _staticDeltaStrokes;
         final revealedTapeSnapshot = activeDeltaStrokes.isEmpty
             ? const <String>{}
             : Set<String>.of(controller.revealedTapeIds);
@@ -676,26 +676,32 @@ extension _CanvasViewOverlays on CanvasViewState {
       pagedCullRect: pagedCullWorld,
     );
     if (_staticPicture != null && _staticKey == key) {
-      _infiniteDeltaStrokes = const [];
+      _staticLatestKey = key;
+      _staticDeltaStrokes = const [];
       return _staticPicture!;
     }
-    // O(1) incremental handwriting hot path on Infinite Canvas: when only
-    // 1..24 strokes were appended to the topmost visible layer and the cull
-    // window did not move, keep the recorded base ui.Picture intact and draw
-    // only the delta strokes on top instead of re-recording O(N) strokes.
-    if (_isInfinite && _staticPicture != null && _staticKey != null) {
+    // O(1) incremental handwriting hot path for BOTH Paged Notes and Infinite
+    // Canvas on dense pages (>=32 elements, or Infinite Canvas): when only
+    // 1..48 strokes were appended to the topmost visible layer and cull/zoom
+    // state did not change, keep the recorded base ui.Picture intact and draw
+    // only the delta strokes on top instead of re-recording O(N) strokes
+    // synchronously on pen-up.
+    if ((_isInfinite || _cachedElementCount >= 32) &&
+        _staticPicture != null &&
+        _staticKey != null) {
       final delta = _appendedTopStrokes(
         prevKey: _staticKey,
         nextKey: key,
         prevScale: 1.0,
         nextScale: 1.0,
       );
-      if (delta != null && delta.isNotEmpty && delta.length <= 24) {
-        _infiniteDeltaStrokes = delta;
+      if (delta != null && delta.isNotEmpty && delta.length <= 48) {
+        _staticLatestKey = key;
+        _staticDeltaStrokes = delta;
         return _staticPicture!;
       }
     }
-    _infiniteDeltaStrokes = const [];
+    _staticDeltaStrokes = const [];
     _retireStaticPicture(_staticPicture);
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
@@ -759,6 +765,7 @@ extension _CanvasViewOverlays on CanvasViewState {
         ) !=
         null;
     _staticKey = key;
+    _staticLatestKey = key;
     _staticRecordCount++;
     if (!canIncrement) {
       _clearStaticBacking();

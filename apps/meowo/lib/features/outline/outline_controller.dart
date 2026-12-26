@@ -279,6 +279,8 @@ class OutlineController extends ChangeNotifier {
   // Active editing / focus state
   String? _focusedBlockId;
   String? get focusedBlockId => _focusedBlockId;
+  int _focusRequestSeq = 0;
+  int get focusRequestSeq => _focusRequestSeq;
   int _pendingFocusOffset = -1;
   int consumePendingFocusOffset() {
     final v = _pendingFocusOffset;

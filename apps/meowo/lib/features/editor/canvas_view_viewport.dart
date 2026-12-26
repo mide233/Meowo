@@ -3,6 +3,73 @@ part of 'canvas_view.dart';
 extension _CanvasViewViewport on CanvasViewState {
   void _syncCachedPageMetrics(PageModel page) {
     if (identical(_cachedMetaPage, page)) return;
+    final prevPage = _cachedMetaPage;
+    if (prevPage != null &&
+        prevPage.id == page.id &&
+        prevPage.layers.length == page.layers.length) {
+      int? changedLayer;
+      var incremental = true;
+      for (var i = 0; i < prevPage.layers.length; i++) {
+        final a = prevPage.layers[i];
+        final b = page.layers[i];
+        if (identical(a, b)) continue;
+        if (changedLayer != null ||
+            a.id != b.id ||
+            a.visible != b.visible ||
+            !b.visible ||
+            b.elements.length <= a.elements.length ||
+            b.elements.length - a.elements.length > 64) {
+          incremental = false;
+          break;
+        }
+        changedLayer = i;
+      }
+      if (incremental && changedLayer != null) {
+        final oldElems = prevPage.layers[changedLayer].elements;
+        final newElems = page.layers[changedLayer].elements;
+        for (var i = 0; i < oldElems.length; i++) {
+          if (!identical(oldElems[i], newElems[i])) {
+            incremental = false;
+            break;
+          }
+        }
+        if (incremental) {
+          _cachedMetaPage = page;
+          _cachedElementCount += newElems.length - oldElems.length;
+          if (_isInfinite) {
+            var minX = _cachedEffectiveInfiniteBounds.left;
+            var minY = _cachedEffectiveInfiniteBounds.top;
+            var changed = false;
+            for (var i = oldElems.length; i < newElems.length; i++) {
+              final b = visualElementBounds(newElems[i]);
+              if (b.left.isFinite && b.left < -48.0) {
+                final cand = math.max(-100000.0, b.left - 48.0);
+                if (cand < minX) {
+                  minX = cand;
+                  changed = true;
+                }
+              }
+              if (b.top.isFinite && b.top < -48.0) {
+                final cand = math.max(-100000.0, b.top - 48.0);
+                if (cand < minY) {
+                  minY = cand;
+                  changed = true;
+                }
+              }
+            }
+            if (changed) {
+              _cachedEffectiveInfiniteBounds = Rect.fromLTRB(
+                minX,
+                minY,
+                kInfiniteCanvasBounds.right,
+                kInfiniteCanvasBounds.bottom,
+              );
+            }
+          }
+          return;
+        }
+      }
+    }
     _cachedMetaPage = page;
     var count = 0;
     var minX = 0.0;
@@ -280,6 +347,7 @@ extension _CanvasViewViewport on CanvasViewState {
     _toolKind = null;
     _points.clear();
     _pressures.clear();
+    _liveRawTip = null;
     _lasso.clear();
     _clearShapeGesture();
     _resetTextSelectionGesture();
@@ -289,7 +357,8 @@ extension _CanvasViewViewport on CanvasViewState {
     _retireStaticPicture(_staticPicture);
     _staticPicture = null;
     _staticKey = null;
-    _infiniteDeltaStrokes = const [];
+    _staticLatestKey = null;
+    _staticDeltaStrokes = const [];
     _cachedMetaPage = null;
     _clearStaticBacking();
   }
@@ -395,7 +464,7 @@ extension _CanvasViewViewport on CanvasViewState {
       _staticBakeTimer = null;
       if (!mounted ||
           generation != _staticBakeGeneration ||
-          _staticKey != key ||
+          (_staticLatestKey ?? _staticKey) != key ||
           _staticPicture == null) {
         if (generation == _staticBakeGeneration) {
           _staticBakePending = false;
@@ -442,6 +511,25 @@ extension _CanvasViewViewport on CanvasViewState {
         canvas.translate(margins.left * bakeScale, margins.top * bakeScale);
         canvas.scale(bakeScale, bakeScale);
         canvas.drawPicture(_staticPicture!);
+        if (_staticDeltaStrokes.isNotEmpty) {
+          final isBookSource = controller.meta.isBook && !page.isNotePage;
+          final isDarkSurface = isBookSource
+              ? controller.readingTheme.isDark
+              : controller.paperTone.isDark;
+          final revealedTapeIds = controller.revealedTapeIds;
+          for (final stroke in _staticDeltaStrokes) {
+            paintStroke(
+              canvas,
+              stroke,
+              1.0,
+              controller.meta.brushes,
+              darkSurface: isDarkSurface,
+              tapeRevealed:
+                  stroke.brush == BrushKind.tape &&
+                  revealedTapeIds.contains(stroke.id),
+            );
+          }
+        }
       }
       final scaledPicture = recorder.endRecording();
 
@@ -456,7 +544,7 @@ extension _CanvasViewViewport on CanvasViewState {
         }
         if (!mounted ||
             generation != _staticBakeGeneration ||
-            _staticKey != key) {
+            (_staticLatestKey ?? _staticKey) != key) {
           baked?.dispose();
           return;
         }
@@ -804,6 +892,10 @@ extension _CanvasViewViewport on CanvasViewState {
     _liveInk.pressures = (_shaping || _snappedShapePoints != null)
         ? List<double>.filled(activePoints.length, 1.0)
         : _pressures;
+    _liveInk.liveTip =
+        (_drawing && !_shaping && _snappedShapePoints == null)
+            ? _liveRawTip
+            : null;
     _liveInk.color = _drawingColor;
     _liveInk.width = _drawingWidth;
     _liveInk.highlighter = _shaping ? false : _drawingHighlighter;

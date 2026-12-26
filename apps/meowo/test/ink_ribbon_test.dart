@@ -1,12 +1,18 @@
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meowo/core/meowo_core.dart';
 import 'package:meowo/core/models.dart';
 import 'package:meowo/data/repository.dart';
+import 'package:meowo/features/editor/editor_bars.dart';
 import 'package:meowo/features/editor/editor_controller.dart';
 import 'package:meowo/features/editor/ink_ribbon.dart';
 import 'package:meowo/features/editor/ink_smoother.dart';
+import 'package:meowo/features/editor/page_painter.dart';
+import 'package:meowo/l10n/generated/app_localizations.dart';
 
 void main() {
   test('buildVariableWidthRibbonPath produces valid closed ribbons for all brush kinds', () {
@@ -147,5 +153,164 @@ void main() {
         .toList();
     expect(strokes.length, 2);
     expect(strokes.map((s) => s.brush), containsAll([BrushKind.marker, BrushKind.pencil]));
+  });
+
+  test('CANVAS-01: isotropic InkSmoother preserves circular arcs without squaring', () {
+    const center = Offset(200, 200);
+    const radius = 80.0;
+    const totalSamples = 180; // 1.5s at 120Hz
+    for (final smoothing in [0.25, 0.8]) {
+      final smoother = InkSmoother(smoothing: smoothing);
+      final radii = <double>[];
+      for (var i = 0; i < totalSamples; i++) {
+        final angle = (i / totalSamples) * math.pi * 4.0;
+        final raw = Offset(
+          center.dx + math.cos(angle) * radius,
+          center.dy + math.sin(angle) * radius,
+        );
+        final out = smoother.sample(
+          raw,
+          0.7,
+          Duration(microseconds: i * 8333),
+        );
+        if (i >= 45) {
+          radii.add((out.point - center).distance);
+        }
+      }
+      final minR = radii.reduce(math.min);
+      final maxR = radii.reduce(math.max);
+      final avgR = radii.reduce((a, b) => a + b) / radii.length;
+      final variance = (maxR - minR) / avgR;
+      expect(
+        variance,
+        lessThan(0.06),
+        reason: 'smoothing=$smoothing produced variance=$variance (min=$minR, max=$maxR)',
+      );
+    }
+  });
+
+  testWidgets('CANVAS-01: quick brush sheet shows curated 4 pens + tape and hides legacy nibs', (tester) async {
+    final dir = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('meowo_brush_sheet_'),
+    ))!;
+    late MeowoRepository repo;
+    late EditorController editor;
+    await tester.runAsync(() async {
+      final core = await MeowoCore.open(dir.path);
+      repo = MeowoRepository(core: core, libraryRoot: dir.path);
+      final created = repo.createDocument(title: 'Sheet', kind: DocumentKind.paged);
+      final opened = repo.openDocument(created.document.id);
+      editor = EditorController(repository: repo, opened: opened, readOnly: false);
+      await editor.initialize();
+    });
+    addTearDown(() async {
+      await tester.runAsync(() async {
+        editor.dispose();
+        repo.dispose();
+        if (dir.existsSync()) {
+          await dir.delete(recursive: true);
+        }
+      });
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () => showQuickBrushSheet(context, editor),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+
+    for (final kind in kSelectablePenBrushes) {
+      expect(find.byKey(ValueKey('quick-brush-${kind.name}')), findsOneWidget);
+    }
+    expect(find.byKey(const ValueKey('quick-brush-brush')), findsNothing);
+    expect(find.byKey(const ValueKey('quick-brush-marker')), findsNothing);
+  });
+
+  test('CANVAS-01: 10,000-stroke page renders fast via compiled geometry and chunk picture caches', () {
+    final strokes = <CanvasElement>[
+      for (var i = 0; i < 10000; i++)
+        StrokeElement(
+          id: 's-$i',
+          color: const Color(0xFF2B2A27),
+          width: 2.2,
+          opacity: 1.0,
+          highlighter: false,
+          brush: i.isEven ? BrushKind.ballpoint : BrushKind.fountain,
+          points: [
+            StrokePoint(Offset((i % 100) * 12.0, (i ~/ 100) * 12.0), 0.5),
+            StrokePoint(Offset((i % 100) * 12.0 + 5.0, (i ~/ 100) * 12.0 + 3.0), 0.7),
+            StrokePoint(Offset((i % 100) * 12.0 + 10.0, (i ~/ 100) * 12.0 + 1.0), 0.6),
+          ],
+        ),
+    ];
+    final page = PageModel(
+      id: 'p-10k',
+      index: 0,
+      width: 1400,
+      height: 1400,
+      background: PageBackground.blank,
+      isNotePage: true,
+      sourceAssetId: null,
+      sourceIndex: null,
+      layers: [
+        PageLayer(
+          id: 'l-0',
+          index: 0,
+          name: 'Ink',
+          visible: true,
+          locked: false,
+          opacity: 1.0,
+          elements: strokes,
+        ),
+      ],
+    );
+    final meta = DocumentMeta(
+      id: 'd-10k',
+      title: '10k',
+      kind: DocumentKind.paged,
+      createdAt: 0,
+      updatedAt: 0,
+      paper: PaperSpec.forRequest(),
+      brushes: BrushSettings.defaults(),
+      book: null,
+    );
+
+    // Cold pass builds chunks & geometry cache.
+    final rec1 = ui.PictureRecorder();
+    paintPageLayers(
+      Canvas(rec1),
+      document: meta,
+      page: page,
+      images: const {},
+      paintStrokes: true,
+    );
+    rec1.endRecording().dispose();
+
+    // Warm pass replays cached 128-stroke chunks with viewport culling.
+    final sw = Stopwatch()..start();
+    final rec2 = ui.PictureRecorder();
+    paintPageLayers(
+      Canvas(rec2),
+      document: meta,
+      page: page,
+      images: const {},
+      paintStrokes: true,
+      visibleWorld: const Rect.fromLTWH(0, 0, 600, 600),
+    );
+    rec2.endRecording().dispose();
+    sw.stop();
+
+    expect(sw.elapsedMilliseconds, lessThan(150));
   });
 }

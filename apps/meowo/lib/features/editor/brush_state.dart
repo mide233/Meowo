@@ -13,7 +13,7 @@ import 'canvas_ruler.dart';
 /// instead of rebuilding on unrelated `EditorController` page/search/save updates.
 class BrushState extends ChangeNotifier {
   BrushKind _penBrush = BrushKind.ballpoint;
-  double _inkSmoothing = 0.35;
+  double _inkSmoothing = 0.25;
   bool _scribbleToErase = true;
   bool _smartStraightHighlighter = true;
   bool _multiFingerGestures = true;

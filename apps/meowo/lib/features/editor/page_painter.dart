@@ -1,8 +1,10 @@
+import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../../core/models.dart';
 import '../../ui/theme.dart';
@@ -714,22 +716,22 @@ void _paintStrokeData(
   if (!highlighter && !isDashed && !isRibbonBrush) {
     for (var i = 0; i < count; i++) {
       final p = curvedPressureAt(i).clamp(0.05, 1.0).toDouble();
-      final w = width * (0.45 + p * 0.85);
+      final w = width * (0.90 + p * 0.16);
       if (w < minWidth) minWidth = w;
       if (w > maxWidth) maxWidth = w;
-      if (maxWidth - minWidth > 0.2) break;
+      if (maxWidth - minWidth > 0.35) break;
     }
   }
   final uniform =
       highlighter ||
       isDashed ||
-      (!isRibbonBrush && (maxWidth - minWidth <= 0.2));
+      (!isRibbonBrush && (maxWidth - minWidth <= 0.35));
 
   if (uniform) {
     final p0 = curvedPressureAt(0).clamp(0.05, 1.0).toDouble();
     final strokeWidth = (highlighter || isDashed)
         ? width * (0.45 + p0 * 0.85)
-        : (minWidth + maxWidth) * 0.5;
+        : width;
     final basePath = _smoothStrokePath(count, pointAt);
     final path = isDashed ? _dashPath(basePath, strokeWidth) : basePath;
     final paint = Paint()
@@ -767,12 +769,12 @@ void _paintStrokeData(
       paint
         ..shader = grain
         ..colorFilter = ColorFilter.mode(
-          displayColor.withValues(alpha: (effectiveAlpha * 0.88).clamp(0.0, 1.0)),
+          displayColor.withValues(alpha: (effectiveAlpha * 0.78).clamp(0.0, 1.0)),
           BlendMode.srcIn,
         );
     } else {
       paint.color = displayColor.withValues(
-        alpha: (effectiveAlpha * 0.78).clamp(0.0, 1.0),
+        alpha: (effectiveAlpha * 0.74).clamp(0.0, 1.0),
       );
     }
   }
@@ -834,6 +836,7 @@ abstract class LiveInkState extends ChangeNotifier {
   final IncrementalLiveStroke liveStroke = IncrementalLiveStroke();
   List<Offset> points = const [];
   List<double> pressures = const [];
+  Offset? liveTip;
   Color color;
   double width = 2.5;
   bool highlighter = false;
@@ -852,6 +855,7 @@ abstract class LiveInkState extends ChangeNotifier {
       canvas,
       points: points,
       pressures: pressures,
+      liveTip: liveTip,
       color: color,
       width: width,
       highlighter: highlighter,
@@ -1045,11 +1049,11 @@ class IncrementalLiveStroke {
       for (var i = _syncedCount; i < count; i++) {
         final p = _curvedPressureAt(pressures, i).clamp(0.05, 1.0).toDouble();
         if (i == 0) _firstCurvedPressure = p;
-        final w = width * (0.45 + p * 0.85);
+        final w = width * (0.90 + p * 0.16);
         if (w < _minWidth) _minWidth = w;
         if (w > _maxWidth) _maxWidth = w;
       }
-      if (_maxWidth - _minWidth > 0.2) {
+      if (_maxWidth - _minWidth > 0.35) {
         final rb = IncrementalRibbonBuilder(baseWidth: width, brush: brush);
         for (var i = 0; i < count; i++) {
           rb.addPoint(points[i], _curvedPressureAt(pressures, i));
@@ -1122,6 +1126,7 @@ class IncrementalLiveStroke {
     Canvas canvas, {
     required List<Offset> points,
     required List<double> pressures,
+    Offset? liveTip,
     required Color color,
     required double width,
     required bool highlighter,
@@ -1208,21 +1213,41 @@ class IncrementalLiveStroke {
             ..shader = grain
             ..colorFilter = ColorFilter.mode(
               displayColor.withValues(
-                alpha: (effectiveAlpha * 0.88).clamp(0.0, 1.0),
+                alpha: (effectiveAlpha * 0.78).clamp(0.0, 1.0),
               ),
               BlendMode.srcIn,
             );
         } else {
           paint.color = displayColor.withValues(
-            alpha: (effectiveAlpha * 0.78).clamp(0.0, 1.0),
+            alpha: (effectiveAlpha * 0.74).clamp(0.0, 1.0),
           );
         }
       }
       ribbon.paint(canvas, paint);
+      if (liveTip != null && (liveTip - points.last).distanceSquared > 0.25) {
+        final tipWidth = math.max(
+          0.6,
+          width * (0.45 + _curvedPressureAt(pressures, count - 1) * 0.65),
+        );
+        canvas.drawLine(
+          points.last,
+          liveTip,
+          Paint()
+            ..color = paint.color
+            ..shader = paint.shader
+            ..colorFilter = paint.colorFilter
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = tipWidth
+            ..strokeCap = StrokeCap.round,
+        );
+      }
       return;
     }
 
-    final last = points.last;
+    final last = (liveTip != null &&
+            (liveTip - points.last).distanceSquared > 0.25)
+        ? liveTip
+        : points.last;
 
     // 2. Study Tape (`BrushKind.tape`).
     if (isTape) {
@@ -1294,7 +1319,7 @@ class IncrementalLiveStroke {
     // 4. Uniform smooth stroke (`ballpoint` uniform or `highlighter`).
     final strokeWidth = highlighter
         ? width * (0.45 + _firstCurvedPressure * 0.85)
-        : (_minWidth + _maxWidth) * 0.5;
+        : width;
     final paint = Paint()
       ..color = displayColor.withValues(alpha: effectiveAlpha)
       ..style = PaintingStyle.stroke
@@ -1314,6 +1339,250 @@ class IncrementalLiveStroke {
       canvas.drawPath(drawPath, paint);
     }
   }
+}
+
+class _CompiledStrokeGeometry {
+  _CompiledStrokeGeometry({
+    required this.strokeRef,
+    required this.curveRef,
+    required this.path,
+    required this.filled,
+    required this.strokeWidth,
+    this.sheenPath,
+    this.sheenWidth = 0,
+    this.isTape = false,
+    this.tapeRevealed = false,
+  });
+
+  final WeakReference<StrokeElement> strokeRef;
+  final List<Offset> curveRef;
+  final ui.Path path;
+  final bool filled;
+  final double strokeWidth;
+  final ui.Path? sheenPath;
+  final double sheenWidth;
+  final bool isTape;
+  final bool tapeRevealed;
+}
+
+/// Bounded LRU cache of compiled immutable [StrokeElement] paths so re-recording
+/// a page or chunk never re-tessellates ribbon polygons or dashed metrics.
+abstract final class _StrokeGeometryCache {
+  static const int _maxEntries = 12000;
+  static final LinkedHashMap<int, _CompiledStrokeGeometry> _cache =
+      LinkedHashMap<int, _CompiledStrokeGeometry>();
+
+  static _CompiledStrokeGeometry? get(
+    StrokeElement element,
+    List<Offset> curve,
+    bool tapeRevealed,
+  ) {
+    final key = _keyFor(element, curve, tapeRevealed);
+    final entry = _cache.remove(key);
+    if (entry == null) return null;
+    if (!identical(entry.strokeRef.target, element) ||
+        !identical(entry.curveRef, curve) ||
+        entry.tapeRevealed != tapeRevealed) {
+      return null;
+    }
+    _cache[key] = entry;
+    return entry;
+  }
+
+  static void put(
+    StrokeElement element,
+    List<Offset> curve,
+    bool tapeRevealed,
+    _CompiledStrokeGeometry geometry,
+  ) {
+    final key = _keyFor(element, curve, tapeRevealed);
+    _cache.remove(key);
+    _cache[key] = geometry;
+    while (_cache.length > _maxEntries) {
+      _cache.remove(_cache.keys.first);
+    }
+  }
+
+  static int _keyFor(
+    StrokeElement element,
+    List<Offset> curve,
+    bool tapeRevealed,
+  ) => Object.hash(
+    identityHashCode(element),
+    element.points.length,
+    identityHashCode(curve),
+    tapeRevealed,
+  );
+}
+
+class _StrokeChunkEntry {
+  _StrokeChunkEntry({
+    required this.firstStroke,
+    required this.lastStroke,
+    required this.picture,
+    required this.bounds,
+  });
+
+  final WeakReference<StrokeElement> firstStroke;
+  final WeakReference<StrokeElement> lastStroke;
+  final ui.Picture picture;
+  final Rect bounds;
+}
+
+/// Bounded LRU cache of 128-stroke pre-recorded [ui.Picture] chunks with union
+/// bounding boxes. Enables O(N/128) chunk culling and 1 GPU replay call per
+/// 128 immutable strokes for smooth 10,000+ stroke pages.
+abstract final class _StrokeChunkCache {
+  static const int chunkSize = 128;
+  static const int _maxChunks = 256; // 32,768 strokes
+  static final LinkedHashMap<Object, _StrokeChunkEntry> _cache =
+      LinkedHashMap<Object, _StrokeChunkEntry>();
+  static final List<ui.Picture> _retired = <ui.Picture>[];
+  static bool _flushScheduled = false;
+
+  static void _retire(ui.Picture picture) {
+    _retired.add(picture);
+    if (_flushScheduled) return;
+    _flushScheduled = true;
+    try {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        _flushScheduled = false;
+        for (final p in _retired) {
+          p.dispose();
+        }
+        _retired.clear();
+      });
+    } catch (_) {
+      _flushScheduled = false;
+      for (final p in _retired) {
+        p.dispose();
+      }
+      _retired.clear();
+    }
+  }
+
+  static _StrokeChunkEntry? get(
+    Object key,
+    StrokeElement first,
+    StrokeElement last,
+  ) {
+    final entry = _cache.remove(key);
+    if (entry == null) return null;
+    if (!identical(entry.firstStroke.target, first) ||
+        !identical(entry.lastStroke.target, last)) {
+      _retire(entry.picture);
+      return null;
+    }
+    _cache[key] = entry;
+    return entry;
+  }
+
+  static void put(Object key, _StrokeChunkEntry entry) {
+    final prev = _cache.remove(key);
+    if (prev != null) _retire(prev.picture);
+    _cache[key] = entry;
+    while (_cache.length > _maxChunks) {
+      final evicted = _cache.remove(_cache.keys.first);
+      if (evicted != null) _retire(evicted.picture);
+    }
+  }
+}
+
+_CompiledStrokeGeometry? _compileStrokeGeometry(
+  StrokeElement element,
+  List<Offset> curve,
+  bool tapeRevealed,
+) {
+  final count = element.points.length;
+  if (count <= 1 || element.width <= 0) return null;
+  final cached = _StrokeGeometryCache.get(element, curve, tapeRevealed);
+  if (cached != null) return cached;
+
+  final strokePoints = element.points;
+  Offset pointAt(int index) => strokePoints[index].offset;
+  final normalizedCurve = _normalizeStrokeCurve(curve);
+  double curvedPressureAt(int index) =>
+      applyNormalizedPressureCurve(strokePoints[index].pressure, normalizedCurve);
+
+  final highlighter = element.highlighter;
+  final brush = element.brush;
+  final width = element.width;
+  final isTape = !highlighter && brush == BrushKind.tape;
+  final isDashed = !highlighter && brush == BrushKind.dashed;
+
+  _CompiledStrokeGeometry built;
+  if (isTape) {
+    final tapeWidth = math.max(12.0, width * 2.6);
+    final basePath = _smoothStrokePath(count, pointAt);
+    final sheen = tapeRevealed
+        ? _dashPath(basePath, math.max(2.0, tapeWidth * 0.18))
+        : _dashPath(basePath, math.max(3.0, tapeWidth * 0.25));
+    built = _CompiledStrokeGeometry(
+      strokeRef: WeakReference(element),
+      curveRef: curve,
+      path: basePath,
+      filled: false,
+      strokeWidth: tapeWidth,
+      sheenPath: sheen,
+      sheenWidth: tapeRevealed ? 1.4 : tapeWidth * 0.62,
+      isTape: true,
+      tapeRevealed: tapeRevealed,
+    );
+  } else {
+    final isRibbonBrush =
+        !highlighter &&
+        (brush == BrushKind.fountain ||
+            brush == BrushKind.brush ||
+            brush == BrushKind.marker ||
+            brush == BrushKind.pencil);
+    var minWidth = double.infinity;
+    var maxWidth = -double.infinity;
+    if (!highlighter && !isDashed && !isRibbonBrush) {
+      for (var i = 0; i < count; i++) {
+        final p = curvedPressureAt(i).clamp(0.05, 1.0).toDouble();
+        final w = width * (0.90 + p * 0.16);
+        if (w < minWidth) minWidth = w;
+        if (w > maxWidth) maxWidth = w;
+        if (maxWidth - minWidth > 0.35) break;
+      }
+    }
+    final uniform =
+        highlighter ||
+        isDashed ||
+        (!isRibbonBrush && (maxWidth - minWidth <= 0.35));
+    if (uniform) {
+      final p0 = curvedPressureAt(0).clamp(0.05, 1.0).toDouble();
+      final strokeWidth = (highlighter || isDashed)
+          ? width * (0.45 + p0 * 0.85)
+          : width;
+      final basePath = _smoothStrokePath(count, pointAt);
+      final path = isDashed ? _dashPath(basePath, strokeWidth) : basePath;
+      built = _CompiledStrokeGeometry(
+        strokeRef: WeakReference(element),
+        curveRef: curve,
+        path: path,
+        filled: false,
+        strokeWidth: strokeWidth,
+      );
+    } else {
+      final ribbon = buildVariableWidthRibbonPath(
+        count: count,
+        pointAt: pointAt,
+        pressureAt: curvedPressureAt,
+        baseWidth: width,
+        brush: brush,
+      );
+      built = _CompiledStrokeGeometry(
+        strokeRef: WeakReference(element),
+        curveRef: curve,
+        path: ribbon,
+        filled: true,
+        strokeWidth: width,
+      );
+    }
+  }
+  _StrokeGeometryCache.put(element, curve, tapeRevealed, built);
+  return built;
 }
 
 void paintStrokeElement(
@@ -1354,21 +1623,134 @@ void paintStroke(
   bool darkSurface = false,
   bool tapeRevealed = false,
 }) {
-  _paintStrokeData(
-    canvas,
-    count: element.points.length,
-    strokePoints: element.points,
-    points: null,
-    pressures: null,
-    color: element.color,
-    width: element.width,
-    highlighter: element.highlighter,
-    opacity: layerOpacity * element.opacity,
-    curve: brushes.curveFor(element.highlighter),
-    brush: element.brush,
-    darkSurface: darkSurface,
-    tapeRevealed: tapeRevealed,
-  );
+  final opacity = layerOpacity * element.opacity;
+  final count = element.points.length;
+  if (count <= 0 || opacity <= 0 || element.width <= 0) return;
+  if (count == 1) {
+    _paintStrokeData(
+      canvas,
+      count: 1,
+      strokePoints: element.points,
+      points: null,
+      pressures: null,
+      color: element.color,
+      width: element.width,
+      highlighter: element.highlighter,
+      opacity: opacity,
+      curve: brushes.curveFor(element.highlighter),
+      brush: element.brush,
+      darkSurface: darkSurface,
+      tapeRevealed: tapeRevealed,
+    );
+    return;
+  }
+
+  final effectiveAlpha = element.highlighter
+      ? (0.38 * opacity).clamp(0.0, 1.0)
+      : opacity.clamp(0.0, 1.0);
+  if (effectiveAlpha <= 0) return;
+
+  final curve = brushes.curveFor(element.highlighter);
+  final geom = _compileStrokeGeometry(element, curve, tapeRevealed);
+  if (geom == null) return;
+
+  final isTape = geom.isTape;
+  final displayColor =
+      (darkSurface &&
+              !element.highlighter &&
+              !isTape &&
+              element.color.computeLuminance() < 0.08)
+          ? const Color(0xFFECEAE4)
+          : element.color;
+
+  if (isTape) {
+    if (tapeRevealed) {
+      canvas.drawPath(
+        geom.path,
+        Paint()
+          ..color = displayColor.withValues(
+            alpha: (effectiveAlpha * 0.16).clamp(0.0, 1.0),
+          )
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = geom.strokeWidth
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+      if (geom.sheenPath != null) {
+        canvas.drawPath(
+          geom.sheenPath!,
+          Paint()
+            ..color = displayColor.withValues(
+              alpha: (effectiveAlpha * 0.65).clamp(0.0, 1.0),
+            )
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = geom.sheenWidth
+            ..strokeCap = StrokeCap.round,
+        );
+      }
+    } else {
+      canvas.drawPath(
+        geom.path,
+        Paint()
+          ..color = displayColor.withValues(alpha: effectiveAlpha)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = geom.strokeWidth
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+      if (geom.sheenPath != null) {
+        final sheenColor = displayColor.computeLuminance() > 0.55
+            ? const Color(0x28000000)
+            : const Color(0x30FFFFFF);
+        canvas.drawPath(
+          geom.sheenPath!,
+          Paint()
+            ..color = sheenColor
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = geom.sheenWidth
+            ..strokeCap = StrokeCap.butt,
+        );
+      }
+    }
+    return;
+  }
+
+  if (!geom.filled) {
+    final paint = Paint()
+      ..color = displayColor.withValues(alpha: effectiveAlpha)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = geom.strokeWidth
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    if (element.highlighter && !darkSurface) {
+      paint.blendMode = BlendMode.multiply;
+    }
+    canvas.drawPath(geom.path, paint);
+    return;
+  }
+
+  final paint = Paint()
+    ..color = displayColor.withValues(alpha: effectiveAlpha)
+    ..style = PaintingStyle.fill
+    ..isAntiAlias = true;
+  if (element.brush == BrushKind.pencil) {
+    final grain = PencilGrainCache.shaderFor(displayColor);
+    if (grain != null) {
+      paint
+        ..shader = grain
+        ..colorFilter = ColorFilter.mode(
+          displayColor.withValues(
+            alpha: (effectiveAlpha * 0.78).clamp(0.0, 1.0),
+          ),
+          BlendMode.srcIn,
+        );
+    } else {
+      paint.color = displayColor.withValues(
+        alpha: (effectiveAlpha * 0.74).clamp(0.0, 1.0),
+      );
+    }
+  }
+  canvas.drawPath(geom.path, paint);
 }
 
 void paintTextBlock(
@@ -1616,9 +1998,81 @@ void paintPageLayers(
   Set<String> revealedTapeIds = const {},
   Set<String> audioDimmedElementIds = const {},
 }) {
+  final hasDynamicStrokeState =
+      hiddenElementId != null ||
+      hiddenElementIds.isNotEmpty ||
+      revealedTapeIds.isNotEmpty ||
+      audioDimmedElementIds.isNotEmpty;
   for (final layer in page.layers) {
     if (!layer.visible || layer.opacity <= 0.01) continue;
-    for (final element in layer.elements) {
+    final elements = layer.elements;
+    final total = elements.length;
+    var i = 0;
+    while (i < total) {
+      if (paintStrokes &&
+          !hasDynamicStrokeState &&
+          total - i >= _StrokeChunkCache.chunkSize &&
+          elements[i] is StrokeElement &&
+          elements[i + _StrokeChunkCache.chunkSize - 1] is StrokeElement) {
+        final chunkEnd = i + _StrokeChunkCache.chunkSize;
+        var allStrokes = true;
+        for (var k = i; k < chunkEnd; k++) {
+          final el = elements[k];
+          if (el is! StrokeElement || el.brush == BrushKind.tape) {
+            allStrokes = false;
+            break;
+          }
+        }
+        if (allStrokes) {
+          final first = elements[i] as StrokeElement;
+          final last = elements[chunkEnd - 1] as StrokeElement;
+          final chunkKey = (
+            layer.id,
+            i,
+            first.id,
+            last.id,
+            _StrokeChunkCache.chunkSize,
+            identityHashCode(document.brushes),
+            darkSurface,
+            (layer.opacity * 1000).round(),
+          );
+          var entry = _StrokeChunkCache.get(chunkKey, first, last);
+          if (entry == null) {
+            Rect? union;
+            final rec = ui.PictureRecorder();
+            final chunkCanvas = Canvas(rec);
+            for (var k = i; k < chunkEnd; k++) {
+              final stroke = elements[k] as StrokeElement;
+              final b = stroke.bounds;
+              if (!b.isEmpty) {
+                union = union == null ? b : union.expandToInclude(b);
+              }
+              paintStroke(
+                chunkCanvas,
+                stroke,
+                layer.opacity,
+                document.brushes,
+                darkSurface: darkSurface,
+              );
+            }
+            entry = _StrokeChunkEntry(
+              firstStroke: WeakReference(first),
+              lastStroke: WeakReference(last),
+              picture: rec.endRecording(),
+              bounds: union ?? Rect.zero,
+            );
+            _StrokeChunkCache.put(chunkKey, entry);
+          }
+          if (visibleWorld == null ||
+              entry.bounds.inflate(24).overlaps(visibleWorld)) {
+            canvas.drawPicture(entry.picture);
+          }
+          i = chunkEnd;
+          continue;
+        }
+      }
+
+      final element = elements[i++];
       if (hiddenElementId != null && element.id == hiddenElementId) continue;
       if (hiddenElementIds.isNotEmpty &&
           hiddenElementIds.contains(element.id)) {

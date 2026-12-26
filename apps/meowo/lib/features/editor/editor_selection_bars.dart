@@ -283,20 +283,6 @@ class SelectionBar extends StatelessWidget {
                           ),
                         ),
                         PopupMenuItem(
-                          value: 'brush',
-                          child: MeowoMenuRow(
-                            icon: _brushKindIcon(BrushKind.brush),
-                            label: l10n.brushCalligraphy,
-                          ),
-                        ),
-                        PopupMenuItem(
-                          value: 'marker',
-                          child: MeowoMenuRow(
-                            icon: _brushKindIcon(BrushKind.marker),
-                            label: l10n.brushMarker,
-                          ),
-                        ),
-                        PopupMenuItem(
                           value: 'pencil',
                           child: MeowoMenuRow(
                             icon: _brushKindIcon(BrushKind.pencil),

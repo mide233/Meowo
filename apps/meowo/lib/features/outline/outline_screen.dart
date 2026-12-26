@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
@@ -1827,7 +1828,12 @@ class OutlineScreenState extends State<OutlineScreen> {
     final maxW = ctrl.fullWidth ? double.infinity : 780.0;
     final isEmptyPage = ctrl.isEmptyPage;
 
-    return Stack(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final footerTapHeight = constraints.maxHeight.isFinite
+            ? math.max(280.0, constraints.maxHeight * 0.55)
+            : 280.0;
+        return Stack(
       children: [
         GestureDetector(
           behavior: HitTestBehavior.translucent,
@@ -1888,20 +1894,22 @@ class OutlineScreenState extends State<OutlineScreen> {
                           unawaited(ctrl.createPage(parentId: page.id)),
                     ),
                     GestureDetector(
+                      key: const ValueKey('outline-bottom-tap-area'),
                       behavior: HitTestBehavior.opaque,
                       onTap: () {
                         ctrl.dismissOverlays();
-                        if (!ctrl.readOnly &&
-                            !ctrl.readMode &&
-                            blocks.isNotEmpty) {
-                          if (!blocks.last.isTextual) {
+                        if (!ctrl.readOnly && !ctrl.readMode) {
+                          if (blocks.isEmpty || !blocks.last.isTextual) {
                             ctrl.insertBlockAfter(blocks.length - 1);
                           } else {
-                            ctrl.focusBlock(blocks.last.id);
+                            ctrl.focusBlock(
+                              blocks.last.id,
+                              offset: blocks.last.text.length,
+                            );
                           }
                         }
                       },
-                      child: const SizedBox(height: 120),
+                      child: SizedBox(height: footerTapHeight),
                     ),
                   ],
                 ),
@@ -2007,6 +2015,8 @@ class OutlineScreenState extends State<OutlineScreen> {
           ),
         ),
       ],
+    );
+      },
     );
   }
 }

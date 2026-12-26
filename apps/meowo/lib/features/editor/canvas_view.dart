@@ -125,6 +125,7 @@ class CanvasViewState extends State<CanvasView>
   Offset _animEndOffset = Offset.zero;
   final List<Offset> _points = [];
   final List<double> _pressures = [];
+  Offset? _liveRawTip;
   final List<Offset> _lasso = [];
   bool _drawing = false;
   final ValueNotifier<bool> _drawingNotifier = ValueNotifier<bool>(false);
@@ -260,7 +261,8 @@ class CanvasViewState extends State<CanvasView>
   PageModel? _cachedMetaPage;
   int _cachedElementCount = 0;
   Rect _cachedEffectiveInfiniteBounds = kInfiniteCanvasBounds;
-  List<StrokeElement> _infiniteDeltaStrokes = const [];
+  List<StrokeElement> _staticDeltaStrokes = const [];
+  _StaticSceneKey? _staticLatestKey;
 
   double _fitScale = 1.0;
   Offset _offset = Offset.zero;

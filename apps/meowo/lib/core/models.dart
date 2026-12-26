@@ -239,6 +239,17 @@ enum BrushKind {
   };
 }
 
+/// Curated selectable pen styles shown in brush pickers.
+/// Legacy enum values (`brush`, `marker`) remain in [BrushKind] so older
+/// saved strokes keep loading and rendering without data loss.
+const List<BrushKind> kSelectablePenBrushes = [
+  BrushKind.ballpoint,
+  BrushKind.fountain,
+  BrushKind.pencil,
+  BrushKind.dashed,
+  BrushKind.tape,
+];
+
 class PaperSpec {
   const PaperSpec({
     required this.preset,

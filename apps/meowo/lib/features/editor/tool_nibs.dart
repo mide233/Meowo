@@ -560,7 +560,56 @@ class _LiveInkRibbonPainter extends CustomPainter {
       return;
     }
 
-    // Variable pressure / velocity taper simulation for fountain & calligraphy.
+    if (brushKind == BrushKind.tape) {
+      final tapeW = math.max(12.0, displayW * 2.2);
+      final path = Path()..moveTo(pointAt(0).dx, pointAt(0).dy);
+      for (var i = 1; i <= steps; i++) {
+        final p = pointAt(i / steps);
+        path.lineTo(p.dx, p.dy);
+      }
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = tapeW
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+      final sheenColor = color.computeLuminance() > 0.55
+          ? const Color(0x2E000000)
+          : const Color(0x36FFFFFF);
+      final sheenPaint = Paint()
+        ..color = sheenColor
+        ..strokeWidth = tapeW * 0.55
+        ..strokeCap = StrokeCap.butt;
+      for (var i = 1; i < steps; i += 5) {
+        final a = pointAt(i / steps);
+        final b = pointAt(math.min(1.0, (i + 1.5) / steps));
+        canvas.drawLine(a, b, sheenPaint);
+      }
+      return;
+    }
+
+    if (brushKind == BrushKind.ballpoint) {
+      final path = Path()..moveTo(pointAt(0).dx, pointAt(0).dy);
+      for (var i = 1; i <= steps; i++) {
+        final p = pointAt(i / steps);
+        path.lineTo(p.dx, p.dy);
+      }
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = displayW
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+      return;
+    }
+
+    // Variable pressure / velocity taper simulation for fountain, calligraphy, marker & pencil.
     for (var i = 0; i < steps; i++) {
       final t0 = i / steps;
       final t1 = (i + 1) / steps;
@@ -569,10 +618,10 @@ class _LiveInkRibbonPainter extends CustomPainter {
       final midT = (t0 + t1) * 0.5;
       double factor = 1.0;
       if (brushKind == BrushKind.fountain) {
-        // Taper gracefully at entry/exit + subtle pressure swell on curves.
-        final edge = math.sin(midT * math.pi).clamp(0.28, 1.0);
-        final swell = 0.72 + 0.38 * math.cos(midT * math.pi * 2.0).abs();
-        factor = edge * swell;
+        // Dramatic calligraphic taper at entry/exit + swell on downstrokes.
+        final edge = math.pow(math.sin(midT * math.pi).clamp(0.0, 1.0), 0.75).toDouble();
+        final swell = 0.42 + 1.05 * math.cos(midT * math.pi * 2.0).abs();
+        factor = (edge * swell).clamp(0.20, 1.55);
       } else if (brushKind == BrushKind.brush) {
         final edge = math.pow(math.sin(midT * math.pi), 0.65).toDouble();
         final angleFactor = 0.55 + 0.75 * math.sin(midT * math.pi * 2.0).abs();
@@ -581,18 +630,28 @@ class _LiveInkRibbonPainter extends CustomPainter {
         final chisel = 0.45 + 0.85 * math.cos(midT * math.pi * 2.0).abs();
         factor = chisel.clamp(0.42, 1.35);
       } else if (brushKind == BrushKind.pencil) {
-        factor = 0.85 + 0.25 * math.sin(midT * math.pi);
+        factor = 0.78 + 0.35 * math.sin(midT * math.pi);
       }
-      canvas.drawLine(
-        p0,
-        p1,
-        Paint()
-          ..color = brushKind == BrushKind.pencil
-              ? color.withValues(alpha: (0.68 + 0.22 * (i % 2)).clamp(0.0, 1.0))
-              : color
-          ..strokeWidth = (displayW * factor).clamp(0.8, 22.0)
-          ..strokeCap = StrokeCap.round,
-      );
+      if (brushKind == BrushKind.pencil) {
+        final grainAlpha = (0.34 + 0.46 * ((i * 7 + 3) % 5) / 4.0).clamp(0.25, 0.85);
+        canvas.drawLine(
+          p0,
+          p1,
+          Paint()
+            ..color = color.withValues(alpha: grainAlpha)
+            ..strokeWidth = (displayW * factor).clamp(0.8, 22.0)
+            ..strokeCap = StrokeCap.round,
+        );
+      } else {
+        canvas.drawLine(
+          p0,
+          p1,
+          Paint()
+            ..color = color
+            ..strokeWidth = (displayW * factor).clamp(0.8, 22.0)
+            ..strokeCap = StrokeCap.round,
+        );
+      }
     }
   }
 

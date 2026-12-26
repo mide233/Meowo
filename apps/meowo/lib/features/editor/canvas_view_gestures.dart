@@ -80,6 +80,7 @@ extension _CanvasViewGestures on CanvasViewState {
       _drawing = false;
       _points.clear();
       _pressures.clear();
+      _liveRawTip = null;
       _drawingNotifier.value = false;
       _notifyLiveInk();
     }
@@ -172,6 +173,7 @@ extension _CanvasViewGestures on CanvasViewState {
       _drawingNotifier.value = false;
       _points.clear();
       _pressures.clear();
+      _liveRawTip = null;
       _snappedShapePoints = null;
       _quickShapeMatch = null;
       _quickShapeLastLocal = null;
@@ -374,6 +376,7 @@ extension _CanvasViewGestures on CanvasViewState {
         _pressures
           ..clear()
           ..add(firstSample.pressure);
+        _liveRawTip = strokeStartPt;
         _drawingNotifier.value = true;
         _notifyLiveInk();
       case EditorTool.shape:
@@ -592,6 +595,7 @@ extension _CanvasViewGestures on CanvasViewState {
         );
         _points.add(sample.point);
         _pressures.add(sample.pressure);
+        _liveRawTip = sampleInput;
         if (_quickShapeLastLocal == null ||
             (event.localPosition - _quickShapeLastLocal!).distance > 6.0) {
           _quickShapeLastLocal = event.localPosition;
@@ -761,6 +765,8 @@ extension _CanvasViewGestures on CanvasViewState {
         if (!_drawing) return;
         final snapped = _snappedShapePoints;
         final wasRulerSnapped = _rulerStrokeEdgeSign != 0;
+        final finalRawTip = _liveRawTip;
+        _liveRawTip = null;
         var points = snapped != null
             ? List<Offset>.from(snapped)
             : List<Offset>.from(_points);
@@ -770,6 +776,16 @@ extension _CanvasViewGestures on CanvasViewState {
         final highlighter = _drawingHighlighter;
         final brush = _drawingBrush;
         final strokeWidth = _drawingWidth;
+        if (!highlighter &&
+            snapped == null &&
+            finalRawTip != null &&
+            points.isNotEmpty) {
+          final gap = (finalRawTip - points.last).distance;
+          if (gap > 0.5 && gap < 60.0) {
+            points.add(finalRawTip);
+            pressures.add(pressures.isNotEmpty ? pressures.last : 1.0);
+          }
+        }
         _snappedShapePoints = null;
         _quickShapeMatch = null;
         _quickShapeLastLocal = null;
@@ -1125,6 +1141,7 @@ extension _CanvasViewGestures on CanvasViewState {
       _drawing = false;
       _points.clear();
       _pressures.clear();
+      _liveRawTip = null;
       _drawingNotifier.value = false;
       _notifyLiveInk();
     }

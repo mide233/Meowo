@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -67,6 +68,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
   bool _toggleBodyFocused = false;
   late final FocusNode _focusNode;
   int _lastVer = -1;
+  int _lastFocusRequestSeq = -1;
   bool _editingMath = false;
 
   void _onToggleBodyFocusChanged() {
@@ -139,15 +141,33 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
 
   void _scheduleFocusIfNeeded({int pendingOffset = -1}) {
     if (!widget.isFocused ||
-        _focusNode.hasFocus ||
         !widget.block.isTextual ||
         widget.controller.readMode ||
         widget.controller.readOnly) {
       return;
     }
+    final seq = widget.controller.focusRequestSeq;
+    final needsRequest =
+        !_focusNode.hasFocus || _lastFocusRequestSeq != seq || pendingOffset >= 0;
+    if (!needsRequest) return;
+    _lastFocusRequestSeq = seq;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      if (!_focusNode.hasFocus) _focusNode.requestFocus();
+      if (!mounted ||
+          !widget.isFocused ||
+          !widget.block.isTextual ||
+          widget.controller.readMode ||
+          widget.controller.readOnly) {
+        return;
+      }
+      if (!_focusNode.hasFocus) {
+        _focusNode.requestFocus();
+      } else if (WidgetsBinding.instance is WidgetsFlutterBinding) {
+        unawaited(
+          SystemChannels.textInput
+              .invokeMethod<void>('TextInput.show')
+              .catchError((_) {}),
+        );
+      }
       if (pendingOffset >= 0 && !_isComposing) {
         _textCtrl.selection = TextSelection.collapsed(
           offset: _textCtrl.toRawOffset(pendingOffset),
@@ -166,6 +186,9 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
   @override
   void didUpdateWidget(covariant OutlineBlockRow oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!widget.block.isTextual && _focusNode.hasFocus) {
+      _focusNode.unfocus();
+    }
     final pendingOff = widget.isFocused
         ? widget.controller.consumePendingFocusOffset()
         : -1;
@@ -543,7 +566,6 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
             ? null
             : () {
                 widget.controller.focusBlock(widget.block.id);
-                _focusNode.requestFocus();
               },
         child: OutlineInlineDisplay(
           text: widget.block.text,

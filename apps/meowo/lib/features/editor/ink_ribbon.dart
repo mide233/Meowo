@@ -122,6 +122,10 @@ ui.Path buildVariableWidthRibbonPath({
       // Broad when moving perpendicular to chisel edge, thin along chisel axis.
       final cross = (tx * chiselSin - ty * chiselCos).abs();
       r *= (0.36 + 0.92 * cross);
+    } else if (brush == BrushKind.fountain) {
+      // Subtle calligraphic nib-angle modulation so downstrokes read richer.
+      final cross = (tx * chiselSin - ty * chiselCos).abs();
+      r *= (0.72 + 0.36 * cross);
     }
     r = math.max(0.30, r);
     radii[i] = r;
@@ -176,18 +180,18 @@ double _radiusFor(
   if (count >= 6 &&
       (brush == BrushKind.fountain || brush == BrushKind.brush)) {
     final edge = math.min(index, count - 1 - index).toDouble();
-    if (edge < 3.0) {
-      final minTaper = brush == BrushKind.brush ? 0.30 : 0.42;
-      taper = minTaper + (1.0 - minTaper) * (edge / 3.0);
+    if (edge < 4.0) {
+      final minTaper = brush == BrushKind.brush ? 0.24 : 0.25;
+      taper = minTaper + (1.0 - minTaper) * (edge / 4.0);
     }
   }
   final double w = switch (brush) {
-    BrushKind.fountain => baseWidth * (0.38 + p * 0.98) * taper,
+    BrushKind.fountain => baseWidth * (0.20 + p * 1.38) * taper,
     BrushKind.brush => baseWidth * (0.24 + p * 1.48) * taper,
     BrushKind.marker => baseWidth * (0.95 + p * 0.45),
-    BrushKind.pencil => baseWidth * (0.45 + p * 0.80),
-    BrushKind.ballpoint || BrushKind.dashed || BrushKind.tape =>
-      baseWidth * (0.45 + p * 0.85),
+    BrushKind.pencil => baseWidth * (0.42 + p * 0.88),
+    BrushKind.ballpoint => baseWidth * (0.90 + p * 0.16),
+    BrushKind.dashed || BrushKind.tape => baseWidth * (0.45 + p * 0.85),
   };
   return w * 0.5;
 }
@@ -343,6 +347,9 @@ class IncrementalRibbonBuilder {
       if (brush == BrushKind.marker) {
         final cross = (tx * _chiselSin - ty * _chiselCos).abs();
         r *= (0.36 + 0.92 * cross);
+      } else if (brush == BrushKind.fountain) {
+        final cross = (tx * _chiselSin - ty * _chiselCos).abs();
+        r *= (0.72 + 0.36 * cross);
       }
       r = math.max(0.30, r);
 
@@ -476,6 +483,9 @@ class IncrementalRibbonBuilder {
       if (brush == BrushKind.marker) {
         final cross = (tx * _chiselSin - ty * _chiselCos).abs();
         r *= (0.36 + 0.92 * cross);
+      } else if (brush == BrushKind.fountain) {
+        final cross = (tx * _chiselSin - ty * _chiselCos).abs();
+        r *= (0.72 + 0.36 * cross);
       }
       r = math.max(0.30, r);
       radii[k] = r;
@@ -543,15 +553,15 @@ abstract final class PencilGrainCache {
         // Deterministic LCG + subtle diagonal paper weave.
         seed = (seed * 1664525 + 1013904223) & 0xFFFFFFFF;
         final noise = ((seed >> 16) & 0xFF) / 255.0;
+        final mediumSeed = ((x ~/ 2) * 374761393 + (y ~/ 2) * 668265263) & 0xFFFFFFFF;
+        final mediumNoise = (((mediumSeed ^ (mediumSeed >> 13)) * 1274126177) & 0xFF) / 255.0;
         final weave =
             0.5 +
             0.25 * math.sin((x + y * 0.5) * 0.85) +
             0.25 * math.cos((x * 0.6 - y) * 0.95);
-        final combined = (noise * 0.68 + weave * 0.32).clamp(0.0, 1.0);
-        // Sculpted graphite alpha: crisp dark speckles + fine tooth gaps.
-        final alpha = combined < 0.28
-            ? 55
-            : (55 + ((combined - 0.28) / 0.72) * 195).round().clamp(55, 250);
+        final combined = (noise * 0.50 + mediumNoise * 0.25 + weave * 0.25).clamp(0.0, 1.0);
+        // High-contrast graphite paper-tooth mask (0.25..0.95 alpha).
+        final alpha = (64 + (combined * combined) * 178).round().clamp(64, 242);
         final idx = (y * size + x) * 4;
         rgba[idx] = 255;
         rgba[idx + 1] = 255;

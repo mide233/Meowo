@@ -52,17 +52,28 @@ class OneEuroFilter1D {
   }
 }
 
-/// Real-time 2D ink smoother and velocity-modulated pressure synthesizer.
+/// Real-time isotropic 2D One-Euro ink smoother and velocity-modulated pressure
+/// synthesizer.
+///
+/// Using a single scalar 2D speed estimate and ONE shared cutoff/alpha for both
+/// X and Y ensures circular strokes stay truly round instead of squaring off
+/// when one axis velocity passes through zero.
 ///
 /// Reused identically by `CanvasView`, `ZoomWindow`, and future scroll/spread
 /// writing surfaces so ink feel stays 100% consistent everywhere.
 class InkSmoother {
-  InkSmoother({double smoothing = 0.35}) : _smoothing = smoothing.clamp(0.0, 1.0) {
+  InkSmoother({double smoothing = 0.25}) : _smoothing = smoothing.clamp(0.0, 1.0) {
     _configureFilters();
   }
 
-  final OneEuroFilter1D _fx = OneEuroFilter1D();
-  final OneEuroFilter1D _fy = OneEuroFilter1D();
+  double _minCutoff = 11.4;
+  double _beta = 0.068;
+  static const double _dCutoff = 1.5;
+
+  bool _initialized = false;
+  Offset _prevPoint = Offset.zero;
+  double _prevSpeed = 0;
+
   double _smoothing;
   Duration? _lastTime;
   Offset? _lastRaw;
@@ -78,17 +89,16 @@ class InkSmoother {
   }
 
   void _configureFilters() {
-    // smoothing 0.0 -> bypassed; 0.35 -> subtle crisp smoothing; 1.0 -> heavy calligraphy stabilization
+    // smoothing 0.0 -> bypassed; 0.25 -> crisp, zero-lag natural ink; 1.0 -> strong stabilization
     final s = _smoothing;
-    _fx.minCutoff = 4.5 - s * 3.8; // 4.5 Hz down to 0.7 Hz
-    _fy.minCutoff = _fx.minCutoff;
-    _fx.beta = 0.08 - s * 0.06; // 0.08 down to 0.02
-    _fy.beta = _fx.beta;
+    _minCutoff = 14.0 - s * 10.5; // 14.0 Hz down to 3.5 Hz
+    _beta = 0.035 + (1.0 - s) * 0.045; // 0.08 down to 0.035
   }
 
   void reset() {
-    _fx.reset();
-    _fy.reset();
+    _initialized = false;
+    _prevPoint = Offset.zero;
+    _prevSpeed = 0;
     _lastTime = null;
     _lastRaw = null;
     _smoothedSpeed = 0;
@@ -116,13 +126,28 @@ class InkSmoother {
     _lastRaw = point;
 
     final Offset outPoint;
-    if (_smoothing <= 0.01) {
+    if (_smoothing <= 0.01 || !point.dx.isFinite || !point.dy.isFinite) {
       outPoint = point;
+      _initialized = true;
+      _prevPoint = point;
+      _prevSpeed = 0;
+    } else if (!_initialized || dt <= 1e-6) {
+      outPoint = point;
+      _initialized = true;
+      _prevPoint = point;
+      _prevSpeed = 0;
     } else {
+      final delta = point - _prevPoint;
+      final instantSpeed = delta.distance / dt;
+      final alphaD = OneEuroFilter1D._alpha(_dCutoff, dt);
+      _prevSpeed = _prevSpeed + alphaD * (instantSpeed - _prevSpeed);
+      final cutoff = math.max(1.0, _minCutoff + _beta * _prevSpeed);
+      final alpha = OneEuroFilter1D._alpha(cutoff, dt);
       outPoint = Offset(
-        _fx.filter(point.dx, dt),
-        _fy.filter(point.dy, dt),
+        _prevPoint.dx + alpha * delta.dx,
+        _prevPoint.dy + alpha * delta.dy,
       );
+      _prevPoint = outPoint;
     }
 
     var outPressure =
@@ -131,7 +156,7 @@ class InkSmoother {
         (forceVelocityPressure || (outPressure - 1.0).abs() < 0.02)) {
       // Faster strokes narrow the nib; slower deliberate strokes widen it.
       final speedFactor = (_smoothedSpeed / 900.0).clamp(0.0, 1.0);
-      outPressure = (0.94 - speedFactor * 0.52).clamp(0.32, 0.96);
+      outPressure = (0.94 - speedFactor * 0.56).clamp(0.28, 0.96);
     }
     return (point: outPoint, pressure: outPressure);
   }

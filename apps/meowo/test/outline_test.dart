@@ -1923,5 +1923,90 @@ final greeting = 'hello';
         }
       },
     );
+
+    testWidgets(
+      'OUTLINE_EDIT-06: *** and [TOC] never trap focus or lose cursor after deleting trailing blank line',
+      (tester) async {
+        final opened = repo.createDocument(
+          title: 'Void Focus Recovery',
+          kind: DocumentKind.outline,
+        );
+        final ctrl = OutlineController(
+          repository: repo,
+          meta: opened.document,
+          readOnly: false,
+        );
+        try {
+          await tester.runAsync(() => ctrl.initialize());
+          ctrl.updateBlockText(0, 'Top line', applyInputRules: false);
+          ctrl.insertBlockAfter(0, text: '');
+
+          await tester.pumpWidget(
+            MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              theme: MeowoTheme.light(),
+              home: Scaffold(
+                body: ListenableBuilder(
+                  listenable: ctrl,
+                  builder: (context, _) => ListView(
+                    children: [
+                      for (var i = 0; i < ctrl.blocks.length; i++)
+                        OutlineBlockRow(
+                          key: ValueKey('row-${ctrl.blocks[i].id}'),
+                          index: i,
+                          block: ctrl.blocks[i],
+                          orderedNumber: 1,
+                          controller: ctrl,
+                          isFocused: ctrl.focusedBlockId == ctrl.blocks[i].id,
+                          isActiveFind: false,
+                          onWikiLinkTap: (_) {},
+                          onLinkTap: (_) {},
+                          onOpenPage: (_) {},
+                          onOpenAttachment: (_, _, _) {},
+                          onCopyFeedback: () {},
+                          onActiveControllerChanged: (_, {previous}) {},
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+
+          // Convert block 1 into [TOC]: creates & focuses trailing paragraph (block 2).
+          ctrl.updateBlockText(1, '[TOC]', cursorOffset: 5);
+          await tester.pump();
+          await tester.pump();
+          expect(ctrl.blocks, hasLength(3));
+          expect(ctrl.blocks[1].kind, OutlineBlockKind.toc);
+          expect(ctrl.focusedBlockId, ctrl.blocks[2].id);
+
+          // Tapping block 0 ("Top line") switches focus cleanly to block 0!
+          await tester.tap(find.text('Top line'));
+          await tester.pump();
+          await tester.pump();
+          expect(ctrl.focusedBlockId, ctrl.blocks[0].id);
+          expect(find.byType(TextField), findsOneWidget);
+
+          // Now backspace on empty block 2 right below [TOC] -> removes [TOC] and keeps cursor alive!
+          ctrl.mergeWithPreviousBlock(2);
+          await tester.pump();
+          await tester.pump();
+          expect(ctrl.blocks.any((b) => b.kind == OutlineBlockKind.toc), isFalse);
+          expect(ctrl.blocks.any((b) => b.isTextual), isTrue);
+          expect(ctrl.focusedBlockId, isNotNull);
+
+          // Deleting the only textual block when a divider remains still preserves an editable paragraph!
+          ctrl.updateBlockText(0, '***', cursorOffset: 3);
+          ctrl.deleteBlock(1);
+          expect(ctrl.blocks.any((b) => b.isTextual), isTrue);
+          expect(ctrl.focusedBlockId, isNotNull);
+        } finally {
+          ctrl.dispose();
+        }
+      },
+    );
   });
 }

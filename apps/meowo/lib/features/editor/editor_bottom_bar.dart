@@ -1508,7 +1508,7 @@ Future<void> _showQuickBrushSheet(
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      for (final kind in BrushKind.values)
+                      for (final kind in kSelectablePenBrushes)
                         Builder(
                           builder: (context) {
                             final selected =

@@ -557,6 +557,21 @@ class _CanvasStaticPainter extends CustomPainter {
       canvas.translate(offset.dx, offset.dy);
       canvas.scale(scale);
       canvas.drawPicture(staticPicture);
+      if (staticBackingDeltaStrokes.isNotEmpty) {
+        final activeBrushes = brushes ?? BrushSettings.defaults();
+        for (final stroke in staticBackingDeltaStrokes) {
+          paintStroke(
+            canvas,
+            stroke,
+            1.0,
+            activeBrushes,
+            darkSurface: darkSurface,
+            tapeRevealed:
+                stroke.brush == BrushKind.tape &&
+                revealedTapeIds.contains(stroke.id),
+          );
+        }
+      }
     }
     canvas.restore();
   }
