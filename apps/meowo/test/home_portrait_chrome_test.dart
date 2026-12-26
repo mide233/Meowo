@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meowo/app/meowo_app.dart';
 import 'package:meowo/core/models.dart';
@@ -414,8 +415,9 @@ void main() {
       expect(headerRect.height, greaterThan(36.0));
       expect(find.byKey(const ValueKey('memo-batch-bar')), findsOneWidget);
 
-      // Header container has EdgeInsets.fromLTRB(hPad, 2, hPad, 6).
-      final expectedDelta = headerRect.height + 8.0;
+      // With reverse: true bottom-anchored IM feed, revealing the selection
+      // header at the top keeps visible bottom-anchored bubbles rock-steady
+      // (zero vertical jump) while preserving every bubble's exact height.
       double? firstDelta;
       for (final entry in beforeRects.entries) {
         final afterRect = tester.getRect(
@@ -429,7 +431,7 @@ void main() {
         final delta = afterRect.top - entry.value.top;
         firstDelta ??= delta;
         expect(
-          (delta - expectedDelta).abs(),
+          delta.abs(),
           lessThan(2.0),
           reason: 'Memo ${entry.key} shifted unexpectedly in selection mode',
         );
@@ -543,6 +545,47 @@ void main() {
         tester.widget<TextField>(sharedAgain).controller!.text,
         'Note 1',
       );
+    },
+  );
+
+  testWidgets(
+    'Opening Memo tab with 120 memos lazily builds only bottom viewport slice and skips MarkdownBody for plain text',
+    (tester) async {
+      tester.view.physicalSize = const Size(1138, 711);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final harness = (await tester.runAsync(createHarness))!;
+      addTearDown(() => tester.runAsync(harness.dispose));
+      await tester.runAsync(() async {
+        for (var i = 1; i <= 120; i++) {
+          harness.workspace.repository.createMemo(
+            basicMarkdown: 'Plain memo item $i',
+          );
+        }
+      });
+
+      await tester.pumpWidget(MeowoApp(workspace: harness.workspace));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Memos'));
+      await tester.pumpAndSettle();
+
+      final memos = harness.workspace.memoController.memos;
+      expect(memos.length, 120);
+      // Latest memo is immediately visible at the bottom without laying out
+      // all 120 memos in a single frame!
+      expect(find.text('Plain memo item 120'), findsOneWidget);
+      var builtCount = 0;
+      for (final m in memos) {
+        if (find.byKey(ValueKey('memo-bubble-${m.id}')).evaluate().isNotEmpty) {
+          builtCount++;
+        }
+      }
+      expect(builtCount, greaterThan(0));
+      expect(builtCount, lessThan(28));
+      // Plain text memos bypass MarkdownBody AST parsing completely.
+      expect(find.byType(MarkdownBody), findsNothing);
     },
   );
 }

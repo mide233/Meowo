@@ -88,6 +88,19 @@ extension _WorkspaceControllerCatalog on WorkspaceController {
       errorObject = null;
       loading = false;
       _notifyAll();
+      // Silently pre-warm Memos off the UI thread after cold-start Library
+      // hydration completes so switching to Memos is instant (0ms SQLite wait).
+      if (!_disposed &&
+          WidgetsBinding.instance is WidgetsFlutterBinding &&
+          !memoController.initialized) {
+        unawaited(
+          Future<void>.delayed(const Duration(milliseconds: 220), () {
+            if (!_disposed && !memoController.initialized) {
+              return memoController.ensureInitializedAsync();
+            }
+          }),
+        );
+      }
     } catch (_) {
       if (_disposed || catalogGeneration != _catalogGeneration) return;
       await refresh();

@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../core/ids.dart';
 import '../../core/models.dart';
@@ -36,6 +37,8 @@ class MemoController extends ChangeNotifier {
 
   bool _disposed = false;
   bool _initialized = false;
+  bool _loadingInitial = false;
+  Future<void>? _initialLoadFuture;
   int _refreshGen = 0;
   bool sending = false;
   bool loadingMore = false;
@@ -132,6 +135,29 @@ class MemoController extends ChangeNotifier {
   }
 
   bool get initialized => _initialized;
+  bool get loadingInitial => _loadingInitial;
+
+  /// Hydrates memos off the UI thread (via background worker isolate in
+  /// production, or synchronously under FakeAsync widget tests) so switching to
+  /// the Memo tab after cold start never blocks frame rendering.
+  Future<void> ensureInitializedAsync() {
+    if (_disposed || _initialized) return Future<void>.value();
+    final inFlight = _initialLoadFuture;
+    if (inFlight != null) return inFlight;
+    if (WidgetsBinding.instance is! WidgetsFlutterBinding) {
+      refresh();
+      return Future<void>.value();
+    }
+    _loadingInitial = true;
+    _notify();
+    final future = refreshAsync().whenComplete(() {
+      _loadingInitial = false;
+      _initialLoadFuture = null;
+      _notify();
+    });
+    _initialLoadFuture = future;
+    return future;
+  }
 
   void _notify() {
     if (!_disposed) notifyListeners();

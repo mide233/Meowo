@@ -105,7 +105,7 @@ class MemoScreenState extends State<MemoScreen> {
   void initState() {
     super.initState();
     if (!memoController.initialized) {
-      memoController.refresh();
+      unawaited(memoController.ensureInitializedAsync());
     }
     _search.text = memoController.query;
     memoController.addListener(_onMemoControllerChanged);
@@ -113,10 +113,6 @@ class MemoScreenState extends State<MemoScreen> {
       _didInitialScroll = true;
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => unawaited(_handlePendingFocus()),
-      );
-    } else {
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _scrollToBottom(jump: true),
       );
     }
   }
@@ -137,7 +133,9 @@ class MemoScreenState extends State<MemoScreen> {
       oldWidget.workspace.memoController.removeListener(
         _onMemoControllerChanged,
       );
-      if (!memoController.initialized) memoController.refresh();
+      if (!memoController.initialized) {
+        unawaited(memoController.ensureInitializedAsync());
+      }
       _search.text = memoController.query;
       _didInitialScroll = false;
       _selectionMode = false;
@@ -230,9 +228,8 @@ class MemoScreenState extends State<MemoScreen> {
     double nextPx;
     if (attempt == 0) {
       final total = entries.length + (memoController.hasMore ? 1 : 0);
-      final fraction =
-          ((idx + (memoController.hasMore ? 1 : 0)) / math.max(1, total - 1))
-              .clamp(0.0, 1.0);
+      final revIdx = entries.length - 1 - idx;
+      final fraction = (revIdx / math.max(1, total - 1)).clamp(0.0, 1.0);
       nextPx = (fraction * maxExtent).clamp(0.0, maxExtent);
     } else {
       final currentPx = _scroll.offset.clamp(0.0, maxExtent);
@@ -247,10 +244,12 @@ class MemoScreenState extends State<MemoScreen> {
         }
       }
       if (minVisibleIdx != null && maxVisibleIdx != null) {
+        // In a reverse: true ListView, older entries (smaller idx) live at
+        // larger scroll offsets, while newer entries live closer to 0.0.
         if (idx < minVisibleIdx) {
-          hi = math.min(hi, currentPx);
-        } else if (idx > maxVisibleIdx) {
           lo = math.max(lo, currentPx);
+        } else if (idx > maxVisibleIdx) {
+          hi = math.min(hi, currentPx);
         }
       }
       nextPx = ((lo + hi) * 0.5).clamp(0.0, maxExtent);
@@ -287,13 +286,12 @@ class MemoScreenState extends State<MemoScreen> {
 
   void _scrollToBottom({bool jump = false}) {
     if (!mounted || !_scroll.hasClients) return;
-    final target = _scroll.position.maxScrollExtent;
     if (jump || MeowoMotion.reduce(context)) {
-      _scroll.jumpTo(target);
+      if (_scroll.offset != 0.0) _scroll.jumpTo(0.0);
     } else {
       unawaited(
         _scroll.animateTo(
-          target,
+          0.0,
           duration: MeowoMotion.enterMedium,
           curve: MeowoMotion.standard,
         ),
@@ -1306,9 +1304,6 @@ class MemoScreenState extends State<MemoScreen> {
         final memos = memoController.memos;
         if (!_didInitialScroll && memos.isNotEmpty) {
           _didInitialScroll = true;
-          WidgetsBinding.instance.addPostFrameCallback(
-            (_) => _scrollToBottom(jump: true),
-          );
         }
 
         final visibleMemoIds = {for (final m in memos) m.id};
@@ -1404,7 +1399,11 @@ class MemoScreenState extends State<MemoScreen> {
         final listBottomPad = usePortraitImmersiveBottom
             ? stableBottomBarHeight + widget.bottomContentInset + 10.0
             : (shortViewport ? 8.0 : 16.0);
-        final mainFeedContent = memos.isEmpty
+        final loadingInitial =
+            !memoController.initialized && memoController.loadingInitial;
+        final mainFeedContent = loadingInitial
+            ? const SizedBox.expand()
+            : memos.isEmpty
             ? Padding(
                 padding: EdgeInsets.only(
                   top: usePortraitOverlayHeader
@@ -1452,6 +1451,7 @@ class MemoScreenState extends State<MemoScreen> {
               )
             : ListView.builder(
                 controller: _scroll,
+                reverse: true,
                 padding: EdgeInsets.fromLTRB(
                   hPad,
                   listTopPad,
@@ -1460,7 +1460,7 @@ class MemoScreenState extends State<MemoScreen> {
                 ),
                 itemCount: entries.length + (memoController.hasMore ? 1 : 0),
                 itemBuilder: (context, rawIndex) {
-                  if (memoController.hasMore && rawIndex == 0) {
+                  if (memoController.hasMore && rawIndex == entries.length) {
                     return Padding(
                       padding: const EdgeInsets.symmetric(vertical: 8),
                       child: Center(
@@ -1485,7 +1485,7 @@ class MemoScreenState extends State<MemoScreen> {
                       ),
                     );
                   }
-                  final index = rawIndex - (memoController.hasMore ? 1 : 0);
+                  final index = entries.length - 1 - rawIndex;
                   final entry = entries[index];
                   if (entry.dayLabel != null) {
                     return Padding(

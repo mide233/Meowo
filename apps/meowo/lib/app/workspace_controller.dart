@@ -168,7 +168,7 @@ class WorkspaceController extends ChangeNotifier {
     if (next == HomeSection.todo && !todoController.initialized) {
       todoController.refresh();
     } else if (next == HomeSection.memo && !memoController.initialized) {
-      memoController.refresh();
+      unawaited(memoController.ensureInitializedAsync());
     }
     _notifyShell();
     if (next == HomeSection.library) {

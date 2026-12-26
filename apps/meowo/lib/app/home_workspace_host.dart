@@ -156,13 +156,25 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
     // Strictly ignore offstage IndexedStack tabs so viewport changes on hidden
     // tabs never bounce or flicker the visible search bar.
     if (ownerSection != widget.workspace.homeSection) return false;
+    bool isReversed(ScrollMetrics m) => m.axisDirection == AxisDirection.up;
+    double distanceFromTop(ScrollMetrics m) =>
+        isReversed(m) ? math.max(0.0, m.maxScrollExtent - m.pixels) : m.pixels;
+    ScrollDirection normalizedDir(ScrollMetrics m, ScrollDirection d) {
+      if (!isReversed(m)) return d;
+      return switch (d) {
+        ScrollDirection.forward => ScrollDirection.reverse,
+        ScrollDirection.reverse => ScrollDirection.forward,
+        ScrollDirection.idle => ScrollDirection.idle,
+      };
+    }
+
     if (notification is ScrollMetricsNotification) {
       if (notification.metrics.axis != Axis.vertical ||
           _isFromEditableText(notification.context)) {
         return false;
       }
       if (_searchCollapsePx.value > 0.5 &&
-          (notification.metrics.pixels <= 0.5 ||
+          (distanceFromTop(notification.metrics) <= 0.5 ||
               notification.metrics.maxScrollExtent < _searchBarHeight * 1.4)) {
         _snapSearchTo(0.0);
       }
@@ -178,9 +190,10 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
           _isFromEditableText(notification.context)) {
         return false;
       }
-      _activeUserScrollDir = notification.direction;
-      if (notification.direction != ScrollDirection.idle) {
-        _lastUserScrollDir = notification.direction;
+      final dir = normalizedDir(notification.metrics, notification.direction);
+      _activeUserScrollDir = dir;
+      if (dir != ScrollDirection.idle) {
+        _lastUserScrollDir = dir;
       }
     } else if (notification is ScrollUpdateNotification) {
       if (notification.metrics.axis != Axis.vertical || _ignoreActiveScroll) {
@@ -199,9 +212,10 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
       if (notification.metrics.maxScrollExtent < _searchBarHeight * 1.4) {
         return false;
       }
-      final delta = notification.scrollDelta ?? 0.0;
-      if (delta == 0.0) return false;
-      final pixels = notification.metrics.pixels;
+      final rawDelta = notification.scrollDelta ?? 0.0;
+      if (rawDelta == 0.0) return false;
+      final delta = isReversed(notification.metrics) ? -rawDelta : rawDelta;
+      final pixels = distanceFromTop(notification.metrics);
       final maxAllowed = math.min(_searchBarHeight, math.max(0.0, pixels));
       if (delta > 0) {
         // Scrolling down (finger dragging up): tuck search bar away 1:1.
@@ -242,7 +256,7 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
         _ignoreActiveScroll = false;
         return false;
       }
-      final pixels = notification.metrics.pixels;
+      final pixels = distanceFromTop(notification.metrics);
       final cur = _searchCollapsePx.value;
       _isUserDrag = false;
       _activeUserScrollDir = ScrollDirection.idle;

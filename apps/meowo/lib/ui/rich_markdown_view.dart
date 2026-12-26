@@ -54,6 +54,70 @@ class MeowoRichMarkdownView extends StatelessWidget {
     r'^[ \t]*(?:>[ \t]*)*(?:[-*+]|\d+[.)])[ \t]+\[[ xX]\][ \t]',
     multiLine: true,
   );
+
+  /// Conservative O(L) scan that detects whether [text] may contain any
+  /// Markdown/HTML/autolink construct. Pure plain text (most quick memos)
+  /// bypasses `flutter_markdown` AST parsing entirely with identical styling.
+  static bool _mayContainMarkdown(String text) {
+    final len = text.length;
+    var atLineStart = true;
+    for (var i = 0; i < len; i++) {
+      final c = text.codeUnitAt(i);
+      if (c == 0x0A || c == 0x0D) {
+        atLineStart = true;
+        continue;
+      }
+      if (atLineStart && (c == 0x20 || c == 0x09)) {
+        continue;
+      }
+      // Special inline/block Markdown markers: # * _ ` [ ] > ~ \ | < !
+      if (c == 0x23 || // #
+          c == 0x2A || // *
+          c == 0x5F || // _
+          c == 0x60 || // `
+          c == 0x5B || // [
+          c == 0x5D || // ]
+          c == 0x3E || // >
+          c == 0x7E || // ~
+          c == 0x5C || // \
+          c == 0x7C || // |
+          c == 0x3C || // <
+          c == 0x21) { // !
+        return true;
+      }
+      if (atLineStart) {
+        // Unordered list `- ` / `+ `, thematic break `---`, or ordered `1. `
+        if ((c == 0x2D || c == 0x2B || c == 0x3D) &&
+            i + 1 < len &&
+            (text.codeUnitAt(i + 1) == 0x20 ||
+                text.codeUnitAt(i + 1) == 0x09 ||
+                text.codeUnitAt(i + 1) == c)) {
+          return true;
+        }
+        if (c >= 0x30 && c <= 0x39) {
+          var j = i + 1;
+          while (j < len &&
+              text.codeUnitAt(j) >= 0x30 &&
+              text.codeUnitAt(j) <= 0x39) {
+            j++;
+          }
+          if (j < len &&
+              (text.codeUnitAt(j) == 0x2E || text.codeUnitAt(j) == 0x29)) {
+            return true;
+          }
+        }
+        atLineStart = false;
+      }
+      // Autolink URLs (`http://`, `https://`, `www.`)
+      if ((c == 0x68 || c == 0x48) && i + 7 < len) {
+        final sub = text.substring(i, i + 7).toLowerCase();
+        if (sub == 'http://' || sub == 'https:/') return true;
+      } else if ((c == 0x77 || c == 0x57) && i + 4 < len) {
+        if (text.substring(i, i + 4).toLowerCase() == 'www.') return true;
+      }
+    }
+    return false;
+  }
   static const int _kSegmentCacheCapacity = 128;
   static final LinkedHashMap<
     ({String data, bool extractTasks, bool wikiLinks}),
@@ -127,8 +191,17 @@ class MeowoRichMarkdownView extends StatelessWidget {
     final hasInteractiveTasks =
         onMarkdownChanged != null && _kInteractiveTaskRe.hasMatch(data);
 
-    // Zero-overhead fast path when plain Markdown without math, wiki-links, or tasks.
+    // Zero-overhead fast path for plain text without any Markdown syntax,
+    // math, wiki-links, or interactive tasks (skips flutter_markdown AST).
     if (!hasMath && !hasWikiLinks && !hasInteractiveTasks) {
+      if (!_mayContainMarkdown(data)) {
+        final trimmed = data.trim();
+        if (trimmed.isEmpty) return const SizedBox.shrink();
+        final pStyle = effectiveSheet.p ?? theme.textTheme.bodyMedium;
+        return selectable
+            ? SelectableText(trimmed, style: pStyle)
+            : Text(trimmed, style: pStyle);
+      }
       return MarkdownBody(
         data: data,
         shrinkWrap: shrinkWrap,
