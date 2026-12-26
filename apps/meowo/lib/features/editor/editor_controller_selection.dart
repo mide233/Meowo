@@ -62,6 +62,46 @@ extension _EditorControllerSelection on EditorController {
         }
       }
     }
+    for (final layer in page.layers.reversed) {
+      if (!layer.visible || !layer.locked) continue;
+      for (final element in layer.elements.reversed) {
+        final bool hit;
+        switch (element) {
+          case StrokeElement():
+            hit = strokeTouches(
+              element,
+              point,
+              math.max(8.0, element.width * 0.5 + 6.0),
+            );
+          case TextElement():
+            hit = rotatedRectContains(
+              element.bounds,
+              element.rotation,
+              point,
+              inflate: 4,
+            );
+          case ImageElement():
+            hit = rotatedRectContains(
+              element.bounds,
+              element.rotation,
+              point,
+              inflate: 4,
+            );
+          case AttachmentElement():
+            hit = rotatedRectContains(
+              element.bounds,
+              element.rotation,
+              point,
+              inflate: 4,
+            );
+        }
+        if (hit) {
+          _lastBlockedLayerId = layer.id;
+          _notice('layer_locked');
+          return false;
+        }
+      }
+    }
     if (additive) return false;
     if (_selectedIds.isNotEmpty) {
       _selectedIds.clear();
@@ -95,6 +135,32 @@ extension _EditorControllerSelection on EditorController {
           hit = rotatedRectIntersectsPolygon(element.bounds, rot, polygon);
         }
         if (hit) hits.add(element.id);
+      }
+    }
+    if (hits.isEmpty) {
+      for (final layer in page.layers.reversed) {
+        if (!layer.visible || !layer.locked) continue;
+        for (final element in layer.elements) {
+          final bool hit;
+          if (element is StrokeElement) {
+            hit = rectangle
+                ? strokeIntersectsRect(element, bounds)
+                : strokeIntersectsPolygon(element, polygon);
+          } else {
+            final double rot = switch (element) {
+              TextElement() => element.rotation,
+              ImageElement() => element.rotation,
+              AttachmentElement() => element.rotation,
+              StrokeElement() => 0,
+            };
+            hit = rotatedRectIntersectsPolygon(element.bounds, rot, polygon);
+          }
+          if (hit) {
+            _lastBlockedLayerId = layer.id;
+            _notice('layer_locked');
+            return;
+          }
+        }
       }
     }
     if (additive) {

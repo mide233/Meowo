@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -760,6 +761,52 @@ void main() {
     await tester.tap(unlockAction);
     await tester.pumpAndSettle();
     expect(controller.activeLayer!.locked, isFalse);
+
+    // Draw a stroke on the unlocked layer, then lock it and verify:
+    // 1) Pen drag immediately shows the locked notice WITHOUT needing an extra rebuild;
+    // 2) Repeated pen drags keep the notice visible without flicker-hiding it;
+    // 3) Select tap on the locked stroke ALSO triggers the locked notice & unlocks that layer.
+    controller.addStroke(
+      const [Offset(120, 140), Offset(220, 140)],
+      const [0.8, 0.8],
+      false,
+    );
+    await tester.pumpAndSettle();
+    controller.setLayerLocked(activeLayerId, true);
+    controller.setTool(EditorTool.pen);
+    await tester.pumpAndSettle();
+
+    final canvasCenter = tester.getCenter(find.byKey(const ValueKey('meowo-canvas')));
+    final g1 = await tester.startGesture(canvasCenter, kind: PointerDeviceKind.stylus);
+    await g1.moveBy(const Offset(30, 10));
+    await g1.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const ValueKey('notice-unlock-layer')), findsOneWidget);
+
+    // Repeated attempt on locked layer must NOT hide the active SnackBar.
+    final g2 = await tester.startGesture(canvasCenter, kind: PointerDeviceKind.stylus);
+    await g2.moveBy(const Offset(20, 15));
+    await g2.up();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byKey(const ValueKey('notice-unlock-layer')), findsOneWidget);
+
+    // Dismiss snack, switch to a second unlocked layer, then try selecting the
+    // stroke on the locked first layer -> notice appears and unlocks first layer.
+    await tester.pump(const Duration(seconds: 7));
+    await tester.pumpAndSettle();
+    controller.addLayer();
+    await tester.pumpAndSettle();
+    expect(controller.activeLayer!.id, isNot(activeLayerId));
+    expect(controller.activeLayer!.locked, isFalse);
+
+    controller.selectAt(const Offset(170, 140));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const ValueKey('notice-unlock-layer')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('notice-unlock-layer')));
+    await tester.pumpAndSettle();
+    expect(controller.page!.layerById(activeLayerId)!.locked, isFalse);
   });
 
   testWidgets('Reader progress scrubber shows floating live page preview pill while dragging', (tester) async {

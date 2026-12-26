@@ -158,10 +158,12 @@ extension _EditorControllerPages on EditorController {
     final owner = _layerContainingElement(page, id);
     if (owner == null) return false;
     if (!owner.visible) {
+      _lastBlockedLayerId = owner.id;
       _notice('layer_hidden');
       return false;
     }
     if (owner.locked) {
+      _lastBlockedLayerId = owner.id;
       _notice('layer_locked');
       return false;
     }

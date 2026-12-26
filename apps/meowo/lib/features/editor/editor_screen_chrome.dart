@@ -17,46 +17,84 @@ extension _EditorScreenChrome on EditorScreenState {
     if (code == null) return;
     controller.notice.value = null;
     if (!mounted) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      if (code == 'save_failed') {
-        _notifySaveFailure();
+    // Dispatch immediately when outside build/layout so PointerDown notices on
+    // locked/hidden layers appear on the very first frame without waiting for
+    // an unrelated rebuild.
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.idle) {
+      _presentNotice(code);
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _presentNotice(code);
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    }
+  }
+
+  void _presentNotice(String code) {
+    if (!mounted) return;
+    if (code == 'save_failed') {
+      _notifySaveFailure();
+      return;
+    }
+    final l10n = context.l10n;
+    if ((code == 'layer_locked' || code == 'layer_hidden') &&
+        !controller.readOnly) {
+      final targetId = controller.lastBlockedLayerId ?? controller.activeLayerId;
+      // Keep an already-visible identical locked/hidden notice for the same
+      // layer calm instead of flickering/cancelling it on repeated touches.
+      if (_activeNoticeSnack != null &&
+          _activeNoticeCode == code &&
+          _activeNoticeLayerId == targetId) {
         return;
       }
-      final l10n = context.l10n;
-      if ((code == 'layer_locked' || code == 'layer_hidden') &&
-          !controller.readOnly) {
-        final activeId = controller.activeLayerId;
-        if (activeId != null) {
-          final accessible = MediaQuery.accessibleNavigationOf(context);
-          final isLocked = code == 'layer_locked';
-          _showSnack(
-            _noticeText(l10n, code),
-            duration: accessible
-                ? const Duration(minutes: 1)
-                : const Duration(seconds: 6),
-            action: SnackBarAction(
-              key: ValueKey(
-                isLocked ? 'notice-unlock-layer' : 'notice-show-layer',
-              ),
-              label: isLocked ? l10n.layerUnlock : l10n.layerShow,
-              onPressed: () {
-                if (!controller.isDisposed) {
-                  if (isLocked) {
-                    controller.setLayerLocked(activeId, false);
-                  } else {
-                    controller.setLayerVisibility(activeId, true);
+      final targetLayer =
+          targetId != null ? controller.page?.layerById(targetId) : null;
+      final isLocked = code == 'layer_locked';
+      final canQuickFix =
+          targetLayer != null &&
+          (isLocked ? targetLayer.locked : !targetLayer.visible);
+      final snackController = _showSnack(
+        _noticeText(l10n, code),
+        duration: MediaQuery.accessibleNavigationOf(context)
+            ? const Duration(minutes: 1)
+            : const Duration(seconds: 6),
+        action: canQuickFix
+            ? SnackBarAction(
+                key: ValueKey(
+                  isLocked ? 'notice-unlock-layer' : 'notice-show-layer',
+                ),
+                label: isLocked ? l10n.layerUnlock : l10n.layerShow,
+                onPressed: () {
+                  if (!controller.isDisposed) {
+                    if (isLocked) {
+                      controller.setLayerLocked(targetLayer.id, false);
+                    } else {
+                      controller.setLayerVisibility(targetLayer.id, true);
+                    }
                   }
-                }
-              },
-            ),
-          );
-          return;
-        }
-      }
-      _showSnack(_noticeText(l10n, code), duration: const Duration(seconds: 3));
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
+                },
+              )
+            : null,
+      );
+      _activeNoticeCode = code;
+      _activeNoticeLayerId = targetId;
+      _activeNoticeSnack = snackController;
+      unawaited(
+        snackController?.closed.whenComplete(() {
+          if (identical(_activeNoticeSnack, snackController)) {
+            _activeNoticeSnack = null;
+            _activeNoticeCode = null;
+            _activeNoticeLayerId = null;
+          }
+        }),
+      );
+      return;
+    }
+    _activeNoticeSnack = null;
+    _activeNoticeCode = null;
+    _activeNoticeLayerId = null;
+    _showSnack(_noticeText(l10n, code), duration: const Duration(seconds: 3));
   }
 
   String _noticeText(AppLocalizations l10n, String code) {

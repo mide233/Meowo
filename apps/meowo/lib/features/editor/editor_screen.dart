@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../../app/workspace_controller.dart';
@@ -222,6 +223,10 @@ class EditorScreenState extends State<EditorScreen>
   AudioNoteController? _audioNotes;
   bool _audioBarOpen = false;
   bool _textFieldFocusActive = false;
+  String? _activeNoticeCode;
+  String? _activeNoticeLayerId;
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>?
+      _activeNoticeSnack;
   EditorController get controller => widget.controller;
 
   bool get _readerSearchBarVisible =>
@@ -359,6 +364,9 @@ class EditorScreenState extends State<EditorScreen>
       _epubReflowActive = false;
       _focusMode = false;
       _hasToggledReaderMode = false;
+      _activeNoticeSnack = null;
+      _activeNoticeCode = null;
+      _activeNoticeLayerId = null;
       _layersPanelOpen = false;
       _navPanelOpen = false;
       _navPanelUserToggled = false;

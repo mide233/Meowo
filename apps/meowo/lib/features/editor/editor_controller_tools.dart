@@ -621,11 +621,17 @@ extension _EditorControllerTools on EditorController {
     final layer = activeLayer;
     if (layer == null) return null;
     if (!layer.visible) {
-      if (notify) _notice('layer_hidden');
+      if (notify) {
+        _lastBlockedLayerId = layer.id;
+        _notice('layer_hidden');
+      }
       return null;
     }
     if (layer.locked) {
-      if (notify) _notice('layer_locked');
+      if (notify) {
+        _lastBlockedLayerId = layer.id;
+        _notice('layer_locked');
+      }
       return null;
     }
     return layer;
@@ -780,6 +786,7 @@ extension _EditorControllerTools on EditorController {
     if (candidates.isEmpty) {
       if (!_eraseNotified) {
         _eraseNotified = true;
+        _lastBlockedLayerId = active?.id;
         _notice(active == null || !active.visible ? 'layer_hidden' : 'layer_locked');
       }
       return;
@@ -818,7 +825,28 @@ extension _EditorControllerTools on EditorController {
       totalDelta += elements.length - oldLength;
       newLayers.add(layer.copyWith(elements: elements));
     }
-    if (!changed) return;
+    if (!changed) {
+      if (!_eraseNotified && _eraseAllLayers) {
+        for (final layer in page.layers.reversed) {
+          if (!layer.visible || !layer.locked) continue;
+          for (final element in layer.elements) {
+            if (element is! StrokeElement) continue;
+            if (_eraserHighlighterOnly && !element.highlighter) continue;
+            final radius = element.width * 0.5 + _eraserRadius;
+            final hits = singlePoint
+                ? strokeTouches(element, to, radius)
+                : strokeTouchesSegment(element, from, to, radius);
+            if (hits) {
+              _eraseNotified = true;
+              _lastBlockedLayerId = layer.id;
+              _notice('layer_locked');
+              return;
+            }
+          }
+        }
+      }
+      return;
+    }
     _eraseChanged = true;
     _page = page.copyWith(layers: newLayers);
     _cachePage(_page!);

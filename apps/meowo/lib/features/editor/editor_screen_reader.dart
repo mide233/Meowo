@@ -356,13 +356,13 @@ extension _EditorScreenReader on EditorScreenState {
     }
   }
 
-  void _showSnack(
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _showSnack(
     String message, {
     SnackBarAction? action,
     Duration duration = const Duration(seconds: 2),
     double? bottomMargin,
   }) {
-    if (!mounted) return;
+    if (!mounted) return null;
     final viewportWidth = MediaQuery.sizeOf(context).width;
     final horizontalMargin = viewportWidth > 680
         ? ((viewportWidth - 520) / 2).clamp(16.0, 480.0)
@@ -374,25 +374,25 @@ extension _EditorScreenReader on EditorScreenState {
                   (controller.hasTextSelection ? 44.0 : 0.0) +
                   (_readerSearchBarVisible ? 56.0 : 0.0)
             : (controller.hasTextSelection ? 158.0 : 120.0));
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(message),
-          action: action,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
-          margin: EdgeInsets.fromLTRB(
-            horizontalMargin,
-            0,
-            horizontalMargin,
-            effectiveBottomMargin,
-          ),
-          duration: duration,
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    return messenger.showSnackBar(
+      SnackBar(
+        content: Text(message),
+        action: action,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
         ),
-      );
+        margin: EdgeInsets.fromLTRB(
+          horizontalMargin,
+          0,
+          horizontalMargin,
+          effectiveBottomMargin,
+        ),
+        duration: duration,
+      ),
+    );
   }
 
   Future<void> _toggleBookmark() async {

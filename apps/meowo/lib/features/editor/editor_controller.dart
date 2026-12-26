@@ -261,6 +261,8 @@ class EditorController extends ChangeNotifier {
   int _vectorGeneration = 0;
   bool _disposed = false;
   final ValueNotifier<String?> notice = ValueNotifier<String?>(null);
+  String? _lastBlockedLayerId;
+  String? get lastBlockedLayerId => _lastBlockedLayerId;
 
   // Reading mode and resources.
   bool _readerMode = false;
