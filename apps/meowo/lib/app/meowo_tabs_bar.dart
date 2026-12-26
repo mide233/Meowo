@@ -8,6 +8,7 @@ class _TabsBar extends StatefulWidget {
     this.showLibraryTab = true,
     this.showSplitActions = true,
     this.showSaveIndicator = true,
+    this.includeTopSafeArea = true,
     this.tabsStripKey,
     this.tabsVisibility,
     this.scrollOffsetNotifier,
@@ -25,6 +26,7 @@ class _TabsBar extends StatefulWidget {
   final bool showLibraryTab;
   final bool showSplitActions;
   final bool showSaveIndicator;
+  final bool includeTopSafeArea;
   final GlobalKey? tabsStripKey;
   final Animation<double>? tabsVisibility;
   final ValueNotifier<double>? scrollOffsetNotifier;
@@ -466,6 +468,7 @@ class _TabsBarState extends State<_TabsBar> {
     return Material(
       color: scheme.surface,
       child: SafeArea(
+        top: widget.includeTopSafeArea,
         bottom: false,
         child: Container(
           height: MeowoControl.topBarHeight,

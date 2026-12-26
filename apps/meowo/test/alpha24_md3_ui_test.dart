@@ -180,6 +180,35 @@ void main() {
     final portTabsRect = tester.getRect(find.byKey(const ValueKey('meowo-tabs-bar')));
     expect(portTabsRect.top, lessThanOrEqualTo(12.0));
     expect(portTabsRect.height, lessThanOrEqualTo(48.0));
+
+    // Switch back to landscape with 28dp status bar and toggle Split Screen
+    // on & off: status bar inset never collapses below 28dp and right split
+    // pane animates smoothly without overflow.
+    _setPhoneSurface(tester, const Size(1138, 711));
+    tester.view.viewPadding = const FakeViewPadding(top: 28);
+    tester.view.padding = const FakeViewPadding(top: 28);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('tabs-split-toggle')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    final midSplitRect = tester.getRect(find.byKey(const ValueKey('meowo-split-view')));
+    expect(midSplitRect.top, greaterThanOrEqualTo(28.0));
+    expect(find.byKey(const ValueKey('split-screen-divider')), findsOneWidget);
+    await tester.pumpAndSettle();
+    final fullSplitRect = tester.getRect(find.byKey(const ValueKey('meowo-split-view')));
+    expect(fullSplitRect.top, closeTo(76.0, 1.0));
+
+    // Close split screen smoothly back to single merged 48dp top bar.
+    await tester.tap(find.byKey(const ValueKey('tabs-split-toggle')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(
+      tester.getRect(find.byKey(const ValueKey('meowo-split-view'))).top,
+      greaterThanOrEqualTo(28.0),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('meowo-split-view')), findsNothing);
   });
 
   testWidgets('EPUB Reflow Aa typography sheet fits 360dp narrow phone with zero overflow', (tester) async {

@@ -203,7 +203,13 @@ class _MeowoShellState extends State<MeowoShell>
   final GlobalKey _editorTabsSlotKey = GlobalKey();
   late final AnimationController _shellTransitionController;
   late final AnimationController _splitResetController;
+  late final AnimationController _splitOpenController;
+  late final CurvedAnimation _splitOpenCurve;
   double _splitResetFrom = 0.5;
+  bool _lastSplitActive = false;
+  bool _lastSplitHadDoc = false;
+  bool _suppressSplitStatus = false;
+  EditorController? _closingSplitCompanion;
   late final CurvedAnimation _shellCurve;
   late final CurvedAnimation _editorFadeEnter;
   late final CurvedAnimation _editorFadeClose;
@@ -301,6 +307,28 @@ class _MeowoShellState extends State<MeowoShell>
         final next = ui.lerpDouble(_splitResetFrom, 0.5, t) ?? 0.5;
         workspace.setSplitRatio(next);
       });
+    _lastSplitActive = workspace.isSplitScreen;
+    _lastSplitHadDoc = workspace.activeTab != null;
+    _splitOpenController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 240),
+      reverseDuration: const Duration(milliseconds: 200),
+      value: workspace.isSplitScreen ? 1.0 : 0.0,
+    )..addStatusListener((status) {
+        if (_suppressSplitStatus || !mounted) return;
+        if (status == AnimationStatus.dismissed) {
+          setState(() {
+            _closingSplitCompanion = null;
+          });
+        } else if (status == AnimationStatus.completed) {
+          setState(() {});
+        }
+      });
+    _splitOpenCurve = CurvedAnimation(
+      parent: _splitOpenController,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInOutCubic,
+    );
     _shellTransitionController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 240),
@@ -414,6 +442,8 @@ class _MeowoShellState extends State<MeowoShell>
     _editorFadeEnter.dispose();
     _shellCurve.dispose();
     _tabsScrollOffset.dispose();
+    _splitOpenCurve.dispose();
+    _splitOpenController.dispose();
     _splitResetController.dispose();
     _shellTransitionController.dispose();
     _openTempCleanupTimer?.cancel();
@@ -708,6 +738,7 @@ class _MeowoShellState extends State<MeowoShell>
             bool showLibraryTab = true,
             bool showSplitActions = true,
             bool showSaveIndicator = true,
+            bool includeTopSafeArea = true,
             GlobalKey? tabsStripKey,
             Animation<double>? tabsVisibility,
           }) => _TabsBar(
@@ -717,6 +748,7 @@ class _MeowoShellState extends State<MeowoShell>
             showLibraryTab: showLibraryTab,
             showSplitActions: showSplitActions,
             showSaveIndicator: showSaveIndicator,
+            includeTopSafeArea: includeTopSafeArea,
             tabsStripKey: tabsStripKey,
             tabsVisibility: tabsVisibility,
             scrollOffsetNotifier: _tabsScrollOffset,
@@ -842,6 +874,39 @@ class _MeowoShellState extends State<MeowoShell>
               ? 'shell-library'
               : 'shell-workspace';
           final reducedNow = MeowoMotion.reduce(context);
+          // Drive the choreographed Split Screen open/close animation only
+          // when toggling Split while staying inside the document workspace.
+          final nowInDoc = currentTab != null;
+          if (splitActive != _lastSplitActive || nowInDoc != _lastSplitHadDoc) {
+            final toggledInWorkspace =
+                _lastSplitHadDoc && nowInDoc && (splitActive != _lastSplitActive);
+            final prevSecondary = _renderedSecondaryTab;
+            _lastSplitActive = splitActive;
+            _lastSplitHadDoc = nowInDoc;
+            if (reducedNow || !toggledInWorkspace || !useTabletShell) {
+              _closingSplitCompanion = null;
+              _suppressSplitStatus = true;
+              _splitOpenController.value = splitActive ? 1.0 : 0.0;
+              _suppressSplitStatus = false;
+            } else if (splitActive) {
+              _closingSplitCompanion = null;
+              _splitOpenController.forward();
+            } else {
+              _closingSplitCompanion =
+                  (prevSecondary != null && !prevSecondary.isDisposed)
+                      ? prevSecondary
+                      : null;
+              _splitOpenController.reverse();
+            }
+          }
+          final splitAnimating =
+              useTabletShell &&
+              currentTab != null &&
+              _splitOpenController.isAnimating;
+          final splitChromeVisible =
+              useTabletShell &&
+              currentTab != null &&
+              (splitActive || !_splitOpenController.isDismissed);
           if (_tabsFlightActive &&
               (!useTabletShell || splitActive || workspace.tabs.isEmpty)) {
             _tabsFlightActive = false;
@@ -1061,17 +1126,25 @@ class _MeowoShellState extends State<MeowoShell>
           final isCloseTransition =
               _shellTransition == _ShellTransitionKind.closeDocument;
           final displayTab = currentTab ?? _renderedEditorTab;
-          final displayCompanion = currentTab != null
-              ? companionTab
+          final rawCompanion = currentTab != null
+              ? (companionTab ??
+                    (!splitActive && !_splitOpenController.isDismissed
+                        ? _closingSplitCompanion
+                        : null))
               : _renderedSecondaryTab;
+          final displayCompanion =
+              rawCompanion != null && !rawCompanion.isDisposed
+                  ? rawCompanion
+                  : null;
           final hasCompanionDoc =
               displayCompanion != null &&
-              !displayCompanion.isDisposed &&
               !identical(displayTab, displayCompanion);
           final displaySplitActive =
               viewportWidth >= 680 &&
               displayTab != null &&
-              (workspace.isSplitScreen || hasCompanionDoc);
+              (workspace.isSplitScreen ||
+                  hasCompanionDoc ||
+                  (currentTab != null && !_splitOpenController.isDismissed));
 
           final useExitSnapshot =
               currentTab == null &&
@@ -1119,142 +1192,166 @@ class _MeowoShellState extends State<MeowoShell>
                       ? constraints.maxWidth
                       : viewportWidth;
 
-                  return ValueListenableBuilder<double>(
-                    valueListenable: workspace.splitRatioNotifier,
-                    builder: (context, splitRatio, _) {
+                  return AnimatedBuilder(
+                    animation: Listenable.merge([
+                      workspace.splitRatioNotifier,
+                      _splitOpenCurve,
+                    ]),
+                    builder: (context, _) {
+                      final splitRatio = workspace.splitRatioNotifier.value;
+                      final splitT = _splitOpenCurve.value.clamp(0.0, 1.0);
+                      final isAnimatingSplit =
+                          splitAnimating ||
+                          (splitT > 0.001 && splitT < 0.999);
                       final leftFlex = (splitRatio * 1000).round().clamp(
                         100,
                         900,
                       );
                       final rightFlex = 1000 - leftFlex;
-                      return Row(
-                        children: [
-                          Expanded(
-                            flex: leftFlex,
-                            child: Listener(
-                              behavior: HitTestBehavior.translucent,
-                              onPointerDown: (_) =>
-                                  workspace.setSplitFocusSecondary(false),
-                              child: Column(
-                                children: [
-                                  AnimatedContainer(
-                                    duration: MeowoMotion.reduce(context)
-                                        ? Duration.zero
-                                        : MeowoMotion.enterFast,
-                                    height: 2,
-                                    color: !rightFocused
-                                        ? scheme.primary
-                                        : Colors.transparent,
-                                  ),
-                                  Expanded(
-                                    child: EditorScreen(
-                                      key: _editorKey,
-                                      controller: displayTab,
-                                      workspace: workspace,
-                                    ),
-                                  ),
-                                ],
+                      final leftPane = Listener(
+                        behavior: HitTestBehavior.translucent,
+                        onPointerDown: (_) =>
+                            workspace.setSplitFocusSecondary(false),
+                        child: Column(
+                          children: [
+                            AnimatedContainer(
+                              duration: MeowoMotion.reduce(context)
+                                  ? Duration.zero
+                                  : MeowoMotion.enterFast,
+                              height: 2,
+                              color: (!rightFocused && splitActive)
+                                  ? scheme.primary.withValues(alpha: splitT)
+                                  : Colors.transparent,
+                            ),
+                            Expanded(
+                              child: EditorScreen(
+                                key: _editorKey,
+                                controller: displayTab,
+                                workspace: workspace,
                               ),
                             ),
+                          ],
+                        ),
+                      );
+                      final dividerWidget = MouseRegion(
+                        cursor: SystemMouseCursors.resizeColumn,
+                        child: GestureDetector(
+                          key: const ValueKey('split-screen-divider'),
+                          behavior: HitTestBehavior.opaque,
+                          onDoubleTap: _animateSplitReset,
+                          onHorizontalDragStart: (_) {
+                            _splitResetController.stop();
+                          },
+                          onHorizontalDragUpdate: (details) {
+                            if (totalWidth <= 0) return;
+                            workspace.setSplitRatio(
+                              workspace.splitRatio +
+                                  details.delta.dx / totalWidth,
+                              allowEdgeZone: true,
+                            );
+                          },
+                          onHorizontalDragEnd: (_) => unawaited(
+                            _guard(workspace.finishSplitDrag),
                           ),
-                          MouseRegion(
-                            cursor: SystemMouseCursors.resizeColumn,
-                            child: GestureDetector(
-                              key: const ValueKey('split-screen-divider'),
-                              behavior: HitTestBehavior.opaque,
-                              onDoubleTap: _animateSplitReset,
-                              onHorizontalDragStart: (_) {
-                                _splitResetController.stop();
-                              },
-                              onHorizontalDragUpdate: (details) {
-                                if (totalWidth <= 0) return;
-                                workspace.setSplitRatio(
-                                  workspace.splitRatio +
-                                      details.delta.dx / totalWidth,
-                                  allowEdgeZone: true,
-                                );
-                              },
-                              onHorizontalDragEnd: (_) => unawaited(
-                                _guard(workspace.finishSplitDrag),
-                              ),
-                              onHorizontalDragCancel: () =>
-                                  workspace.setSplitRatio(workspace.splitRatio),
+                          onHorizontalDragCancel: () =>
+                              workspace.setSplitRatio(workspace.splitRatio),
+                          child: Container(
+                            width: 14,
+                            color: scheme.surfaceContainerHighest.withValues(
+                              alpha: 0.72,
+                            ),
+                            child: Center(
                               child: Container(
-                                width: 14,
-                                color: scheme.surfaceContainerHighest
-                                    .withValues(alpha: 0.72),
-                                child: Center(
-                                  child: Container(
-                                    width: 3,
-                                    height: 40,
-                                    decoration: BoxDecoration(
-                                      color: scheme.outline.withValues(
-                                        alpha: 0.55,
-                                      ),
-                                      borderRadius: BorderRadius.circular(2),
-                                    ),
-                                  ),
+                                width: 3,
+                                height: 40,
+                                decoration: BoxDecoration(
+                                  color: scheme.outline.withValues(alpha: 0.55),
+                                  borderRadius: BorderRadius.circular(2),
                                 ),
                               ),
                             ),
                           ),
-                          Expanded(
-                            flex: rightFlex,
-                            child: Listener(
-                              behavior: HitTestBehavior.translucent,
-                              onPointerDown: (_) =>
-                                  workspace.setSplitFocusSecondary(true),
-                              child: Column(
-                                children: [
-                                  AnimatedContainer(
-                                    duration: MeowoMotion.reduce(context)
-                                        ? Duration.zero
-                                        : MeowoMotion.enterFast,
-                                    height: 2,
-                                    color: rightFocused
-                                        ? scheme.primary
-                                        : Colors.transparent,
+                        ),
+                      );
+                      final rightPane = Listener(
+                        behavior: HitTestBehavior.translucent,
+                        onPointerDown: (_) =>
+                            workspace.setSplitFocusSecondary(true),
+                        child: Column(
+                          children: [
+                            AnimatedContainer(
+                              duration: MeowoMotion.reduce(context)
+                                  ? Duration.zero
+                                  : MeowoMotion.enterFast,
+                              height: 2,
+                              color: (rightFocused && splitActive)
+                                  ? scheme.primary.withValues(alpha: splitT)
+                                  : Colors.transparent,
+                            ),
+                            Expanded(
+                              child: hasCompanionDoc
+                                  ? EditorScreen(
+                                      key: _secondaryEditorKey,
+                                      controller: displayCompanion,
+                                      workspace: workspace,
+                                    )
+                                  : _SplitLibraryPickerPane(
+                                      key: const ValueKey(
+                                        'split-library-picker-pane',
+                                      ),
+                                      workspace: workspace,
+                                      primaryTab: displayTab,
+                                      onOpenDocument: (docId) => _guard(
+                                        () => workspace
+                                            .openDocumentInSecondaryPane(docId),
+                                      ),
+                                      onCreateNote: (title, kind, bg) => _guard(
+                                        () => workspace
+                                            .createDocumentInSecondaryPane(
+                                              title: title,
+                                              kind: kind,
+                                              background: bg,
+                                            ),
+                                      ),
+                                      onCloseSplit: () => unawaited(
+                                        _guard(workspace.closeSplitScreenAsync),
+                                      ),
+                                    ),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (isAnimatingSplit) {
+                        const dividerW = 14.0;
+                        final targetRightW =
+                            ((totalWidth - dividerW) * (1.0 - splitRatio))
+                                .clamp(180.0, totalWidth - dividerW);
+                        return Row(
+                          children: [
+                            Expanded(child: leftPane),
+                            ClipRect(
+                              child: Align(
+                                alignment: AlignmentDirectional.centerStart,
+                                widthFactor: splitT,
+                                child: SizedBox(
+                                  width: targetRightW + dividerW,
+                                  child: Row(
+                                    children: [
+                                      dividerWidget,
+                                      Expanded(child: rightPane),
+                                    ],
                                   ),
-                                  Expanded(
-                                    child: hasCompanionDoc
-                                        ? EditorScreen(
-                                            key: _secondaryEditorKey,
-                                            controller: displayCompanion,
-                                            workspace: workspace,
-                                          )
-                                        : _SplitLibraryPickerPane(
-                                            key: const ValueKey(
-                                              'split-library-picker-pane',
-                                            ),
-                                            workspace: workspace,
-                                            primaryTab: displayTab,
-                                            onOpenDocument: (docId) => _guard(
-                                              () => workspace
-                                                  .openDocumentInSecondaryPane(
-                                                    docId,
-                                                  ),
-                                            ),
-                                            onCreateNote: (title, kind, bg) =>
-                                                _guard(
-                                                  () => workspace
-                                                      .createDocumentInSecondaryPane(
-                                                        title: title,
-                                                        kind: kind,
-                                                        background: bg,
-                                                      ),
-                                                ),
-                                            onCloseSplit: () => unawaited(
-                                              _guard(
-                                                workspace
-                                                    .closeSplitScreenAsync,
-                                              ),
-                                            ),
-                                          ),
-                                  ),
-                                ],
+                                ),
                               ),
                             ),
-                          ),
+                          ],
+                        );
+                      }
+                      return Row(
+                        children: [
+                          Expanded(flex: leftFlex, child: leftPane),
+                          dividerWidget,
+                          Expanded(flex: rightFlex, child: rightPane),
                         ],
                       );
                     },
@@ -1412,18 +1509,49 @@ class _MeowoShellState extends State<MeowoShell>
             child: Scaffold(
               body: Column(
                 children: [
-                  MeowoReveal(
-                    visible: showOuterTabsBar,
-                    slideOffset: const Offset(0, -0.35),
-                    alignment: Alignment.topCenter,
-                    child: showOuterTabsBar
-                        ? buildTabsBar(inline: false)
-                        : const SizedBox.shrink(),
-                  ),
+                  if (splitChromeVisible)
+                    AnimatedBuilder(
+                      animation: _splitOpenCurve,
+                      child: buildTabsBar(
+                        inline: false,
+                        includeTopSafeArea: false,
+                      ),
+                      builder: (context, child) {
+                        final splitT = _splitOpenCurve.value.clamp(0.0, 1.0);
+                        return Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ColoredBox(
+                              color: Theme.of(context).colorScheme.surface,
+                              child: SizedBox(
+                                width: double.infinity,
+                                height: topPadding,
+                              ),
+                            ),
+                            ClipRect(
+                              child: Align(
+                                alignment: Alignment.bottomCenter,
+                                heightFactor: splitT,
+                                child: child,
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    )
+                  else
+                    MeowoReveal(
+                      visible: showOuterTabsBar,
+                      slideOffset: const Offset(0, -0.35),
+                      alignment: Alignment.topCenter,
+                      child: showOuterTabsBar
+                          ? buildTabsBar(inline: false)
+                          : const SizedBox.shrink(),
+                    ),
                   Expanded(
                     child: MediaQuery.removePadding(
                       context: context,
-                      removeTop: showOuterTabsBar,
+                      removeTop: splitChromeVisible || showOuterTabsBar,
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
