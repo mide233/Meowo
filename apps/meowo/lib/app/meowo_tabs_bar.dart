@@ -9,6 +9,7 @@ class _TabsBar extends StatefulWidget {
     this.showSplitActions = true,
     this.showSaveIndicator = true,
     this.includeTopSafeArea = true,
+    this.forceSplitChrome = false,
     this.tabsStripKey,
     this.tabsVisibility,
     this.scrollOffsetNotifier,
@@ -27,6 +28,7 @@ class _TabsBar extends StatefulWidget {
   final bool showSplitActions;
   final bool showSaveIndicator;
   final bool includeTopSafeArea;
+  final bool forceSplitChrome;
   final GlobalKey? tabsStripKey;
   final Animation<double>? tabsVisibility;
   final ValueNotifier<double>? scrollOffsetNotifier;
@@ -195,6 +197,11 @@ class _TabsBarState extends State<_TabsBar> {
     final tabHeight =
         (MediaQuery.textScalerOf(context).scale(MeowoType.label) * 1.35 + 16.0)
             .clamp(MeowoControl.tabHeight, MeowoControl.topBarHeight - 6.0);
+    final homeSelected = workspace.activeTab == null && !widget.forceSplitChrome;
+    final showSplitAsActive =
+        workspace.isSplitScreen || widget.forceSplitChrome;
+    final hasSplitActionsHost =
+        workspace.activeTab != null || widget.forceSplitChrome;
     final row = Row(
       children: [
         if (!widget.inline && widget.showLibraryTab) ...[
@@ -203,17 +210,19 @@ class _TabsBarState extends State<_TabsBar> {
             excludeFromSemantics: true,
             child: Semantics(
               button: true,
-              enabled: !importing,
-              selected: workspace.activeTab == null,
+              enabled: !importing && !widget.forceSplitChrome,
+              selected: homeSelected,
               label: l10n.libraryTab,
               child: MeowoPressScale(
-                enabled: !importing,
+                enabled: !importing && !widget.forceSplitChrome,
                 child: Material(
                   color: Colors.transparent,
                   borderRadius: BorderRadius.circular(12),
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
-                    onTap: importing ? null : widget.onShowLibrary,
+                    onTap: importing || widget.forceSplitChrome
+                        ? null
+                        : widget.onShowLibrary,
                     child: AnimatedContainer(
                       duration: reduced ? Duration.zero : MeowoMotion.exitFast,
                       curve: MeowoMotion.standard,
@@ -224,7 +233,7 @@ class _TabsBarState extends State<_TabsBar> {
                       ),
                       padding: const EdgeInsets.symmetric(horizontal: 10),
                       decoration: BoxDecoration(
-                        color: workspace.activeTab == null
+                        color: homeSelected
                             ? scheme.primaryContainer
                             : Colors.transparent,
                         borderRadius: BorderRadius.circular(12),
@@ -232,7 +241,7 @@ class _TabsBarState extends State<_TabsBar> {
                       child: Icon(
                         Icons.auto_stories_outlined,
                         size: MeowoIconSize.sm,
-                        color: workspace.activeTab == null
+                        color: homeSelected
                             ? scheme.onPrimaryContainer
                             : scheme.onSurfaceVariant,
                       ),
@@ -353,11 +362,13 @@ class _TabsBarState extends State<_TabsBar> {
           ),
         if (widget.showSplitActions &&
             MediaQuery.sizeOf(context).width >= 680 &&
-            workspace.activeTab != null &&
-            (!workspace.readOnly || workspace.tabs.length >= 2)) ...[
+            hasSplitActionsHost &&
+            (!workspace.readOnly ||
+                workspace.tabs.length >= 2 ||
+                widget.forceSplitChrome)) ...[
           const SizedBox(height: 20, child: VerticalDivider(width: 1)),
           MeowoReveal(
-            visible: workspace.isSplitScreen,
+            visible: showSplitAsActive,
             axis: Axis.horizontal,
             slideOffset: const Offset(0.15, 0),
             alignment: AlignmentDirectional.centerEnd,
@@ -371,7 +382,10 @@ class _TabsBarState extends State<_TabsBar> {
                   padding: EdgeInsets.zero,
                   constraints: MeowoControl.toolbarIconConstraints,
                   iconSize: MeowoIconSize.md,
-                  onPressed: importing || workspace.secondaryTab == null
+                  onPressed:
+                      importing ||
+                          workspace.secondaryTab == null ||
+                          widget.forceSplitChrome
                       ? null
                       : widget.onSwapSplit,
                   icon: const Icon(Icons.swap_horiz),
@@ -384,7 +398,7 @@ class _TabsBarState extends State<_TabsBar> {
                   iconConstraints: MeowoControl.toolbarIconConstraints,
                   iconSize: MeowoIconSize.md,
                   icon: const Icon(Icons.tune_rounded),
-                  onSelected: importing
+                  onSelected: importing || widget.forceSplitChrome
                       ? null
                       : (action) {
                           switch (action) {
@@ -438,21 +452,23 @@ class _TabsBarState extends State<_TabsBar> {
           ),
           IconButton(
             key: const ValueKey('tabs-split-toggle'),
-            tooltip: workspace.isSplitScreen
+            tooltip: showSplitAsActive
                 ? l10n.splitScreenClose
                 : l10n.splitScreenOpen,
             visualDensity: VisualDensity.compact,
             padding: EdgeInsets.zero,
             constraints: MeowoControl.toolbarIconConstraints,
             iconSize: MeowoIconSize.md,
-            isSelected: workspace.isSplitScreen,
-            onPressed: importing ? null : widget.onToggleSplit,
+            isSelected: showSplitAsActive,
+            onPressed: importing || widget.forceSplitChrome
+                ? null
+                : widget.onToggleSplit,
             icon: MeowoIconSwap(
               child: Icon(
-                workspace.isSplitScreen
+                showSplitAsActive
                     ? Icons.view_sidebar
                     : Icons.vertical_split_outlined,
-                key: ValueKey(workspace.isSplitScreen),
+                key: ValueKey(showSplitAsActive),
               ),
             ),
           ),

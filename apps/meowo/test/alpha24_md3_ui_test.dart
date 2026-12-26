@@ -1289,6 +1289,99 @@ void main() {
     await tester.pumpAndSettle();
     expect(workspace.splitRatio, closeTo(0.5, 0.01));
   });
+
+  testWidgets('Split Screen -> Home keeps split layout stable without vertical jump and flies tab strip horizontally', (tester) async {
+    _setPhoneSurface(tester, const Size(1138, 711));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async {
+      harness.repository.dispose();
+      await harness.dispose();
+    });
+    final workspace = WorkspaceController(repository: harness.repository);
+    addTearDown(workspace.dispose);
+    late String docAId;
+    late String docBId;
+    await tester.runAsync(() async {
+      await workspace.initialize();
+      await workspace.createDocument(title: 'Split A', kind: DocumentKind.paged);
+      docAId = workspace.activeTab!.documentId;
+      await workspace.createDocument(title: 'Split B', kind: DocumentKind.paged);
+      docBId = workspace.activeTab!.documentId;
+      await workspace.showLibrary();
+    });
+
+    await tester.pumpWidget(MeowoApp(workspace: workspace));
+    await tester.pumpAndSettle();
+
+    // Case 1: 1-doc + Split Library Picker -> Home (must keep picker pane intact
+    // during fade-out instead of snapping to full-width single-pane editor!).
+    await tester.runAsync(() async {
+      await workspace.closeTab(workspace.tabs.last);
+      await workspace.openDocument(docAId);
+      await workspace.toggleSplitScreen(notesSuffix: 'Notes');
+    });
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('meowo-split-view')), findsOneWidget);
+    expect(find.byKey(const ValueKey('split-library-picker-pane')), findsOneWidget);
+    final splitTopBefore = tester.getRect(find.byKey(const ValueKey('meowo-split-view'))).top;
+    expect(splitTopBefore, closeTo(48.0, 0.5));
+
+    // Trigger Split Screen -> Home!
+    await tester.runAsync(workspace.showLibrary);
+    await tester.pump();
+    // Frame 0: split view MUST NOT jump up by 48dp, picker pane stays intact,
+    // and flying tab strip is active.
+    expect(find.byKey(const ValueKey('meowo-split-view')), findsOneWidget);
+    expect(find.byKey(const ValueKey('split-library-picker-pane')), findsOneWidget);
+    expect(
+      tester.getRect(find.byKey(const ValueKey('meowo-split-view'))).top,
+      closeTo(splitTopBefore, 0.5),
+    );
+    expect(find.byKey(const ValueKey('meowo-tabs-flight')), findsOneWidget);
+    final flightTopStart =
+        tester.getRect(find.byKey(const ValueKey('meowo-tabs-flight'))).top;
+    final flightLeftStart =
+        tester.getRect(find.byKey(const ValueKey('meowo-tabs-flight'))).left;
+
+    // Mid-transition: first pump starts the post-frame ticker, next advances
+    // 110ms into the 215ms reverse flight; tab strip glides rightward on exact same Y!
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 110));
+    expect(find.byKey(const ValueKey('meowo-tabs-flight')), findsOneWidget);
+    final flightRectMid =
+        tester.getRect(find.byKey(const ValueKey('meowo-tabs-flight')));
+    expect(flightRectMid.top, closeTo(flightTopStart, 0.5));
+    expect(flightRectMid.left, greaterThan(flightLeftStart + 100.0));
+
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('meowo-split-view')), findsNothing);
+    expect(find.byKey(const ValueKey('meowo-tabs-flight')), findsNothing);
+    expect(workspace.activeTab, isNull);
+
+    // Case 2: 2-doc Split Screen -> Home.
+    await tester.runAsync(() async {
+      await workspace.openDocument(docAId);
+      await workspace.openDocument(docBId);
+      await workspace.toggleSplitScreen(notesSuffix: 'Notes');
+    });
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('meowo-split-view')), findsOneWidget);
+    final twoDocTopBefore =
+        tester.getRect(find.byKey(const ValueKey('meowo-split-view'))).top;
+
+    await tester.runAsync(workspace.showLibrary);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('meowo-split-view')), findsOneWidget);
+    expect(
+      tester.getRect(find.byKey(const ValueKey('meowo-split-view'))).top,
+      closeTo(twoDocTopBefore, 0.5),
+    );
+    expect(find.byKey(const ValueKey('meowo-tabs-flight')), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('meowo-split-view')), findsNothing);
+    expect(find.byKey(const ValueKey('meowo-tabs-flight')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }
 
 class _SnapshotOnlyCoverRepo extends MeowoRepository {

@@ -239,6 +239,8 @@ class _MeowoShellState extends State<MeowoShell>
   bool _hadTabsInPreviousBuild = false;
   EditorController? _renderedEditorTab;
   EditorController? _renderedSecondaryTab;
+  bool _renderedSplitActive = false;
+  bool _renderedSplitFocusSecondary = false;
   ui.Image? _closingEditorSnapshot;
   final List<ui.Image> _retiredClosingSnapshots = [];
 
@@ -304,6 +306,8 @@ class _MeowoShellState extends State<MeowoShell>
     _lastShellKey = startsInDoc ? 'shell-workspace' : 'shell-library';
     _renderedEditorTab = workspace.activeTab;
     _renderedSecondaryTab = workspace.secondaryTab;
+    _renderedSplitActive = workspace.isSplitScreen;
+    _renderedSplitFocusSecondary = workspace.splitFocusSecondary;
     _hadTabsInPreviousBuild = workspace.tabs.isNotEmpty;
     _syncObservedReaderModeTab(workspace.activeTab);
     _splitResetController = AnimationController(
@@ -382,6 +386,8 @@ class _MeowoShellState extends State<MeowoShell>
                   workspace.activeTab == null) {
                 _renderedEditorTab = null;
                 _renderedSecondaryTab = null;
+                _renderedSplitActive = false;
+                _renderedSplitFocusSecondary = false;
                 _retireClosingEditorSnapshot();
               }
             });
@@ -886,6 +892,7 @@ class _MeowoShellState extends State<MeowoShell>
             bool showSplitActions = true,
             bool showSaveIndicator = true,
             bool includeTopSafeArea = true,
+            bool forceSplitChrome = false,
             GlobalKey? tabsStripKey,
             Animation<double>? tabsVisibility,
           }) => _TabsBar(
@@ -896,6 +903,7 @@ class _MeowoShellState extends State<MeowoShell>
             showSplitActions: showSplitActions,
             showSaveIndicator: showSaveIndicator,
             includeTopSafeArea: includeTopSafeArea,
+            forceSplitChrome: forceSplitChrome,
             tabsStripKey: tabsStripKey,
             tabsVisibility: tabsVisibility,
             scrollOffsetNotifier: _tabsScrollOffset,
@@ -974,10 +982,14 @@ class _MeowoShellState extends State<MeowoShell>
             _lastActiveDocId = null;
           }
           // Keep live editor controller synced while active; clear safely if
-          // disposed (e.g. closing the last tab).
+          // disposed (e.g. closing the last tab). Also snapshot split state so
+          // exiting Split Screen to Home keeps the full split layout (including
+          // a Split Library Picker pane) intact during the fade-out phase.
           if (currentTab != null) {
             _renderedEditorTab = currentTab;
             _renderedSecondaryTab = companionTab;
+            _renderedSplitActive = effectiveSplitActive;
+            _renderedSplitFocusSecondary = workspace.splitFocusSecondary;
             if (_closingEditorSnapshot != null) {
               _retireClosingEditorSnapshot();
             }
@@ -994,20 +1006,22 @@ class _MeowoShellState extends State<MeowoShell>
           final outgoingWasSplit =
               currentTab == null &&
               _renderedEditorTab != null &&
-              _renderedSecondaryTab != null &&
-              !identical(_renderedEditorTab, _renderedSecondaryTab) &&
+              _renderedSplitActive &&
               viewportWidth >= 680;
           final hideRedundantSinglePhoneTab =
               !useTabletShell &&
               currentTab != null &&
               workspace.tabs.length == 1 &&
               !workspace.isSplitScreen;
+          // On tablet (>= 600dp), Home, Single-Pane Editor, and Split Screen
+          // each host their own 48dp top tab bar inside their full-screen layer
+          // so Split <-> Home and Editor <-> Home transitions never jump by the
+          // outer tab bar height or shift MediaQuery top padding on Frame 0.
           final showOuterTabsBar =
+              !useTabletShell &&
               workspace.tabs.isNotEmpty &&
               !hideOuterTabsInNarrowReader &&
-              !hideRedundantSinglePhoneTab &&
-              !inlineTabsInEditor &&
-              !tabsInsideLibrary;
+              !hideRedundantSinglePhoneTab;
           final shellViewKey = currentTab == null
               ? 'shell-library'
               : 'shell-workspace';
@@ -1038,7 +1052,6 @@ class _MeowoShellState extends State<MeowoShell>
             var connectTabs =
                 !reducedNow &&
                 !splitActive &&
-                !outgoingWasSplit &&
                 useTabletShell &&
                 workspace.tabs.isNotEmpty &&
                 _hadTabsInPreviousBuild &&
@@ -1046,7 +1059,11 @@ class _MeowoShellState extends State<MeowoShell>
             Rect? measuredFrom;
             if (connectTabs && !_tabsFlightActive) {
               measuredFrom = _measureRectInRoot(
-                enteringDoc ? _libraryTabsSlotKey : _editorTabsSlotKey,
+                enteringDoc
+                    ? _libraryTabsSlotKey
+                    : (outgoingWasSplit
+                          ? _splitOuterTabsSlotKey
+                          : _editorTabsSlotKey),
                 enteringDoc ? _libraryRootKey : _editorRootKey,
               );
               // When leaving Book Reader with immersive chrome hidden, skip
@@ -1083,6 +1100,12 @@ class _MeowoShellState extends State<MeowoShell>
                 ),
                 fallbackHeight,
               );
+              final splitFallback = Rect.fromLTWH(
+                58.0,
+                fallbackTop,
+                (viewportWidth - 220.0).clamp(180.0, viewportWidth - 58.0),
+                fallbackHeight,
+              );
               final editorFallback = Rect.fromLTWH(
                 84.0,
                 fallbackTop,
@@ -1094,13 +1117,16 @@ class _MeowoShellState extends State<MeowoShell>
                   measuredFrom.top >= -2.0) {
                 if (enteringDoc) {
                   _lastLibraryTabsRect = measuredFrom;
+                } else if (outgoingWasSplit) {
+                  _lastSplitOuterTabsRect = measuredFrom;
                 } else {
                   _cachedEditorTabsRects[refCacheKey] = measuredFrom;
                 }
               }
               _tabsFlightLibraryRect = _lastLibraryTabsRect ?? libFallback;
-              _tabsFlightEditorRect =
-                  _cachedEditorTabsRects[refCacheKey] ?? editorFallback;
+              _tabsFlightEditorRect = outgoingWasSplit
+                  ? (_lastSplitOuterTabsRect ?? splitFallback)
+                  : (_cachedEditorTabsRects[refCacheKey] ?? editorFallback);
               _tabsFlightActive = true;
               _tabsSlotVisibility.visible = false;
             } else if (_tabsFlightActive) {
@@ -1115,6 +1141,8 @@ class _MeowoShellState extends State<MeowoShell>
               if (!enteringDoc) {
                 _renderedEditorTab = null;
                 _renderedSecondaryTab = null;
+                _renderedSplitActive = false;
+                _renderedSplitFocusSecondary = false;
                 _retireClosingEditorSnapshot();
                 workspace.releaseBackgroundTabResources();
               }
@@ -1162,6 +1190,8 @@ class _MeowoShellState extends State<MeowoShell>
                 _tabsSlotVisibility.visible = true;
                 _renderedEditorTab = null;
                 _renderedSecondaryTab = null;
+                _renderedSplitActive = false;
+                _renderedSplitFocusSecondary = false;
                 _retireClosingEditorSnapshot();
                 workspace.releaseBackgroundTabResources();
               } else {
@@ -1207,6 +1237,8 @@ class _MeowoShellState extends State<MeowoShell>
             _recordActiveTabsRect(inLibrary: true);
           } else if (inlineTabsInEditor) {
             _recordActiveTabsRect(inLibrary: false, tab: currentTab);
+          } else if (useTabletShell && effectiveSplitActive) {
+            _recordSplitOuterTabsRect();
           }
 
           // Library stays persistently mounted (Offstage when resting in
@@ -1246,7 +1278,7 @@ class _MeowoShellState extends State<MeowoShell>
           final displaySplitActive =
               viewportWidth >= 680 &&
               displayTab != null &&
-              (effectiveSplitActive || (currentTab == null && hasCompanionDoc));
+              (currentTab != null ? effectiveSplitActive : _renderedSplitActive);
 
           final useExitSnapshot =
               currentTab == null &&
@@ -1286,8 +1318,10 @@ class _MeowoShellState extends State<MeowoShell>
           } else if (displayTab != null && !displayTab.isDisposed) {
             if (displaySplitActive) {
               final scheme = Theme.of(context).colorScheme;
-              final rightFocused = workspace.splitFocusSecondary;
-              editorSurface = LayoutBuilder(
+              final rightFocused = currentTab != null
+                  ? workspace.splitFocusSecondary
+                  : _renderedSplitFocusSecondary;
+              final splitPanes = LayoutBuilder(
                 key: const ValueKey('meowo-split-view'),
                 builder: (context, constraints) {
                   final totalWidth = constraints.maxWidth > 0
@@ -1426,6 +1460,26 @@ class _MeowoShellState extends State<MeowoShell>
                     },
                   );
                 },
+              );
+              editorSurface = KeyedSubtree(
+                key: _editorRootKey,
+                child: Column(
+                  children: [
+                    buildTabsBar(
+                      inline: false,
+                      forceSplitChrome: currentTab == null || !splitActive,
+                      tabsStripKey: _splitOuterTabsSlotKey,
+                      tabsVisibility: _tabsSlotVisibility,
+                    ),
+                    Expanded(
+                      child: MediaQuery.removePadding(
+                        context: context,
+                        removeTop: true,
+                        child: splitPanes,
+                      ),
+                    ),
+                  ],
+                ),
               );
             } else {
               final displayInlineTabs =
@@ -1593,15 +1647,7 @@ class _MeowoShellState extends State<MeowoShell>
                         slideOffset: const Offset(0, -0.35),
                         alignment: Alignment.topCenter,
                         child: showOuterTabsBar
-                            ? buildTabsBar(
-                                inline: false,
-                                tabsStripKey: effectiveSplitActive
-                                    ? _splitOuterTabsSlotKey
-                                    : null,
-                                tabsVisibility: effectiveSplitActive
-                                    ? _tabsSlotVisibility
-                                    : null,
-                              )
+                            ? buildTabsBar(inline: false)
                             : const SizedBox.shrink(),
                       ),
                       Expanded(
