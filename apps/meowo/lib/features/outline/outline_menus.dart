@@ -6,7 +6,6 @@ import '../../ui/home_chrome.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
 import 'outline_block_model.dart';
-import 'outline_templates.dart';
 
 class OutlineSlashItem {
   const OutlineSlashItem({
@@ -802,42 +801,6 @@ Future<OutlineCover?> showOutlineCoverPicker(
                   ),
                 ],
               ),
-            ),
-          ),
-        ],
-      );
-    },
-  );
-}
-
-Future<OutlineStarterTemplate?> showOutlineTemplatePicker(
-  BuildContext context,
-) {
-  return showMeowoAdaptiveSheet<OutlineStarterTemplate>(
-    context: context,
-    builder: (ctx, sc) {
-      final l10n = ctx.l10n;
-      final zh = Localizations.localeOf(ctx).languageCode == 'zh';
-      final scheme = Theme.of(ctx).colorScheme;
-      return Column(
-        children: [
-          MeowoSheetHeader(
-            title: l10n.outlineNewFromTemplate,
-            onClose: () => Navigator.of(ctx).pop(),
-          ),
-          Divider(height: 1, color: MeowoSurface.dividerColor(scheme)),
-          Expanded(
-            child: ListView(
-              controller: sc,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              children: [
-                for (final tpl in kOutlineStarterTemplates)
-                  ListTile(
-                    leading: Text(tpl.icon, style: const TextStyle(fontSize: 20)),
-                    title: Text(tpl.titleFor(zh)),
-                    onTap: () => Navigator.of(ctx).pop(tpl),
-                  ),
-              ],
             ),
           ),
         ],

@@ -2648,12 +2648,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get outlineUnpinPage => '取消置顶';
 
   @override
-  String get outlineSaveAsTemplate => '另存为模板';
-
-  @override
-  String get outlineSavedAsTemplate => '已保存为模板';
-
-  @override
   String get outlineExportMarkdownFolder => '导出 Markdown 目录';
 
   @override
@@ -2730,9 +2724,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get outlineAddCover => '添加封面';
 
   @override
-  String get outlineApplyTemplate => '套用模板';
-
-  @override
   String get outlineUntitledPage => '无标题页面';
 
   @override
@@ -2742,9 +2733,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String outlineWordReadStats(int words, int minutes) {
     return '$words 字 · 约 $minutes 分钟';
   }
-
-  @override
-  String get outlineTemplateBadge => '模板';
 
   @override
   String get outlineChangeCover => '更换封面';
@@ -2771,9 +2759,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get outlineSectionPages => '文档树';
 
   @override
-  String outlineSectionTemplates(int count) {
-    return '模板 ($count)';
-  }
+  String get outlineDropToRoot => '松手移至顶层';
 
   @override
   String outlineSectionArchived(int count) {
@@ -2784,12 +2770,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String outlineSectionTrash(int count) {
     return '回收站 ($count)';
   }
-
-  @override
-  String get outlineUntitledTemplate => '无标题模板';
-
-  @override
-  String get outlineUseTemplate => '使用模板';
 
   @override
   String get outlineChangeIcon => '更换图标';
@@ -2948,9 +2928,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get outlineChooseLocalImage => '从本地选择图片';
-
-  @override
-  String get outlineNewFromTemplate => '从模板新建页面';
 
   @override
   String get outlineTopLevelRoot => '顶层（根目录）';

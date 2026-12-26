@@ -435,8 +435,6 @@ class OutlineScreenState extends State<OutlineScreen> {
     );
   }
 
-  bool get _zh => Localizations.localeOf(context).languageCode == 'zh';
-
   bool get _isFindInputFocused =>
       _findFocus.hasFocus || _replaceFocus.hasFocus || _titleFocus.hasFocus;
 
@@ -1476,20 +1474,6 @@ class OutlineScreenState extends State<OutlineScreen> {
                           await _renameNotebook();
                         case 'pin':
                           if (page != null) await ctrl.togglePinPage(page.id);
-                        case 'tpl':
-                          final ok = await ctrl.saveActivePageAsTemplate();
-                          if (!context.mounted) return;
-                          if (ok) {
-                            showPlainSnackBar(
-                              context,
-                              l10n.outlineSavedAsTemplate,
-                            );
-                          } else {
-                            showErrorSnackBar(
-                              context,
-                              ctrl.saveError ?? l10n.outlineSaveFailedRetry,
-                            );
-                          }
                         case 'exp_meowo':
                           await _exportMeowo();
                         case 'exp_md':
@@ -1530,13 +1514,6 @@ class OutlineScreenState extends State<OutlineScreen> {
                             label: ctrl.activePage!.pinned
                                 ? l10n.outlineUnpinPage
                                 : l10n.outlinePinPage,
-                          ),
-                        ),
-                        PopupMenuItem(
-                          value: 'tpl',
-                          child: MeowoMenuRow(
-                            icon: Icons.dashboard_customize_outlined,
-                            label: l10n.outlineSaveAsTemplate,
                           ),
                         ),
                         const PopupMenuDivider(),
@@ -1826,7 +1803,6 @@ class OutlineScreenState extends State<OutlineScreen> {
             ? ctrl.findMatches[ctrl.findActiveIndex].blockIndex
             : -1;
     final maxW = ctrl.fullWidth ? double.infinity : 780.0;
-    final isEmptyPage = ctrl.isEmptyPage;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1865,20 +1841,6 @@ class OutlineScreenState extends State<OutlineScreen> {
                       onPickImage: () => unawaited(_pickCoverImage()),
                     );
                     if (cov != null) await ctrl.setPageCover(page.id, cov);
-                  },
-                  onOpenTemplatePicker: () async {
-                    final tpl = await showOutlineTemplatePicker(context);
-                    if (tpl != null) {
-                      if (isEmptyPage) {
-                        await ctrl.applyTemplateToActivePage(tpl, zh: _zh);
-                      } else {
-                        await ctrl.createPageFromTemplate(
-                          tpl,
-                          zh: _zh,
-                          parentId: page.parentId,
-                        );
-                      }
-                    }
                   },
                 ),
                 footer: Column(

@@ -32,7 +32,13 @@ final RegExp _kTableSeparatorCellRe = RegExp(r'^:?-{1,}:?$');
 final RegExp _kCjkCharRe = RegExp(
   r'[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]',
 );
-final RegExp _kLatinWordRe = RegExp(r"[A-Za-z0-9_']+");
+final RegExp _kLatinWordRe = RegExp(
+  r"[A-Za-z0-9\u00C0-\u024F\u0400-\u04FF]+(?:['’_-][A-Za-z0-9\u00C0-\u024F\u0400-\u04FF]+)*",
+);
+final RegExp _kInlineImageWordRe = RegExp(r'!\[([^\]]*)\]\([^)]*\)');
+final RegExp _kInlineLinkWordRe = RegExp(r'\[([^\]]+)\]\([^)]*\)');
+final RegExp _kWikiLinkWordRe = RegExp(r'\[\[([^|\]]+)(?:\|([^\]]+))?\]\]');
+final RegExp _kHtmlTagWordRe = RegExp(r'</?[a-zA-Z][^>]*>');
 
 int _indentLevel(String ws) {
   var spaces = 0;
@@ -810,11 +816,32 @@ List<OutlineHeadingAnchor> extractOutlineHeadings(List<OutlineBlock> blocks) {
   return headings;
 }
 
-/// CJK-aware word counter matching the C++ core count semantics.
+String _plainProseForWordCount(String raw) {
+  if (raw.isEmpty) return '';
+  return raw
+      .replaceAllMapped(_kInlineImageWordRe, (m) => m.group(1) ?? '')
+      .replaceAllMapped(_kInlineLinkWordRe, (m) => m.group(1) ?? '')
+      .replaceAllMapped(
+        _kWikiLinkWordRe,
+        (m) => (m.group(2) ?? m.group(1) ?? ''),
+      )
+      .replaceAll(_kHtmlTagWordRe, ' ');
+}
+
+/// CJK-aware word counter that strips Markdown syntax and non-prose blocks.
 int countOutlineWords(List<OutlineBlock> blocks) {
   var total = 0;
   for (final b in blocks) {
-    final text = b.plainTextForSearch;
+    if (b.kind.isVoid ||
+        b.kind == OutlineBlockKind.attachment ||
+        b.kind == OutlineBlockKind.embed) {
+      continue;
+    }
+    final raw = b.plainTextForSearch;
+    if (raw.isEmpty) continue;
+    final text = b.kind == OutlineBlockKind.code
+        ? raw
+        : _plainProseForWordCount(raw);
     if (text.isEmpty) continue;
     total += _kCjkCharRe.allMatches(text).length;
     total += _kLatinWordRe.allMatches(text).length;

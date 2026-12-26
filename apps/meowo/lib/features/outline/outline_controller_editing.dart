@@ -683,18 +683,31 @@ extension OutlineControllerEditing on OutlineController {
     ImageWidthPreset? width,
     String? align,
     String? caption,
+    int? imagePxWidth,
+    bool clearImagePxWidth = false,
   }) {
     if (readOnly || index < 0 || index >= _blocks.length) return;
     final cur = _blocks[index];
-    final onlyCaption = width == null && align == null && caption != null;
+    final onlyCaption =
+        width == null &&
+        align == null &&
+        imagePxWidth == null &&
+        !clearImagePxWidth &&
+        caption != null;
     final prevStatus = _saveStatus;
     final prevCanUndo = canUndo;
     final prevCanRedo = canRedo;
+    final shouldClearPx =
+        clearImagePxWidth || (width != null && imagePxWidth == null);
+    final clampedPx = imagePxWidth?.clamp(100, 2400);
     _pushUndo(onlyCaption ? 'img-caption-${cur.id}' : null);
     _blocks[index] = cur.copyWith(
       imageWidth: width ?? cur.imageWidth,
       imageAlign: align ?? cur.imageAlign,
       text: caption ?? cur.text,
+      imagePxWidth: clampedPx,
+      clearImagePxWidth: shouldClearPx,
+      clearImagePxHeight: shouldClearPx || clampedPx != null,
     );
     _onBlockContentChanged(headings: false);
     _markDirty();

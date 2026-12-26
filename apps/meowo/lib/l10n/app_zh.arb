@@ -1086,8 +1086,6 @@
   "outlineFindInPage": "页内查找",
   "outlinePinPage": "置顶页面",
   "outlineUnpinPage": "取消置顶",
-  "outlineSaveAsTemplate": "另存为模板",
-  "outlineSavedAsTemplate": "已保存为模板",
   "outlineExportMarkdownFolder": "导出 Markdown 目录",
   "outlineImportMarkdownFolder": "导入 Markdown 目录",
   "outlineExportedMarkdown": "已导出 Markdown",
@@ -1129,7 +1127,6 @@
   "outlineToggleReplace": "显示/隐藏替换",
   "outlineAddIcon": "添加图标",
   "outlineAddCover": "添加封面",
-  "outlineApplyTemplate": "套用模板",
   "outlineUntitledPage": "无标题页面",
   "outlinePinnedBadge": "已置顶",
   "outlineWordReadStats": "{words} 字 · 约 {minutes} 分钟",
@@ -1143,7 +1140,6 @@
       }
     }
   },
-  "outlineTemplateBadge": "模板",
   "outlineChangeCover": "更换封面",
   "outlineSubPages": "子页面",
   "outlineNewSubPage": "新建子页面",
@@ -1152,14 +1148,7 @@
   "outlineNoMatches": "无匹配页面",
   "outlineSectionPinned": "已置顶",
   "outlineSectionPages": "文档树",
-  "outlineSectionTemplates": "模板 ({count})",
-  "@outlineSectionTemplates": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
+  "outlineDropToRoot": "松手移至顶层",
   "outlineSectionArchived": "已归档 ({count})",
   "@outlineSectionArchived": {
     "placeholders": {
@@ -1176,8 +1165,6 @@
       }
     }
   },
-  "outlineUntitledTemplate": "无标题模板",
-  "outlineUseTemplate": "使用模板",
   "outlineChangeIcon": "更换图标",
   "outlineMoveTo": "移动到...",
   "outlineDuplicatePage": "复制页面",
@@ -1237,7 +1224,6 @@
   "outlineGradients": "渐变",
   "outlineColors": "纯色",
   "outlineChooseLocalImage": "从本地选择图片",
-  "outlineNewFromTemplate": "从模板新建页面",
   "outlineTopLevelRoot": "顶层（根目录）",
   "outlineBlockActions": "块操作",
   "outlineInsertBelow": "在下方插入块",

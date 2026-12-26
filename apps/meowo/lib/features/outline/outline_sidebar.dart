@@ -35,7 +35,6 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
   final Set<String> _expandedIds = {};
   List<OutlinePageSummary>? _branchSource;
   Map<String, OutlinePageSummary> _branchById = const {};
-  bool _showTemplates = false;
   bool _showArchived = false;
   bool _showTrash = false;
   String? _lastActivePageId;
@@ -132,97 +131,12 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
                         _simpleRow(context, p, Icons.push_pin_rounded, l10n),
                       const SizedBox(height: 8),
                     ],
-                    _sectionLabel(context, l10n.outlineSectionPages),
+                    _buildRootDropHeader(context, ctrl, l10n),
                     for (final node in ctrl.activeTree)
                       ..._buildTreeRows(context, node, l10n),
                     if (!ctrl.readOnly) ...[
                       const SizedBox(height: 4),
-                      InkWell(
-                        borderRadius: BorderRadius.circular(MeowoRadius.xs),
-                        onTap: () => widget.onCreatePage(),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 7,
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.add_rounded,
-                                size: MeowoIconSize.xs,
-                                color: scheme.onSurfaceVariant,
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                l10n.outlineNewPage,
-                                style: MeowoType.labelStyle(
-                                  scheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                    if (ctrl.templatePages.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      _collapsibleSection(
-                        context,
-                        l10n.outlineSectionTemplates(ctrl.templatePages.length),
-                        _showTemplates,
-                        () => setState(() => _showTemplates = !_showTemplates),
-                      ),
-                      MeowoReveal(
-                        visible: _showTemplates,
-                        slideOffset: const Offset(0, -0.05),
-                        alignment: Alignment.topCenter,
-                        enterDuration: MeowoMotion.enterFast,
-                        exitDuration: MeowoMotion.exitFast,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            for (final t in ctrl.templatePages)
-                              ListTile(
-                                dense: true,
-                                contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                ),
-                                leading: Text(
-                                  t.icon.isEmpty ? '📋' : t.icon,
-                                  style: const TextStyle(fontSize: 15),
-                                ),
-                                title: Text(
-                                  t.title.isEmpty
-                                      ? l10n.outlineUntitledTemplate
-                                      : t.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: MeowoType.labelStyle(scheme.onSurface),
-                                ),
-                                trailing: ctrl.readOnly
-                                    ? null
-                                    : IconButton(
-                                        iconSize: MeowoIconSize.xs,
-                                        tooltip: l10n.outlineUseTemplate,
-                                        icon: const Icon(
-                                          Icons.play_arrow_rounded,
-                                        ),
-                                        onPressed: () async {
-                                          try {
-                                            final p = await ctrl
-                                                .instantiatePageTemplate(t.id);
-                                            if (!mounted) return;
-                                            if (p != null) {
-                                              widget.onSelectPage(p.id);
-                                            }
-                                          } catch (_) {}
-                                        },
-                                      ),
-                                onTap: () => widget.onSelectPage(t.id),
-                              ),
-                          ],
-                        ),
-                      ),
+                      _buildRootDropFooter(context, ctrl, l10n),
                     ],
                     if (ctrl.archivedPages.isNotEmpty) ...[
                       const SizedBox(height: 8),
@@ -425,6 +339,128 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
                   overflow: TextOverflow.ellipsis,
                 ),
           onTap: () => widget.onSelectPage(h.pageId),
+        );
+      },
+    );
+  }
+
+  Widget _buildRootDropHeader(
+    BuildContext context,
+    OutlineController ctrl,
+    AppLocalizations l10n,
+  ) {
+    if (ctrl.readOnly) {
+      return _sectionLabel(context, l10n.outlineSectionPages);
+    }
+    final scheme = Theme.of(context).colorScheme;
+    return DragTarget<String>(
+      key: const ValueKey('outline-root-drop-header'),
+      onWillAcceptWithDetails: (details) =>
+          _branchLookup()[details.data]?.parentId != null,
+      onAcceptWithDetails: (details) {
+        unawaited(_movePageFromDrop(details.data, null));
+      },
+      builder: (context, candidates, _) {
+        final active = candidates.isNotEmpty;
+        return AnimatedContainer(
+          duration: MeowoMotion.reduce(context)
+              ? Duration.zero
+              : MeowoMotion.enterFast,
+          padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
+          decoration: BoxDecoration(
+            color: active ? scheme.primary.withValues(alpha: 0.14) : null,
+            borderRadius: BorderRadius.circular(MeowoRadius.xs),
+            border: active
+                ? Border.all(color: scheme.primary, width: 1.5)
+                : null,
+          ),
+          child: Row(
+            children: [
+              Text(
+                l10n.outlineSectionPages,
+                style: MeowoType.captionStyle(
+                  active ? scheme.primary : scheme.onSurfaceVariant,
+                  weight: FontWeight.w600,
+                ),
+              ),
+              if (active) ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    l10n.outlineDropToRoot,
+                    textAlign: TextAlign.end,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: MeowoType.captionStyle(
+                      scheme.primary,
+                      weight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildRootDropFooter(
+    BuildContext context,
+    OutlineController ctrl,
+    AppLocalizations l10n,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    return DragTarget<String>(
+      key: const ValueKey('outline-root-drop-zone'),
+      onWillAcceptWithDetails: (details) =>
+          _branchLookup()[details.data]?.parentId != null,
+      onAcceptWithDetails: (details) {
+        unawaited(_movePageFromDrop(details.data, null));
+      },
+      builder: (context, candidates, _) {
+        final active = candidates.isNotEmpty;
+        return AnimatedContainer(
+          duration: MeowoMotion.reduce(context)
+              ? Duration.zero
+              : MeowoMotion.enterFast,
+          decoration: BoxDecoration(
+            color: active ? scheme.primary.withValues(alpha: 0.14) : null,
+            borderRadius: BorderRadius.circular(MeowoRadius.xs),
+            border: active
+                ? Border.all(color: scheme.primary, width: 1.5)
+                : null,
+          ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(MeowoRadius.xs),
+            onTap: () => widget.onCreatePage(),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              child: Row(
+                children: [
+                  Icon(
+                    active
+                        ? Icons.drive_file_move_outlined
+                        : Icons.add_rounded,
+                    size: MeowoIconSize.xs,
+                    color: active ? scheme.primary : scheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      active ? l10n.outlineDropToRoot : l10n.outlineNewPage,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: MeowoType.labelStyle(
+                        active ? scheme.primary : scheme.onSurfaceVariant,
+                        weight: active ? FontWeight.w600 : FontWeight.w400,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         );
       },
     );
@@ -791,7 +827,7 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
     return false;
   }
 
-  Future<void> _movePageFromDrop(String pageId, String parentId) async {
+  Future<void> _movePageFromDrop(String pageId, String? parentId) async {
     try {
       final moved = await widget.controller.movePage(
         pageId,

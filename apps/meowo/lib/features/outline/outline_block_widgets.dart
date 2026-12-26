@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -67,9 +68,12 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
   FocusNode? _toggleBodyFocus;
   bool _toggleBodyFocused = false;
   late final FocusNode _focusNode;
+  final GlobalKey _textFieldKey = GlobalKey();
   int _lastVer = -1;
   int _lastFocusRequestSeq = -1;
   bool _editingMath = false;
+  double? _draggingImageWidth;
+  bool _resizingImage = false;
 
   void _onToggleBodyFocusChanged() {
     final fn = _toggleBodyFocus;
@@ -186,6 +190,12 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
   @override
   void didUpdateWidget(covariant OutlineBlockRow oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.block.id != oldWidget.block.id ||
+        (!_resizingImage &&
+            (widget.block.imagePxWidth != oldWidget.block.imagePxWidth ||
+                widget.block.imageWidth != oldWidget.block.imageWidth))) {
+      _draggingImageWidth = null;
+    }
     if (!widget.block.isTextual && _focusNode.hasFocus) {
       _focusNode.unfocus();
     }
@@ -588,6 +598,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
     );
     final useOverlayHint = _usesLeadingSentinel && placeholder.isNotEmpty;
     final field = TextField(
+      key: _textFieldKey,
       controller: _textCtrl,
       focusNode: _focusNode,
       maxLines: null,
@@ -1288,11 +1299,12 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final lower = constraints.maxWidth < 140.0
-            ? constraints.maxWidth
-            : 140.0;
-        final maxW = (constraints.maxWidth * b.imageWidth.maxFraction)
-            .clamp(lower, constraints.maxWidth);
+        final minW = math.min(120.0, constraints.maxWidth);
+        final baseW = b.imagePxWidth != null
+            ? b.imagePxWidth!.toDouble()
+            : constraints.maxWidth * b.imageWidth.maxFraction;
+        final maxW = (_draggingImageWidth ?? baseW)
+            .clamp(minW, constraints.maxWidth);
         final cacheW = (maxW * dpr).round().clamp(256, 2048);
         Widget imageWidget;
         String? lightboxPath;
@@ -1357,6 +1369,90 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
             child: Center(child: Icon(Icons.image_outlined, size: 42)),
           );
         }
+
+        Widget buildResizeHandle({required bool isLeft}) {
+          final sign = isLeft ? -1.0 : 1.0;
+          final factor = b.imageAlign == 'center' ? 2.0 : 1.0;
+          return Positioned(
+            left: isLeft ? 0 : null,
+            right: isLeft ? null : 0,
+            top: 0,
+            bottom: 0,
+            child: MouseRegion(
+              cursor: SystemMouseCursors.resizeLeftRight,
+              child: GestureDetector(
+                key: ValueKey(
+                  isLeft
+                      ? 'outline-image-resize-left-${b.id}'
+                      : 'outline-image-resize-right-${b.id}',
+                ),
+                behavior: HitTestBehavior.opaque,
+                onHorizontalDragStart: (_) {
+                  setState(() {
+                    _resizingImage = true;
+                    _draggingImageWidth = maxW;
+                  });
+                },
+                onHorizontalDragUpdate: (details) {
+                  final next =
+                      ((_draggingImageWidth ?? maxW) +
+                              details.delta.dx * sign * factor)
+                          .clamp(minW, constraints.maxWidth);
+                  setState(() => _draggingImageWidth = next);
+                },
+                onHorizontalDragEnd: (_) {
+                  final committed = (_draggingImageWidth ?? maxW)
+                      .clamp(minW, constraints.maxWidth)
+                      .round();
+                  setState(() {
+                    _resizingImage = false;
+                    _draggingImageWidth = null;
+                  });
+                  ctrl.setImageStyle(widget.index, imagePxWidth: committed);
+                },
+                onHorizontalDragCancel: () {
+                  setState(() {
+                    _resizingImage = false;
+                    _draggingImageWidth = null;
+                  });
+                },
+                child: SizedBox(
+                  width: 28,
+                  child: Center(
+                    child: AnimatedContainer(
+                      duration: MeowoMotion.reduce(context)
+                          ? Duration.zero
+                          : MeowoMotion.enterFast,
+                      width: _resizingImage ? 5 : 4,
+                      height: _resizingImage ? 48 : 38,
+                      decoration: BoxDecoration(
+                        color: _resizingImage
+                            ? scheme.primary
+                            : Colors.black.withValues(alpha: 0.52),
+                        borderRadius: BorderRadius.circular(MeowoRadius.pill),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.85),
+                          width: 1,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.22),
+                            blurRadius: 4,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+
+        final widthPct = constraints.maxWidth > 0
+            ? ((maxW / constraints.maxWidth) * 100).round().clamp(1, 100)
+            : 100;
+
         return Align(
           alignment: align,
           child: SizedBox(
@@ -1364,14 +1460,49 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                GestureDetector(
-                  onTap: lightboxPath == null
-                      ? null
-                      : () => _showLightbox(context, lightboxPath!),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(MeowoRadius.sm),
-                    child: imageWidget,
-                  ),
+                Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    GestureDetector(
+                      onTap: lightboxPath == null
+                          ? null
+                          : () => _showLightbox(context, lightboxPath!),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(MeowoRadius.sm),
+                        child: imageWidget,
+                      ),
+                    ),
+                    if (!readOnly) ...[
+                      buildResizeHandle(isLeft: true),
+                      buildResizeHandle(isLeft: false),
+                    ],
+                    if (_resizingImage)
+                      Positioned(
+                        bottom: 10,
+                        child: IgnorePointer(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.72),
+                              borderRadius: BorderRadius.circular(
+                                MeowoRadius.pill,
+                              ),
+                            ),
+                            child: Text(
+                              '${maxW.round()} px · $widthPct%',
+                              style: MeowoType.captionStyle(
+                                Colors.white,
+                                weight: FontWeight.w600,
+                                tabularFigures: true,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
                 const SizedBox(height: 6),
                 Row(

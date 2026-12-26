@@ -16,14 +16,12 @@ class OutlinePageHeader extends StatefulWidget {
     required this.controller,
     required this.onPickIcon,
     required this.onPickCover,
-    required this.onOpenTemplatePicker,
     this.titleFocusNode,
   });
 
   final OutlineController controller;
   final VoidCallback onPickIcon;
   final VoidCallback onPickCover;
-  final VoidCallback onOpenTemplatePicker;
   final FocusNode? titleFocusNode;
 
   @override
@@ -86,7 +84,6 @@ class _OutlinePageHeaderState extends State<OutlinePageHeader> {
     final l10n = context.l10n;
     final cover = page.cover;
     final readOnly = ctrl.readOnly || ctrl.readMode;
-    final isEmptyPage = ctrl.isEmptyPage;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -97,8 +94,7 @@ class _OutlinePageHeaderState extends State<OutlinePageHeader> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (!readOnly &&
-                  (page.icon.isEmpty || cover.isEmpty || isEmptyPage))
+              if (!readOnly && (page.icon.isEmpty || cover.isEmpty))
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Wrap(
@@ -116,12 +112,6 @@ class _OutlinePageHeaderState extends State<OutlinePageHeader> {
                           icon: Icons.image_outlined,
                           label: l10n.outlineAddCover,
                           onTap: widget.onPickCover,
-                        ),
-                      if (isEmptyPage)
-                        _QuickMetaBtn(
-                          icon: Icons.dashboard_customize_outlined,
-                          label: l10n.outlineApplyTemplate,
-                          onTap: widget.onOpenTemplatePicker,
                         ),
                     ],
                   ),
@@ -195,7 +185,7 @@ class _OutlinePageHeaderState extends State<OutlinePageHeader> {
                     valueListenable: ctrl.wordCountNotifier,
                     builder: (context, _, _) {
                       final w = ctrl.wordCount;
-                      final m = (w / 260).ceil().clamp(1, 999);
+                      final m = w <= 0 ? 0 : (w / 260).ceil().clamp(1, 999);
                       return Text(
                         l10n.outlineWordReadStats(w, m),
                         style: MeowoType.captionStyle(
@@ -205,21 +195,6 @@ class _OutlinePageHeaderState extends State<OutlinePageHeader> {
                       );
                     },
                   ),
-                  if (page.isTemplate)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: scheme.tertiaryContainer,
-                        borderRadius: BorderRadius.circular(MeowoRadius.xs),
-                      ),
-                      child: Text(
-                        l10n.outlineTemplateBadge,
-                        style: MeowoType.badgeStyle(scheme.onTertiaryContainer),
-                      ),
-                    ),
                 ],
               ),
               const SizedBox(height: 10),

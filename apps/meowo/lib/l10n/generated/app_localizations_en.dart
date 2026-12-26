@@ -2717,12 +2717,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get outlineUnpinPage => 'Unpin page';
 
   @override
-  String get outlineSaveAsTemplate => 'Save as template';
-
-  @override
-  String get outlineSavedAsTemplate => 'Saved as template';
-
-  @override
   String get outlineExportMarkdownFolder => 'Export Markdown Folder';
 
   @override
@@ -2803,9 +2797,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get outlineAddCover => 'Add cover';
 
   @override
-  String get outlineApplyTemplate => 'Template';
-
-  @override
   String get outlineUntitledPage => 'Untitled';
 
   @override
@@ -2815,9 +2806,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String outlineWordReadStats(int words, int minutes) {
     return '$words words · $minutes min read';
   }
-
-  @override
-  String get outlineTemplateBadge => 'Template';
 
   @override
   String get outlineChangeCover => 'Change cover';
@@ -2844,9 +2832,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get outlineSectionPages => 'Documents';
 
   @override
-  String outlineSectionTemplates(int count) {
-    return 'Templates ($count)';
-  }
+  String get outlineDropToRoot => 'Drop to move to top level';
 
   @override
   String outlineSectionArchived(int count) {
@@ -2857,12 +2843,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String outlineSectionTrash(int count) {
     return 'Trash ($count)';
   }
-
-  @override
-  String get outlineUntitledTemplate => 'Untitled template';
-
-  @override
-  String get outlineUseTemplate => 'Use template';
 
   @override
   String get outlineChangeIcon => 'Change icon';
@@ -3021,9 +3001,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get outlineChooseLocalImage => 'Choose local image';
-
-  @override
-  String get outlineNewFromTemplate => 'New page from template';
 
   @override
   String get outlineTopLevelRoot => 'Top level (root)';

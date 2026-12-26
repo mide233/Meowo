@@ -15,6 +15,7 @@ import 'package:meowo/features/outline/outline_inline_editor.dart';
 import 'package:meowo/features/outline/outline_markdown_codec.dart';
 import 'package:meowo/features/outline/outline_menus.dart';
 import 'package:meowo/features/outline/outline_screen.dart';
+import 'package:meowo/features/outline/outline_sidebar.dart';
 import 'package:meowo/features/todo/embedded_task_harvester.dart';
 import 'package:meowo/l10n/l10n.dart';
 import 'package:meowo/ui/theme.dart';
@@ -2003,6 +2004,285 @@ final greeting = 'hello';
           ctrl.deleteBlock(1);
           expect(ctrl.blocks.any((b) => b.isTextual), isTrue);
           expect(ctrl.focusedBlockId, isNotNull);
+        } finally {
+          ctrl.dispose();
+        }
+      },
+    );
+
+    test(
+      'OUTLINE_TREE-05: countOutlineWords ignores Markdown markup, URLs, HTML tags, and non-prose blocks',
+      () {
+        final blocks = [
+          OutlineBlock(
+            kind: OutlineBlockKind.paragraph,
+            text: '__中文__ _斜体_ \'测试\' [OpenAI](https://openai.com/blog/news)',
+          ),
+          OutlineBlock(
+            kind: OutlineBlockKind.paragraph,
+            text: '[[target-id|别名]] snake_case don\'t',
+          ),
+          OutlineBlock(
+            kind: OutlineBlockKind.table,
+            rows: [
+              ['甲<br>乙', 'foo'],
+            ],
+            alignments: [TableColumnAlign.left, TableColumnAlign.left],
+          ),
+          OutlineBlock(
+            kind: OutlineBlockKind.attachment,
+            metaName: 'report_final_2026.pdf',
+            url: 'meowo-blob://abc',
+          ),
+          OutlineBlock(
+            kind: OutlineBlockKind.embed,
+            metaName: 'Embedded Page Title',
+            url: 'page-123',
+          ),
+          OutlineBlock(kind: OutlineBlockKind.divider),
+          OutlineBlock(kind: OutlineBlockKind.toc),
+        ];
+        // Block 0: 中 文 斜 体 测 试 (6) + OpenAI (1) = 7
+        // Block 1: 别 名 (2) + snake_case (1) + don't (1) = 4
+        // Block 2: 甲 乙 (2) + foo (1) = 3 (HTML <br> excluded)
+        // Attachment, embed, divider, toc = 0
+        expect(countOutlineWords(blocks), 14);
+        expect(countOutlineWords([OutlineBlock(kind: OutlineBlockKind.paragraph)]), 0);
+      },
+    );
+
+    testWidgets(
+      'OUTLINE_EDIT-02: list input rules (- , 3. , a. , [] ) preserve EditableTextState without dismissing keyboard',
+      (tester) async {
+        final opened = repo.createDocument(
+          title: 'List Input Rule Focus',
+          kind: DocumentKind.outline,
+        );
+        final ctrl = OutlineController(
+          repository: repo,
+          meta: opened.document,
+          readOnly: false,
+        );
+        try {
+          await tester.runAsync(() => ctrl.initialize());
+          ctrl.focusBlock(ctrl.blocks.first.id, offset: 0);
+
+          await tester.pumpWidget(
+            MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              theme: MeowoTheme.light(),
+              home: Scaffold(
+                body: ListenableBuilder(
+                  listenable: ctrl,
+                  builder: (context, _) => ListView(
+                    children: [
+                      for (var i = 0; i < ctrl.blocks.length; i++)
+                        OutlineBlockRow(
+                          key: ValueKey('row-${ctrl.blocks[i].id}'),
+                          index: i,
+                          block: ctrl.blocks[i],
+                          orderedNumber: ctrl.orderedListNumbers[i],
+                          controller: ctrl,
+                          isFocused: ctrl.focusedBlockId == ctrl.blocks[i].id,
+                          isActiveFind: false,
+                          onWikiLinkTap: (_) {},
+                          onLinkTap: (_) {},
+                          onOpenPage: (_) {},
+                          onOpenAttachment: (_, _, _) {},
+                          onCopyFeedback: () {},
+                          onActiveControllerChanged: (_, {previous}) {},
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+          await tester.pump();
+
+          final samples = [
+            ('- ', OutlineBlockKind.bulletList),
+            ('3. ', OutlineBlockKind.orderedList),
+            ('a. ', OutlineBlockKind.orderedList),
+            ('[] ', OutlineBlockKind.todoList),
+          ];
+          for (final (trigger, expectedKind) in samples) {
+            ctrl.convertBlockKind(0, OutlineBlockKind.paragraph);
+            ctrl.updateBlockText(0, '', applyInputRules: false);
+            ctrl.focusBlock(ctrl.blocks[0].id, offset: 0);
+            await tester.pump();
+            await tester.pump();
+
+            final editableBefore = tester.state<EditableTextState>(
+              find.byType(EditableText),
+            );
+            ctrl.updateBlockText(0, trigger, cursorOffset: trigger.length);
+            await tester.pump();
+            await tester.pump();
+
+            expect(ctrl.blocks[0].kind, expectedKind);
+            final editableAfter = tester.state<EditableTextState>(
+              find.byType(EditableText),
+            );
+            expect(
+              identical(editableBefore, editableAfter),
+              isTrue,
+              reason: 'Input rule "$trigger" must reparent EditableText without unmounting it',
+            );
+          }
+        } finally {
+          ctrl.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'OUTLINE_TREE-02: dragging a nested subpage onto root drop header promotes it to top-level root',
+      (tester) async {
+        final opened = repo.createDocument(
+          title: 'Root Drag Wiki',
+          kind: DocumentKind.outline,
+        );
+        final ctrl = OutlineController(
+          repository: repo,
+          meta: opened.document,
+          readOnly: false,
+        );
+        try {
+          await tester.runAsync(() => ctrl.initialize());
+          final rootId = ctrl.activePage!.id;
+          final child = await tester.runAsync(
+            () => ctrl.createPage(parentId: rootId, title: 'Child Note'),
+          );
+          expect(child!.parentId, rootId);
+
+          await tester.pumpWidget(
+            MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              theme: MeowoTheme.light(),
+              home: Scaffold(
+                body: SizedBox(
+                  width: 300,
+                  height: 600,
+                  child: ListenableBuilder(
+                    listenable: ctrl.treeNotifier,
+                    builder: (context, _) => OutlineSidebar(
+                      controller: ctrl,
+                      onSelectPage: (_) {},
+                      onCreatePage: ({parentId}) {},
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final headerTarget = find.byKey(
+            const ValueKey('outline-root-drop-header'),
+          );
+          expect(headerTarget, findsOneWidget);
+          final childFinder = find.text('Child Note');
+          expect(childFinder, findsOneWidget);
+
+          final dragGesture = await tester.startGesture(
+            tester.getCenter(childFinder),
+          );
+          await tester.pump(const Duration(milliseconds: 600));
+          await dragGesture.moveTo(tester.getCenter(headerTarget));
+          await tester.pump();
+          await dragGesture.up();
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)),
+          );
+          await tester.pumpAndSettle();
+
+          final moved = ctrl.allPages.firstWhere((p) => p.id == child.id);
+          expect(moved.parentId, isNull);
+        } finally {
+          ctrl.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'OUTLINE_EDIT-07: image block vertical edge handles drag-resize width and persist =Wx in Markdown',
+      (tester) async {
+        final opened = repo.createDocument(
+          title: 'Image Resize Wiki',
+          kind: DocumentKind.outline,
+        );
+        final ctrl = OutlineController(
+          repository: repo,
+          meta: opened.document,
+          readOnly: false,
+        );
+        try {
+          await tester.runAsync(() => ctrl.initialize());
+          ctrl.insertBlockAfter(
+            0,
+            kind: OutlineBlockKind.image,
+            text: 'Diagram',
+          );
+          final imgId = ctrl.blocks[1].id;
+          ctrl.setImageStyle(1, imagePxWidth: 320);
+
+          await tester.pumpWidget(
+            MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              theme: MeowoTheme.light(),
+              home: Scaffold(
+                body: Center(
+                  child: SizedBox(
+                    width: 600,
+                    child: ListenableBuilder(
+                      listenable: ctrl,
+                      builder: (context, _) => OutlineBlockRow(
+                        key: ValueKey('row-$imgId'),
+                        index: 1,
+                        block: ctrl.blocks[1],
+                        orderedNumber: 1,
+                        controller: ctrl,
+                        isFocused: false,
+                        isActiveFind: false,
+                        onWikiLinkTap: (_) {},
+                        onLinkTap: (_) {},
+                        onOpenPage: (_) {},
+                        onOpenAttachment: (_, _, _) {},
+                        onCopyFeedback: () {},
+                        onActiveControllerChanged: (_, {previous}) {},
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+
+          final leftHandle = find.byKey(
+            ValueKey('outline-image-resize-left-$imgId'),
+          );
+          final rightHandle = find.byKey(
+            ValueKey('outline-image-resize-right-$imgId'),
+          );
+          expect(leftHandle, findsOneWidget);
+          expect(rightHandle, findsOneWidget);
+
+          // Drag right handle +40px (center align multiplies by 2 -> ~400px).
+          await tester.drag(rightHandle, const Offset(40, 0));
+          await tester.pump();
+          expect(ctrl.blocks[1].imagePxWidth, greaterThan(340));
+          final md = serializeOutlineBlocks([ctrl.blocks[1]]);
+          expect(md, contains('=${ctrl.blocks[1].imagePxWidth}x'));
+
+          // Undo restores prior width in a single step.
+          ctrl.undo();
+          expect(ctrl.blocks[1].imagePxWidth, 320);
         } finally {
           ctrl.dispose();
         }

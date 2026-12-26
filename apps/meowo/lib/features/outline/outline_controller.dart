@@ -11,7 +11,6 @@ import '../todo/embedded_task_harvester.dart' show toggleVerifiedMarkdownTaskAt;
 import 'outline_block_model.dart';
 import 'outline_markdown_codec.dart';
 import 'outline_markdown_utils.dart';
-import 'outline_templates.dart';
 
 part 'outline_controller_editing.dart';
 
@@ -83,7 +82,7 @@ class OutlineFindMatch {
 }
 
 /// Manages one Outline Wiki Notebook (`DocumentKind.outline`):
-/// - Nested page tree (active, pinned, templates, archived, trashed)
+/// - Nested page tree (active, pinned, archived, trashed)
 /// - Block-based Markdown buffer with undo/redo & real-time input rules
 /// - Debounced autosave (650 ms, max 3 s) with strict failure retention
 /// - `/` slash commands, `[[` wiki-links, in-page Find & Replace
@@ -128,7 +127,6 @@ class OutlineController extends ChangeNotifier {
   List<OutlinePageSummary>? _cachedActivePages;
   List<OutlineTreeNode>? _cachedActiveTree;
   List<OutlinePageSummary>? _cachedPinnedPages;
-  List<OutlinePageSummary>? _cachedTemplatePages;
   List<OutlinePageSummary>? _cachedArchivedPages;
   List<OutlinePageSummary>? _cachedTrashedPages;
   List<OutlinePageSummary>? _cachedBreadcrumbs;
@@ -143,7 +141,6 @@ class OutlineController extends ChangeNotifier {
     _cachedActivePages = null;
     _cachedActiveTree = null;
     _cachedPinnedPages = null;
-    _cachedTemplatePages = null;
     _cachedArchivedPages = null;
     _cachedTrashedPages = null;
     _cachedBreadcrumbs = null;
@@ -214,6 +211,7 @@ class OutlineController extends ChangeNotifier {
     _invalidateBlockCaches();
     _bumpHeadings();
     _bumpBacklinks();
+    if (!_disposed) wordCountNotifier.value++;
   }
 
   void _scheduleWordCountBump() {
@@ -232,11 +230,6 @@ class OutlineController extends ChangeNotifier {
 
   List<OutlinePageSummary> get pinnedPages => _cachedPinnedPages ??=
       activePages.where((p) => p.pinned).toList(growable: false);
-
-  List<OutlinePageSummary> get templatePages => _cachedTemplatePages ??=
-      _allPages
-          .where((p) => p.isTemplate && !p.isTrashed)
-          .toList(growable: false);
 
   List<OutlinePageSummary> get archivedPages => _cachedArchivedPages ??=
       _allPages
@@ -457,7 +450,7 @@ class OutlineController extends ChangeNotifier {
     final list = await repository.listOutlinePagesAsync(
       documentId,
       includeArchived: true,
-      includeTemplates: true,
+      includeTemplates: false,
       includeTrashed: true,
     );
     if (_disposed) return;
@@ -597,7 +590,6 @@ class OutlineController extends ChangeNotifier {
     String title = '',
     String icon = '',
     String contentMarkdown = '',
-    bool isTemplate = false,
     bool openAfter = true,
   }) async {
     if (readOnly) return null;
@@ -611,7 +603,6 @@ class OutlineController extends ChangeNotifier {
       title: title,
       icon: icon,
       contentMarkdown: contentMarkdown,
-      isTemplate: isTemplate,
     );
     await _reloadPageList();
     if (_disposed) return null;
@@ -622,73 +613,6 @@ class OutlineController extends ChangeNotifier {
     }
     _notify();
     return created;
-  }
-
-  Future<OutlinePage?> createPageFromTemplate(
-    OutlineStarterTemplate tpl, {
-    required bool zh,
-    String? parentId,
-  }) => createPage(
-    parentId: parentId,
-    title: tpl.titleFor(zh),
-    icon: tpl.icon,
-    contentMarkdown: tpl.markdownFor(zh),
-    openAfter: true,
-  );
-
-  /// Applies [tpl] directly into the active (empty) page instead of creating
-  /// an orphan sibling page.
-  Future<void> applyTemplateToActivePage(
-    OutlineStarterTemplate tpl, {
-    required bool zh,
-  }) async {
-    if (readOnly || _activePage == null) return;
-    _pushUndo(null);
-    _title = tpl.titleFor(zh);
-    _blocks = parseOutlineMarkdown(tpl.markdownFor(zh));
-    _activePage = _activePage!.copyWith(
-      summary: _activePage!.summary.copyWith(
-        title: _title,
-        icon: tpl.icon,
-      ),
-    );
-    _bufferVersion++;
-    _onBlockContentChanged();
-    _markDirty();
-    _notify();
-    await setPageIcon(_activePage!.id, tpl.icon);
-    await flush();
-  }
-
-  Future<OutlinePage?> instantiatePageTemplate(
-    String templatePageId, {
-    String? parentId,
-  }) async {
-    if (readOnly) return null;
-    final tpl = await repository.getOutlinePageAsync(documentId, templatePageId);
-    return createPage(
-      parentId: parentId,
-      title: tpl.title,
-      icon: tpl.icon,
-      contentMarkdown: tpl.contentMarkdown,
-      openAfter: true,
-    );
-  }
-
-  Future<bool> saveActivePageAsTemplate() async {
-    if (readOnly || _activePage == null) return false;
-    if (_dirty && !await flush()) return false;
-    repository.createOutlinePage(
-      documentId,
-      title: _title.isEmpty ? 'Template' : _title,
-      icon: _activePage!.icon,
-      coverJson: _activePage!.summary.coverJson,
-      contentMarkdown: serializeOutlineBlocks(_blocks),
-      isTemplate: true,
-    );
-    await _reloadPageList();
-    _notify();
-    return true;
   }
 
   /// Safely toggles a Markdown task checkbox inside [pageId], keeping the

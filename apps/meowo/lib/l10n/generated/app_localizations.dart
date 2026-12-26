@@ -5054,18 +5054,6 @@ abstract class AppLocalizations {
   /// **'Unpin page'**
   String get outlineUnpinPage;
 
-  /// No description provided for @outlineSaveAsTemplate.
-  ///
-  /// In en, this message translates to:
-  /// **'Save as template'**
-  String get outlineSaveAsTemplate;
-
-  /// No description provided for @outlineSavedAsTemplate.
-  ///
-  /// In en, this message translates to:
-  /// **'Saved as template'**
-  String get outlineSavedAsTemplate;
-
   /// No description provided for @outlineExportMarkdownFolder.
   ///
   /// In en, this message translates to:
@@ -5210,12 +5198,6 @@ abstract class AppLocalizations {
   /// **'Add cover'**
   String get outlineAddCover;
 
-  /// No description provided for @outlineApplyTemplate.
-  ///
-  /// In en, this message translates to:
-  /// **'Template'**
-  String get outlineApplyTemplate;
-
   /// No description provided for @outlineUntitledPage.
   ///
   /// In en, this message translates to:
@@ -5233,12 +5215,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{words} words · {minutes} min read'**
   String outlineWordReadStats(int words, int minutes);
-
-  /// No description provided for @outlineTemplateBadge.
-  ///
-  /// In en, this message translates to:
-  /// **'Template'**
-  String get outlineTemplateBadge;
 
   /// No description provided for @outlineChangeCover.
   ///
@@ -5288,11 +5264,11 @@ abstract class AppLocalizations {
   /// **'Documents'**
   String get outlineSectionPages;
 
-  /// No description provided for @outlineSectionTemplates.
+  /// No description provided for @outlineDropToRoot.
   ///
   /// In en, this message translates to:
-  /// **'Templates ({count})'**
-  String outlineSectionTemplates(int count);
+  /// **'Drop to move to top level'**
+  String get outlineDropToRoot;
 
   /// No description provided for @outlineSectionArchived.
   ///
@@ -5305,18 +5281,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Trash ({count})'**
   String outlineSectionTrash(int count);
-
-  /// No description provided for @outlineUntitledTemplate.
-  ///
-  /// In en, this message translates to:
-  /// **'Untitled template'**
-  String get outlineUntitledTemplate;
-
-  /// No description provided for @outlineUseTemplate.
-  ///
-  /// In en, this message translates to:
-  /// **'Use template'**
-  String get outlineUseTemplate;
 
   /// No description provided for @outlineChangeIcon.
   ///
@@ -5629,12 +5593,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Choose local image'**
   String get outlineChooseLocalImage;
-
-  /// No description provided for @outlineNewFromTemplate.
-  ///
-  /// In en, this message translates to:
-  /// **'New page from template'**
-  String get outlineNewFromTemplate;
 
   /// No description provided for @outlineTopLevelRoot.
   ///
