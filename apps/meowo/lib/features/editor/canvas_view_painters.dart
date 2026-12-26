@@ -489,7 +489,6 @@ class _CanvasStaticPainter extends CustomPainter {
     required this.staticPicture,
     this.paperTone = PaperTone.paper,
     this.staticBackingImage,
-    this.staticBackingWorldRect,
     this.staticBackingDeltaStrokes = const [],
     this.staticBackingDeltaOpacity = 1.0,
     this.brushes,
@@ -506,7 +505,6 @@ class _CanvasStaticPainter extends CustomPainter {
   final ui.Picture staticPicture;
   final PaperTone paperTone;
   final ui.Image? staticBackingImage;
-  final Rect? staticBackingWorldRect;
   final List<StrokeElement> staticBackingDeltaStrokes;
   final double staticBackingDeltaOpacity;
   final BrushSettings? brushes;
@@ -547,37 +545,10 @@ class _CanvasStaticPainter extends CustomPainter {
       );
       canvas.save();
       canvas.clipRect(Offset.zero & size);
-      final backing = staticBackingImage;
-      final bw = staticBackingWorldRect;
-      if (backing != null && bw != null && !bw.isEmpty) {
-        final dst = Rect.fromLTRB(
-          offset.dx + bw.left * scale,
-          offset.dy + bw.top * scale,
-          offset.dx + bw.right * scale,
-          offset.dy + bw.bottom * scale,
-        );
-        canvas.drawImageRect(
-          backing,
-          Rect.fromLTWH(
-            0,
-            0,
-            backing.width.toDouble(),
-            backing.height.toDouble(),
-          ),
-          dst,
-          Paint()..filterQuality = FilterQuality.low,
-        );
-        if (staticBackingDeltaStrokes.isNotEmpty) {
-          canvas.translate(offset.dx, offset.dy);
-          canvas.scale(scale);
-          _paintDeltaStrokes(canvas);
-        }
-      } else {
-        canvas.translate(offset.dx, offset.dy);
-        canvas.scale(scale);
-        canvas.drawPicture(staticPicture);
-        _paintDeltaStrokes(canvas);
-      }
+      canvas.translate(offset.dx, offset.dy);
+      canvas.scale(scale);
+      canvas.drawPicture(staticPicture);
+      _paintDeltaStrokes(canvas);
       canvas.restore();
       return;
     }
@@ -604,15 +575,7 @@ class _CanvasStaticPainter extends CustomPainter {
     );
     final backing = staticBackingImage;
     if (backing != null) {
-      final bw = staticBackingWorldRect ?? page.expandedRect;
-      final dstRect = Rect.fromLTRB(
-        offset.dx + bw.left * scale,
-        offset.dy + bw.top * scale,
-        offset.dx + bw.right * scale,
-        offset.dy + bw.bottom * scale,
-      );
-      // Single GPU textured quad — eliminates per-frame path tessellation,
-      // multiply highlighters, and markdown glyph redraw on Impeller.
+      // Exact 1:1 native-DPI GPU quad for heavy pages at fit zoom.
       canvas.drawImageRect(
         backing,
         Rect.fromLTWH(
@@ -621,8 +584,8 @@ class _CanvasStaticPainter extends CustomPainter {
           backing.width.toDouble(),
           backing.height.toDouble(),
         ),
-        dstRect,
-        Paint()..filterQuality = FilterQuality.low,
+        rect,
+        Paint()..filterQuality = FilterQuality.medium,
       );
       if (staticBackingDeltaStrokes.isNotEmpty) {
         canvas.save();
@@ -650,7 +613,6 @@ class _CanvasStaticPainter extends CustomPainter {
       darkSurface != oldDelegate.darkSurface ||
       originMinX != oldDelegate.originMinX ||
       originMinY != oldDelegate.originMinY ||
-      staticBackingWorldRect != oldDelegate.staticBackingWorldRect ||
       (staticBackingDeltaOpacity - oldDelegate.staticBackingDeltaOpacity).abs() >
           1e-4 ||
       !identical(page, oldDelegate.page) ||

@@ -143,41 +143,27 @@ extension _CanvasViewOverlays on CanvasViewState {
         final dpr = MediaQuery.devicePixelRatioOf(context);
         final isGesturing =
             _zoomAnimController.isAnimating || _panning || _viewGesture;
-        final hasComplexStaticContent =
-            page.background != PageBackground.blank ||
-            _cachedElementCount > 0 ||
-            raster != null;
-        if (_staticLatestKey != null && !isGesturing) {
-          if (!_isInfinite && _zoom <= 1.35) {
-            if (_detailBackingImage != null) _clearDetailBacking();
-            if (hasComplexStaticContent) {
-              _maybeBakeStaticBacking(
-                picture,
-                _staticLatestKey!,
-                page,
-                _lastScale,
-                dpr,
-              );
-            }
-          } else if (!_isInfinite && _zoom > 1.35) {
-            if (hasComplexStaticContent) {
-              _maybeBakeDetailBacking(
-                _staticLatestKey!,
-                page,
-                _lastScale,
-                dpr,
-              );
-            }
-          } else if (_isInfinite && _cachedElementCount >= 12) {
-            _maybeBakeDetailBacking(
-              _staticLatestKey!,
-              page,
-              _lastScale,
-              dpr,
-            );
-          } else if (_isInfinite && _detailBackingImage != null) {
-            _clearDetailBacking();
-          }
+        final isBookSource = document.isBook && !page.isNotePage;
+        // Only bake a 1:1 native-DPI full-page backing texture for genuinely
+        // heavy notes at fit zoom (<= 1.35x). Light notes, Book PDFs, and all
+        // zoomed/infinite views render razor-sharp vectors directly (accelerated
+        // by batched multiply highlighters, zero-ColorFilter pencil, 64-stroke
+        // chunks, and viewport culling) with zero blur and zero zoom jitter.
+        final useStaticBacking =
+            !_isInfinite &&
+            !isBookSource &&
+            _zoom <= 1.35 &&
+            _cachedComplexity >= 180;
+        if (useStaticBacking && _staticLatestKey != null && !isGesturing) {
+          _maybeBakeStaticBacking(
+            picture,
+            _staticLatestKey!,
+            page,
+            _lastScale,
+            dpr,
+          );
+        } else if (!useStaticBacking && _staticBackingImage != null && !_viewGesture) {
+          _clearStaticBacking();
         }
 
         final cursor = switch (controller.tool) {
@@ -211,126 +197,29 @@ extension _CanvasViewOverlays on CanvasViewState {
                 ? controller.readingTheme.isDark
                 : controller.paperTone.isDark;
         ui.Image? usableBacking;
-        Rect? usableBackingWorldRect;
         List<StrokeElement> backingDeltaStrokes = const [];
         double backingDeltaOpacity = 1.0;
         final latestKey = _staticLatestKey ?? _staticKey;
-        if (latestKey != null && _lastScale > 0 && !viewport.isEmpty) {
-          final liveWorld = Rect.fromLTWH(
-            -_offset.dx / _lastScale,
-            -_offset.dy / _lastScale,
-            viewport.width / _lastScale,
-            viewport.height / _lastScale,
-          );
-          if (_isInfinite) {
-            final detailRect = _detailBackingWorldRect;
-            final detailCovers =
-                _detailBackingImage != null &&
-                detailRect != null &&
-                detailRect.left <= liveWorld.left + 0.5 &&
-                detailRect.top <= liveWorld.top + 0.5 &&
-                detailRect.right >= liveWorld.right - 0.5 &&
-                detailRect.bottom >= liveWorld.bottom - 0.5;
-            if (detailCovers) {
-              if (_sameSceneIgnoringCull(
-                _detailBackingImageKey,
-                latestKey,
-                ignoreInfiniteCull: true,
-              )) {
-                usableBacking = _detailBackingImage;
-                usableBackingWorldRect = detailRect;
-              } else {
-                final delta = _appendedTopStrokes(
-                  prevKey: _detailBackingImageKey,
-                  nextKey: latestKey,
-                  prevScale: _detailBackingScale,
-                  nextScale: _detailBackingScale,
-                  ignoreInfiniteCull: true,
-                );
-                if (delta != null) {
-                  usableBacking = _detailBackingImage;
-                  usableBackingWorldRect = detailRect;
-                  backingDeltaStrokes = delta.strokes;
-                  backingDeltaOpacity = delta.layerOpacity;
-                }
-              }
-            }
-          } else {
-            // 1. When zoomed (> 1.35x), prefer razor-sharp viewport-overscan
-            //    detail backing if it covers the visible portion of the page.
-            if (_zoom > 1.35 &&
-                _detailBackingImage != null &&
-                _detailBackingWorldRect != null) {
-              final visiblePage = liveWorld.intersect(page.expandedRect);
-              final detailRect = _detailBackingWorldRect!;
-              final detailCovers =
-                  !visiblePage.isEmpty &&
-                  detailRect.left <= visiblePage.left + 0.5 &&
-                  detailRect.top <= visiblePage.top + 0.5 &&
-                  detailRect.right >= visiblePage.right - 0.5 &&
-                  detailRect.bottom >= visiblePage.bottom - 0.5;
-              final desiredDetailScale = math.min(
-                _lastScale * dpr,
-                2048.0 / math.max(1.0, math.max(detailRect.width, detailRect.height)),
+        if (useStaticBacking &&
+            _staticBackingImage != null &&
+            latestKey != null) {
+          final nativeScale = _lastScale * dpr;
+          final scaleClose =
+              (_staticBackingScale - nativeScale).abs() <= nativeScale * 0.12;
+          if (scaleClose) {
+            if (_staticBackingImageKey == latestKey) {
+              usableBacking = _staticBackingImage;
+            } else {
+              final delta = _appendedTopStrokes(
+                prevKey: _staticBackingImageKey,
+                nextKey: latestKey,
+                prevScale: _staticBackingScale,
+                nextScale: _staticBackingScale,
               );
-              final scaleAcceptable =
-                  isGesturing ||
-                  (_detailBackingScale - desiredDetailScale).abs() <=
-                      desiredDetailScale * 0.35;
-              if (detailCovers && scaleAcceptable) {
-                if (_sameSceneIgnoringCull(
-                  _detailBackingImageKey,
-                  latestKey,
-                  ignorePagedCull: true,
-                )) {
-                  usableBacking = _detailBackingImage;
-                  usableBackingWorldRect = detailRect;
-                } else {
-                  final delta = _appendedTopStrokes(
-                    prevKey: _detailBackingImageKey,
-                    nextKey: latestKey,
-                    prevScale: _detailBackingScale,
-                    nextScale: _detailBackingScale,
-                    ignorePagedCull: true,
-                  );
-                  if (delta != null) {
-                    usableBacking = _detailBackingImage;
-                    usableBackingWorldRect = detailRect;
-                    backingDeltaStrokes = delta.strokes;
-                    backingDeltaOpacity = delta.layerOpacity;
-                  }
-                }
-              }
-            }
-            // 2. At fit zoom (<= 1.35x) OR while panning/pinching/awaiting
-            //    detail bake at high zoom, use the full-page GPU backing quad
-            //    for guaranteed 120Hz smooth transforms.
-            if (usableBacking == null &&
-                _staticBackingImage != null &&
-                (_zoom <= 1.35 || isGesturing || _detailBakePending)) {
-              if (_sameSceneIgnoringCull(
-                _staticBackingImageKey,
-                latestKey,
-                ignorePagedCull: true,
-                ignoreRasterTile: isGesturing,
-              )) {
+              if (delta != null) {
                 usableBacking = _staticBackingImage;
-                usableBackingWorldRect = page.expandedRect;
-              } else {
-                final delta = _appendedTopStrokes(
-                  prevKey: _staticBackingImageKey,
-                  nextKey: latestKey,
-                  prevScale: _staticBackingScale,
-                  nextScale: _staticBackingScale,
-                  ignorePagedCull: true,
-                  ignoreRasterTile: isGesturing,
-                );
-                if (delta != null) {
-                  usableBacking = _staticBackingImage;
-                  usableBackingWorldRect = page.expandedRect;
-                  backingDeltaStrokes = delta.strokes;
-                  backingDeltaOpacity = delta.layerOpacity;
-                }
+                backingDeltaStrokes = delta.strokes;
+                backingDeltaOpacity = delta.layerOpacity;
               }
             }
           }
@@ -400,8 +289,6 @@ extension _CanvasViewOverlays on CanvasViewState {
                                   staticPicture: picture,
                                   paperTone: controller.paperTone,
                                   staticBackingImage: usableBacking,
-                                  staticBackingWorldRect:
-                                      usableBackingWorldRect,
                                   staticBackingDeltaStrokes: activeDeltaStrokes,
                                   staticBackingDeltaOpacity: activeDeltaOpacity,
                                   brushes: document.brushes,
@@ -807,7 +694,7 @@ extension _CanvasViewOverlays on CanvasViewState {
             cached.height <= liveWorld.height * 4.0) {
           pagedCullWorld = cached;
         } else {
-          final margin = math.max(liveWorld.width, liveWorld.height) * 0.85;
+          final margin = math.max(liveWorld.width, liveWorld.height) * 0.45;
           pagedCullWorld = liveWorld.inflate(margin);
           _cachedPagedCullWorld = pagedCullWorld;
           _cachedPagedCullPageId = page.id;
@@ -931,44 +818,18 @@ extension _CanvasViewOverlays on CanvasViewState {
       );
     }
     _staticPicture = recorder.endRecording();
-    final canKeepStatic =
-        _sameSceneIgnoringCull(
-          _staticBackingImageKey,
-          key,
-          ignorePagedCull: true,
-        ) ||
-        _appendedTopStrokes(
-              prevKey: _staticBackingImageKey,
-              nextKey: key,
-              prevScale: _staticBackingScale,
-              nextScale: _staticBackingScale,
-              ignorePagedCull: true,
-            ) !=
-            null;
-    final canKeepDetail =
-        _sameSceneIgnoringCull(
-          _detailBackingImageKey,
-          key,
-          ignorePagedCull: !_isInfinite,
-          ignoreInfiniteCull: _isInfinite,
-        ) ||
-        _appendedTopStrokes(
-              prevKey: _detailBackingImageKey,
-              nextKey: key,
-              prevScale: _detailBackingScale,
-              nextScale: _detailBackingScale,
-              ignorePagedCull: !_isInfinite,
-              ignoreInfiniteCull: _isInfinite,
-            ) !=
-            null;
+    final canKeepStatic = _appendedTopStrokes(
+          prevKey: _staticBackingImageKey,
+          nextKey: key,
+          prevScale: _staticBackingScale,
+          nextScale: _staticBackingScale,
+        ) !=
+        null;
     _staticKey = key;
     _staticLatestKey = key;
     _staticRecordCount++;
     if (!canKeepStatic) {
       _clearStaticBacking();
-    }
-    if (!canKeepDetail) {
-      _clearDetailBacking();
     }
     return _staticPicture!;
   }
