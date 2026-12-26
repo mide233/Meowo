@@ -24,7 +24,7 @@ part 'workspace_controller_io.dart';
 
 enum HomeSection { library, todo, memo }
 
-enum LibraryFilter { all, favorites, trash }
+enum LibraryFilter { all, favorites, trash, uncategorized }
 
 enum LibrarySort { updated, opened, created, title }
 
@@ -85,6 +85,7 @@ class WorkspaceController extends ChangeNotifier {
   int _allDocumentCount = 0;
   int _favoriteDocumentCount = 0;
   int _trashDocumentCount = 0;
+  int _uncategorizedDocumentCount = 0;
   final Map<String, int> _folderDocumentCounts = {};
   int _readingProgressGeneration = 0;
   int _catalogGeneration = 0;
@@ -116,6 +117,7 @@ class WorkspaceController extends ChangeNotifier {
   int get allDocumentCount => _allDocumentCount;
   int get favoriteDocumentCount => _favoriteDocumentCount;
   int get trashDocumentCount => _trashDocumentCount;
+  int get uncategorizedDocumentCount => _uncategorizedDocumentCount;
   int folderDocumentCount(String folderId) =>
       _folderDocumentCounts[folderId] ?? 0;
 

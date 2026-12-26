@@ -240,6 +240,7 @@ class ReaderTopChrome extends StatelessWidget {
     this.navPanelOpen = false,
     this.onToggleNavPanel,
     this.leadingTabsSlot,
+    this.hideTitle = false,
     this.animateTrailing = false,
   });
 
@@ -254,6 +255,7 @@ class ReaderTopChrome extends StatelessWidget {
   final bool navPanelOpen;
   final VoidCallback? onToggleNavPanel;
   final Widget? leadingTabsSlot;
+  final bool hideTitle;
   final bool animateTrailing;
 
   @override
@@ -313,6 +315,8 @@ class ReaderTopChrome extends StatelessWidget {
                       ),
                       if (leadingTabsSlot != null)
                         Expanded(child: leadingTabsSlot!)
+                      else if (hideTitle)
+                        const Spacer()
                       else
                         Expanded(
                           child: Text(

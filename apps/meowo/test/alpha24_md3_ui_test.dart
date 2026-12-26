@@ -79,7 +79,7 @@ void main() {
     expect((firstListRect.top - secondListRect.top).abs(), greaterThan(50.0));
   });
 
-  testWidgets('Phone editor hides redundant single-tab bar and shows first-screen ink colors', (tester) async {
+  testWidgets('Phone editor uses unified top tab bar and shows first-screen ink colors', (tester) async {
     _setPhoneSurface(tester, const Size(412, 860));
     final harness = (await tester.runAsync(createHarness))!;
     addTearDown(() async {
@@ -107,8 +107,8 @@ void main() {
     await tester.pumpWidget(MeowoApp(workspace: workspace));
     await tester.pumpAndSettle();
 
-    // Single tab on phone hides redundant tab bar (title is already in EditorTopBar).
-    expect(find.byKey(const ValueKey('meowo-tabs-bar')), findsNothing);
+    // Unified top tab bar hosts document title in portrait too (SHELL-06).
+    expect(find.byKey(const ValueKey('meowo-tabs-bar')), findsOneWidget);
     // Quick ink color dots are visible on first screen without scrolling!
     final firstColorHex =
         AppColors.penPalette.first.toARGB32().toRadixString(16).padLeft(8, '0');
@@ -116,7 +116,7 @@ void main() {
     expect(dotFinder, findsOneWidget);
     expect(tester.getRect(dotFinder).right, lessThanOrEqualTo(412.0));
 
-    // Opening a second tab restores the tab switcher bar.
+    // Opening a second tab keeps the same unified tab bar cleanly.
     await tester.runAsync(() => workspace.openDocument(doc2));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('meowo-tabs-bar')), findsOneWidget);
@@ -878,14 +878,15 @@ void main() {
     await tester.pumpWidget(MeowoApp(workspace: workspace));
     await tester.pumpAndSettle();
 
-    // Portrait uses the FlClash adaptive Locations & Folders sheet with zero
-    // sidebar/drawer and without duplicating folder chips below the search bar.
+    // Portrait uses the FlClash adaptive Locations & Folders sheet via the
+    // single heading dropdown trigger without duplicate top-right folder button.
     expect(find.byType(Drawer), findsNothing);
-    expect(find.byKey(const ValueKey('library-locations-sheet-btn')), findsOneWidget);
+    expect(find.byKey(const ValueKey('library-locations-sheet-btn')), findsNothing);
+    expect(find.byKey(const ValueKey('library-heading-selector')), findsOneWidget);
     expect(find.byKey(ValueKey('narrow-folder-chip-$folderId')), findsNothing);
 
-    // Open locations sheet and tap the folder to enter it cleanly.
-    await tester.tap(find.byKey(const ValueKey('library-locations-sheet-btn')));
+    // Open locations sheet via heading selector and tap the folder to enter it cleanly.
+    await tester.tap(find.byKey(const ValueKey('library-heading-selector')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('library-sheet-new-folder')), findsOneWidget);
     await tester.tap(
@@ -1114,6 +1115,90 @@ void main() {
     );
     expect(libTabPill, findsOneWidget);
     expect(tester.getRect(libTabPill).height, lessThanOrEqualTo(38.0));
+  });
+
+  testWidgets('Batch 5 (SHELL-04, SHELL-05, SHELL-09, LIB-07, LIB-08): wide Hero Spotlight, Root folder filter, landscape global search scope, Memo sidebar dedup, and split menu in tabs bar', (tester) async {
+    _setPhoneSurface(tester, const Size(1280, 800));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async {
+      harness.repository.dispose();
+      await harness.dispose();
+    });
+    final workspace = WorkspaceController(repository: harness.repository);
+    addTearDown(workspace.dispose);
+    late String folderId;
+    late String rootDocId;
+    late String folderDocId;
+    await tester.runAsync(() async {
+      await workspace.initialize();
+      folderId = harness.repository.createFolder('Projects').id;
+      rootDocId = harness.repository
+          .createDocument(title: 'Root Unfiled Note', kind: DocumentKind.paged)
+          .document
+          .id;
+      folderDocId = harness.repository
+          .createDocument(title: 'Inside Folder Note', kind: DocumentKind.paged)
+          .document
+          .id;
+      harness.repository.moveDocument(folderDocId, folderId);
+      await workspace.refresh();
+    });
+
+    await tester.pumpWidget(MeowoApp(workspace: workspace));
+    await tester.pumpAndSettle();
+
+    // LIB-08: Wide Library root view shows Hero Spotlight for top doc!
+    expect(find.byKey(const ValueKey('library-hero-spotlight')), findsOneWidget);
+
+    // LIB-07: Root folder filter under Folders shows only documents not in any folder!
+    expect(find.byKey(const ValueKey('library-root-folder-tile')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('library-root-folder-tile')));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+    await tester.pumpAndSettle();
+    expect(workspace.filter, LibraryFilter.uncategorized);
+    expect(workspace.documents.map((d) => d.id), [rootDocId]);
+
+    // SHELL-05: Typing a search query in landscape shows the This Tab / All scope toggle!
+    await tester.runAsync(() => workspace.setFilter(LibraryFilter.all));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => workspace.setQuery('Root'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('search-scope-tab')), findsOneWidget);
+    expect(find.byKey(const ValueKey('search-scope-all')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('search-scope-all')));
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('home-wide-global-search-bar')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('search-scope-tab')));
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 150)));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => workspace.setQuery(''));
+    await tester.pumpAndSettle();
+
+    // SHELL-04: Landscape Memo hides duplicate All/Pinned segmented control next to search bar.
+    workspace.setHomeSection(HomeSection.memo);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('search-scope-tab')), findsNothing);
+
+    // SHELL-09: Split screen menu lives in top tabs bar (not 14dp divider), and double-tap animates back to 0.5!
+    await tester.runAsync(() async {
+      await workspace.openDocument(rootDocId);
+      await workspace.openDocument(folderDocId);
+      await workspace.toggleSplitScreen(notesSuffix: 'Notes');
+    });
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('tabs-split-menu')), findsOneWidget);
+    expect(find.byKey(const ValueKey('split-divider-menu')), findsNothing);
+    workspace.setSplitRatio(0.35);
+    await tester.pump();
+    final divider = find.byKey(const ValueKey('split-screen-divider'));
+    await tester.tap(divider);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(divider);
+    await tester.pumpAndSettle();
+    expect(workspace.splitRatio, closeTo(0.5, 0.01));
   });
 }
 

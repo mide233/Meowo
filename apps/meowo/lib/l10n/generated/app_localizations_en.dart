@@ -82,6 +82,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get folders => 'Folders';
 
   @override
+  String get rootFolder => 'Root folder';
+
+  @override
   String get newFolder => 'New folder';
 
   @override

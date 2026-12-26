@@ -24,6 +24,7 @@
   "favorites": "Favorites",
   "trash": "Trash",
   "folders": "Folders",
+  "rootFolder": "Root folder",
   "newFolder": "New folder",
   "folderName": "Folder name",
   "renameFolder": "Rename folder",

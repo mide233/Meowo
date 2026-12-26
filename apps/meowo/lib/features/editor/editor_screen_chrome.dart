@@ -606,6 +606,7 @@ extension _EditorScreenChrome on EditorScreenState {
               navPanelOpen: _effectiveNavPanelOpen(),
               onToggleNavPanel: () => unawaited(_toggleNavPanel()),
               leadingTabsSlot: widget.leadingTabsSlot,
+              hideTitle: widget.hideTitleInTopBar,
               animateTrailing: _hasToggledReaderMode,
               onExitReadingMode: () {
                 unawaited(_exitReaderMode());
@@ -635,6 +636,7 @@ extension _EditorScreenChrome on EditorScreenState {
               controller: controller,
               actions: actions,
               leadingTabsSlot: widget.leadingTabsSlot,
+              hideTitle: widget.hideTitleInTopBar,
               animateTrailing: _hasToggledReaderMode,
               focusMode: _focusMode,
               onToggleFocus: () => _setState(() => _focusMode = !_focusMode),

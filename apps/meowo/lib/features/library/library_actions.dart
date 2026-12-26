@@ -30,6 +30,7 @@ extension _LibraryScreenActions on LibraryScreenState {
     BuildContext context,
     DocumentSummary document, {
     bool compactRow = false,
+    bool heroSpotlight = false,
   }) {
     final folder = workspace.loadedFolderId == null
         ? workspace.folderById(document.folderId)
@@ -40,6 +41,7 @@ extension _LibraryScreenActions on LibraryScreenState {
       coverCache: _coverCache,
       customCover: _coverThemeFor(document),
       compactRow: compactRow,
+      heroSpotlight: heroSpotlight,
       readingPosition: workspace.readingPositionFor(document.id),
       readOnly: workspace.readOnly,
       selectionMode: _selecting,
@@ -152,6 +154,14 @@ extension _LibraryScreenActions on LibraryScreenState {
       );
     } else {
       final hPad = paneHorizontalPadding(context, wide: wide);
+      final docs = workspace.documents;
+      final showHero =
+          wide &&
+          !_selecting &&
+          workspace.loadedFilter == LibraryFilter.all &&
+          workspace.loadedFolderId == null &&
+          workspace.query.trim().isEmpty &&
+          docs.length >= 2;
       content = LayoutBuilder(
         key: viewKey,
         builder: (context, constraints) {
@@ -159,19 +169,62 @@ extension _LibraryScreenActions on LibraryScreenState {
             context,
             availableWidth: constraints.maxWidth - (hPad * 2),
           );
-          return GridView.builder(
-            padding: EdgeInsets.fromLTRB(
-              hPad,
-              6 + widget.topContentInset,
-              hPad,
-              28 + widget.bottomContentInset,
-            ),
-            gridDelegate: delegate,
-            itemCount: workspace.documents.length,
-            itemBuilder: (context, index) => _wrapCardEntrance(
-              index: index,
-              child: _buildDocumentCard(context, workspace.documents[index]),
-            ),
+          if (!showHero) {
+            return GridView.builder(
+              padding: EdgeInsets.fromLTRB(
+                hPad,
+                6 + widget.topContentInset,
+                hPad,
+                28 + widget.bottomContentInset,
+              ),
+              gridDelegate: delegate,
+              itemCount: docs.length,
+              itemBuilder: (context, index) => _wrapCardEntrance(
+                index: index,
+                child: _buildDocumentCard(context, docs[index]),
+              ),
+            );
+          }
+          final remaining = docs.sublist(1);
+          return CustomScrollView(
+            slivers: [
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(
+                  hPad,
+                  6 + widget.topContentInset,
+                  hPad,
+                  14,
+                ),
+                sliver: SliverToBoxAdapter(
+                  child: _wrapCardEntrance(
+                    index: 0,
+                    child: _buildDocumentCard(
+                      context,
+                      docs.first,
+                      heroSpotlight: true,
+                    ),
+                  ),
+                ),
+              ),
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(
+                  hPad,
+                  0,
+                  hPad,
+                  28 + widget.bottomContentInset,
+                ),
+                sliver: SliverGrid(
+                  gridDelegate: delegate,
+                  delegate: SliverChildBuilderDelegate(
+                    (context, index) => _wrapCardEntrance(
+                      index: index + 1,
+                      child: _buildDocumentCard(context, remaining[index]),
+                    ),
+                    childCount: remaining.length,
+                  ),
+                ),
+              ),
+            ],
           );
         },
       );
@@ -579,6 +632,7 @@ extension _LibraryScreenActions on LibraryScreenState {
       LibraryFilter.all => l10n.allDocuments,
       LibraryFilter.favorites => l10n.favorites,
       LibraryFilter.trash => l10n.trash,
+      LibraryFilter.uncategorized => l10n.rootFolder,
     };
   }
 

@@ -176,7 +176,8 @@ extension _WorkspaceControllerCatalog on WorkspaceController {
     final requestFilter = filter;
     final trash = requestFilter == LibraryFilter.trash;
     final favorites = requestFilter == LibraryFilter.favorites;
-    final folderId = selectedFolderId;
+    final uncategorized = requestFilter == LibraryFilter.uncategorized;
+    final folderId = uncategorized ? null : selectedFolderId;
     final requestQuery = query;
     final requestSort = switch (sort) {
       LibrarySort.updated => 'updated',
@@ -201,6 +202,7 @@ extension _WorkspaceControllerCatalog on WorkspaceController {
     final isFullActiveQuery =
         !trash &&
         !favorites &&
+        !uncategorized &&
         folderId == null &&
         requestQuery.trim().isEmpty;
     List<FolderInfo>? folders;
@@ -216,7 +218,12 @@ extension _WorkspaceControllerCatalog on WorkspaceController {
         ),
         if (reloadFolders) repository.listFoldersAsync(),
       ]);
-      documents = results[0] as List<DocumentSummary>;
+      final fetched = results[0] as List<DocumentSummary>;
+      documents = uncategorized
+          ? fetched
+              .where((d) => d.folderId == null || d.folderId!.isEmpty)
+              .toList(growable: false)
+          : fetched;
       if (reloadFolders) folders = results[1] as List<FolderInfo>;
     } catch (caught) {
       failure = caught;
@@ -428,15 +435,19 @@ extension _WorkspaceControllerCatalog on WorkspaceController {
   void _recomputeActiveCountsFromCache() {
     _allDocumentCount = _knownActiveDocs.length;
     var favCount = 0;
+    var uncategorizedCount = 0;
     final counts = <String, int>{};
     for (final doc in _knownActiveDocs.values) {
       if (doc.favorite) favCount++;
       final fid = doc.folderId;
       if (fid != null && fid.isNotEmpty) {
         counts[fid] = (counts[fid] ?? 0) + 1;
+      } else {
+        uncategorizedCount++;
       }
     }
     _favoriteDocumentCount = favCount;
+    _uncategorizedDocumentCount = uncategorizedCount;
     _folderDocumentCounts
       ..clear()
       ..addAll(counts);

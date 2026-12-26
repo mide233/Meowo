@@ -9,14 +9,12 @@ class _HomeWorkspaceHost extends StatefulWidget {
     required this.workspace,
     required this.wide,
     required this.keyboardOpen,
-    this.topTabsBar,
     this.onBackTargetChanged,
   });
 
   final WorkspaceController workspace;
   final bool wide;
   final bool keyboardOpen;
-  final Widget? topTabsBar;
   final VoidCallback? onBackTargetChanged;
 
   @override
@@ -387,7 +385,7 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
       setState(() {});
       return;
     }
-    if (widget.wide || _globalSearchScope) return;
+    if (_globalSearchScope) return;
     if (_queryForSection(section) == _sharedSearch.text) return;
     if (_sharedSearchFocus.hasFocus || (_searchDebounce?.isActive ?? false)) {
       return;
@@ -606,6 +604,43 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
 
     if (widget.wide) {
       final isRtl = Directionality.of(context) == TextDirection.rtl;
+      final wideSearchHint = switch (section) {
+        HomeSection.library => l10n.searchHint,
+        HomeSection.todo => l10n.todoSearchHint,
+        HomeSection.memo => l10n.memoSearchHint,
+      };
+      final showWideScopeBar = _hasSearchText || _globalSearchScope;
+      final wideScopeToggle = SizedBox(
+        width: MediaQuery.textScalerOf(context)
+            .scale(184.0)
+            .clamp(184.0, 280.0),
+        child: MeowoSegmentedControl<bool>(
+          height: 30,
+          value: _globalSearchScope,
+          onChanged: (all) {
+            setState(() {
+              _globalSearchScope = all;
+              _globalQuery = _sharedSearch.text.trim();
+            });
+            _notifyBackTarget();
+            if (!all) {
+              _onSharedSearchChanged(section, _sharedSearch.text);
+            }
+          },
+          segments: [
+            MeowoSegment(
+              key: const ValueKey('search-scope-tab'),
+              value: false,
+              label: l10n.searchScopeThisTab,
+            ),
+            MeowoSegment(
+              key: const ValueKey('search-scope-all'),
+              value: true,
+              label: l10n.searchScopeAll,
+            ),
+          ],
+        ),
+      );
       return Row(
         children: [
           HomeUnifiedSidebar(
@@ -623,13 +658,82 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  MeowoTopTabsReveal(topTabsBar: widget.topTabsBar),
                   Expanded(
                     child: SafeArea(
-                      top: widget.topTabsBar == null,
+                      top: true,
                       left: isRtl,
                       right: !isRtl,
-                      child: body,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          MeowoReveal(
+                            visible: showWideScopeBar,
+                            slideOffset: const Offset(0, -0.18),
+                            alignment: Alignment.topCenter,
+                            child: showWideScopeBar
+                                ? Container(
+                                    color: pageColor,
+                                    padding: const EdgeInsets.fromLTRB(
+                                      24,
+                                      8,
+                                      24,
+                                      6,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        wideScopeToggle,
+                                        if (_globalSearchScope) ...[
+                                          const SizedBox(width: 12),
+                                          Expanded(
+                                            child: ConstrainedBox(
+                                              constraints: const BoxConstraints(
+                                                maxWidth: 360,
+                                              ),
+                                              child: MeowoPillSearchField(
+                                                key: const ValueKey(
+                                                  'home-wide-global-search-bar',
+                                                ),
+                                                focusNode: _sharedSearchFocus,
+                                                controller: _sharedSearch,
+                                                hintText: wideSearchHint,
+                                                clearTooltip: l10n.searchClear,
+                                                clearButtonKey: const ValueKey(
+                                                  'search-clear-btn',
+                                                ),
+                                                onChanged: (value) =>
+                                                    _onSharedSearchChanged(
+                                                      section,
+                                                      value,
+                                                    ),
+                                                onClear: () =>
+                                                    _onSharedSearchClear(
+                                                      section,
+                                                    ),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  )
+                                : const SizedBox.shrink(),
+                          ),
+                          Expanded(
+                            child: _globalSearchScope && _hasSearchText
+                                ? WorkspaceGlobalSearchView(
+                                    workspace: widget.workspace,
+                                    query: _globalQuery.isNotEmpty
+                                        ? _globalQuery
+                                        : _sharedSearch.text.trim(),
+                                    onDismissSearch: () =>
+                                        _onSharedSearchClear(section),
+                                    onDismissPreservingQuery:
+                                        _dismissGlobalSearchPreservingQuery,
+                                  )
+                                : body,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ],
@@ -648,65 +752,18 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
 
     return ColoredBox(
       color: MeowoSurface.pageColor(scheme),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          MeowoTopTabsReveal(topTabsBar: widget.topTabsBar),
-          Expanded(
-            child: SafeArea(
-              top: widget.topTabsBar == null,
-              bottom: false,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (widget.workspace.readOnly) const MeowoReadOnlyBanner(),
+      child: SafeArea(
+        bottom: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (widget.workspace.readOnly) const MeowoReadOnlyBanner(),
           // Shared persistent top bar + search pill: stay rock-steady across
           // Library / To Do / Memos transitions while only the page content
           // below glides smoothly.
           MeowoHomeTopBar(
             key: const ValueKey('home-shared-top-bar'),
             workspace: widget.workspace,
-            trailingActions: [
-              MeowoIconSwap(
-                child: switch (section) {
-                  HomeSection.library => IconButton(
-                    key: const ValueKey('library-locations-sheet-btn'),
-                    tooltip: l10n.folders,
-                    visualDensity: VisualDensity.compact,
-                    constraints: MeowoControl.toolbarIconConstraints,
-                    padding: EdgeInsets.zero,
-                    onPressed: () {
-                      _snapSearchTo(0.0);
-                      _libraryLocationsSignal.value++;
-                    },
-                    icon: const Icon(
-                      Icons.folder_outlined,
-                      size: MeowoIconSize.md,
-                    ),
-                  ),
-                  HomeSection.todo => IconButton(
-                    key: const ValueKey('todo-lists-sheet-btn'),
-                    tooltip: l10n.todoLists,
-                    visualDensity: VisualDensity.compact,
-                    constraints: MeowoControl.toolbarIconConstraints,
-                    padding: EdgeInsets.zero,
-                    onPressed: () {
-                      _snapSearchTo(0.0);
-                      _todoListsSignal.value++;
-                    },
-                    icon: const Icon(
-                      Icons.format_list_bulleted_rounded,
-                      size: MeowoIconSize.md,
-                    ),
-                  ),
-                  HomeSection.memo => const SizedBox(
-                    key: ValueKey('memo-top-action-empty'),
-                    width: 0,
-                    height: 36,
-                  ),
-                },
-              ),
-            ],
           ),
           Expanded(
             child: ClipRect(
@@ -924,12 +981,9 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
               ),
             ),
           ),
-                ],
-              ),
-            ),
-          ),
         ],
       ),
+    ),
     );
   }
 }

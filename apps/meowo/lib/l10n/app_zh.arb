@@ -24,6 +24,7 @@
   "favorites": "收藏",
   "trash": "回收站",
   "folders": "文件夹",
+  "rootFolder": "根目录",
   "newFolder": "新建文件夹",
   "folderName": "文件夹名称",
   "renameFolder": "重命名文件夹",

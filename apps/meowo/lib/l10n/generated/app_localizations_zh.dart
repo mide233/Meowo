@@ -82,6 +82,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get folders => '文件夹';
 
   @override
+  String get rootFolder => '根目录';
+
+  @override
   String get newFolder => '新建文件夹';
 
   @override

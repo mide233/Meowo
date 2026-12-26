@@ -163,33 +163,8 @@ class MeowoShell extends StatefulWidget {
 
 enum _ShellTransitionKind { enterDocument, returnToLibrary, closeDocument }
 
-/// Drives [FadeTransition] directly at the RenderObject layer so even a frozen
-/// outgoing child inside [AnimatedSwitcher] hides synchronously on Frame 0 of
-/// the shared tab-bar flight without triggering `markNeedsBuild` during build.
-class _BinaryVisibilityAnimation extends Animation<double>
-    with
-        AnimationEagerListenerMixin,
-        AnimationLocalListenersMixin,
-        AnimationLocalStatusListenersMixin {
-  bool _visible = true;
-
-  bool get visible => _visible;
-  set visible(bool next) {
-    if (_visible == next) return;
-    _visible = next;
-    notifyListeners();
-  }
-
-  @override
-  AnimationStatus get status =>
-      _visible ? AnimationStatus.completed : AnimationStatus.dismissed;
-
-  @override
-  double get value => _visible ? 1.0 : 0.0;
-}
-
 class _MeowoShellState extends State<MeowoShell>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   late final AppLifecycleListener _lifecycle;
   final GlobalKey<EditorScreenState> _editorKey = GlobalKey<EditorScreenState>();
   final GlobalKey<EditorScreenState> _secondaryEditorKey =
@@ -199,29 +174,14 @@ class _MeowoShellState extends State<MeowoShell>
   final GlobalKey _libraryRootKey = GlobalKey();
   final GlobalKey _editorRootKey = GlobalKey();
   final GlobalKey _editorRepaintKey = GlobalKey();
-  final GlobalKey _libraryTabsSlotKey = GlobalKey();
-  final GlobalKey _editorTabsSlotKey = GlobalKey();
   late final AnimationController _shellTransitionController;
+  late final AnimationController _splitResetController;
+  double _splitResetFrom = 0.5;
   late final CurvedAnimation _shellCurve;
   late final CurvedAnimation _editorFadeEnter;
   late final CurvedAnimation _editorFadeClose;
-  final _BinaryVisibilityAnimation _tabsSlotVisibility =
-      _BinaryVisibilityAnimation();
   EditorController? _observedReaderModeTab;
   bool? _lastObservedReaderMode;
-  double _lastTabsViewportWidth = -1;
-  double _lastTabsViewportHeight = -1;
-  double _lastTabsTopPadding = -1;
-  Rect? _lastLibraryTabsRect;
-  HomeSection _lastTabsHomeSection = HomeSection.library;
-  Rect? _lastEditorTabsRect;
-  Rect? _lastInfiniteEditorTabsRect;
-  /// Always the Library-side tab-strip rect (position at controller value 0.0).
-  Rect? _tabsFlightLibraryRect;
-  /// Always the Editor-side tab-strip rect (position at controller value 1.0).
-  Rect? _tabsFlightEditorRect;
-  bool _tabsFlightActive = false;
-  bool _hadTabsInPreviousBuild = false;
   EditorController? _renderedEditorTab;
   EditorController? _renderedSecondaryTab;
   ui.Image? _closingEditorSnapshot;
@@ -284,8 +244,15 @@ class _MeowoShellState extends State<MeowoShell>
     _lastShellKey = startsInDoc ? 'shell-workspace' : 'shell-library';
     _renderedEditorTab = workspace.activeTab;
     _renderedSecondaryTab = workspace.secondaryTab;
-    _hadTabsInPreviousBuild = workspace.tabs.isNotEmpty;
     _syncObservedReaderModeTab(workspace.activeTab);
+    _splitResetController = AnimationController(
+      vsync: this,
+      duration: MeowoMotion.enterMedium,
+    )..addListener(() {
+        final t = MeowoMotion.standard.transform(_splitResetController.value);
+        final next = ui.lerpDouble(_splitResetFrom, 0.5, t) ?? 0.5;
+        workspace.setSplitRatio(next);
+      });
     _shellTransitionController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 200),
@@ -294,13 +261,8 @@ class _MeowoShellState extends State<MeowoShell>
     )..addStatusListener((status) {
         if (status == AnimationStatus.completed ||
             status == AnimationStatus.dismissed) {
-          final wasFlying = _tabsFlightActive;
-          if (wasFlying) {
-            _tabsSlotVisibility.visible = true;
-          }
           if (mounted) {
             setState(() {
-              _tabsFlightActive = false;
               if (status == AnimationStatus.dismissed &&
                   workspace.activeTab == null) {
                 _renderedEditorTab = null;
@@ -312,10 +274,6 @@ class _MeowoShellState extends State<MeowoShell>
                 workspace.activeTab == null) {
               workspace.releaseBackgroundTabResources();
             }
-            _recordActiveTabsRect(
-              inLibrary: workspace.activeTab == null,
-              isInfinite: workspace.activeTab?.meta.isInfinite ?? false,
-            );
           }
         }
       });
@@ -399,6 +357,7 @@ class _MeowoShellState extends State<MeowoShell>
     _editorFadeClose.dispose();
     _editorFadeEnter.dispose();
     _shellCurve.dispose();
+    _splitResetController.dispose();
     _shellTransitionController.dispose();
     _openTempCleanupTimer?.cancel();
     _openTempCleanupTimer = null;
@@ -432,53 +391,107 @@ class _MeowoShellState extends State<MeowoShell>
     }
   }
 
-  /// Measures [slotKey] relative to its enclosing screen root [rootKey].
-  /// Because [rootKey] lives *inside* the `AnimatedSwitcher` transform and
-  /// fills the exact resting shell bounds, this coordinate is mathematically
-  /// immune to scale/slide transitions even on Frame 0!
-  Rect? _measureRectInRoot(GlobalKey slotKey, GlobalKey rootKey) {
-    final rootBox = rootKey.currentContext?.findRenderObject() as RenderBox?;
-    final targetBox = slotKey.currentContext?.findRenderObject() as RenderBox?;
-    if (rootBox == null ||
-        targetBox == null ||
-        !rootBox.hasSize ||
-        !targetBox.hasSize ||
-        targetBox.size.isEmpty) {
-      return null;
+  void _animateSplitReset() {
+    unawaited(HapticFeedback.selectionClick());
+    if (MeowoMotion.reduce(context) || (workspace.splitRatio - 0.5).abs() < 0.005) {
+      _splitResetController.stop();
+      workspace.setSplitRatio(0.5);
+      return;
     }
-    final offset = targetBox.localToGlobal(Offset.zero, ancestor: rootBox);
-    return offset & targetBox.size;
+    _splitResetFrom = workspace.splitRatio;
+    _splitResetController.forward(from: 0.0);
   }
 
-  void _recordActiveTabsRect({
-    required bool inLibrary,
-    bool isInfinite = false,
-  }) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final measured = _measureRectInRoot(
-        inLibrary ? _libraryTabsSlotKey : _editorTabsSlotKey,
-        inLibrary ? _libraryRootKey : _editorRootKey,
-      );
-      if (measured == null || measured.isEmpty) return;
-      if (inLibrary) {
-        _lastLibraryTabsRect = measured;
-        if (_tabsFlightActive) {
-          // Update directly without setState: the flying AnimatedBuilder reads
-          // this field on the next 144Hz tick with zero shell rebuilds.
-          _tabsFlightLibraryRect = measured;
-        }
-      } else {
-        if (isInfinite) {
-          _lastInfiniteEditorTabsRect = measured;
-        } else {
-          _lastEditorTabsRect = measured;
-        }
-        if (_tabsFlightActive) {
-          _tabsFlightEditorRect = measured;
-        }
-      }
-    });
+  Future<void> _pickSecondaryDocument(
+    BuildContext context,
+    EditorController primaryTab,
+    EditorController? secondaryTab,
+  ) async {
+    final l10n = context.l10n;
+    final hasCompanionDoc =
+        secondaryTab != null &&
+        !secondaryTab.isDisposed &&
+        !identical(primaryTab, secondaryTab);
+    final candidates = [
+      for (final doc in workspace.allActiveDocuments)
+        if (doc.id != primaryTab.documentId) doc,
+    ];
+    final pickedId = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetCtx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 420),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+                child: Text(
+                  l10n.splitScreenOpen,
+                  style: Theme.of(sheetCtx)
+                      .textTheme
+                      .titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w700),
+                ),
+              ),
+              if (candidates.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    l10n.noDocuments,
+                    textAlign: TextAlign.center,
+                    style: MeowoType.captionStyle(
+                      Theme.of(sheetCtx).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                )
+              else
+                Flexible(
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: candidates.length,
+                    itemBuilder: (ctx, idx) {
+                      final doc = candidates[idx];
+                      final isCurrent =
+                          hasCompanionDoc && doc.id == secondaryTab.documentId;
+                      return ListTile(
+                        leading: Icon(
+                          switch (doc.kind) {
+                            DocumentKind.book => Icons.menu_book_outlined,
+                            DocumentKind.infinite => Icons.open_with,
+                            DocumentKind.outline => Icons.account_tree_outlined,
+                            DocumentKind.paged => Icons.description_outlined,
+                          },
+                        ),
+                        title: Text(
+                          doc.title.trim().isEmpty
+                              ? l10n.untitled
+                              : doc.title.trim(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        trailing: isCurrent
+                            ? Icon(
+                                Icons.check_rounded,
+                                color: Theme.of(ctx).colorScheme.primary,
+                              )
+                            : null,
+                        onTap: () => Navigator.of(sheetCtx).pop(doc.id),
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (pickedId != null && mounted) {
+      await _guard(() => workspace.openDocumentInSecondaryPane(pickedId));
+    }
   }
 
   DateTime _openTempNow() => (widget.openTempClock ?? DateTime.now)();
@@ -572,41 +585,30 @@ class _MeowoShellState extends State<MeowoShell>
           final mediaSize = MediaQuery.sizeOf(context);
           final viewportWidth = mediaSize.width;
           final viewportHeight = mediaSize.height;
-          final topPadding = MediaQuery.paddingOf(context).top;
           final splitActive =
               viewportWidth >= 680 &&
               currentTab != null &&
               workspace.isSplitScreen;
-          // Keep live tab control available in Reader mode too: inline inside
-          // the unified top bar on wide viewports (>= 760dp), and only hiding
-          // redundant single-tab chrome on narrow phones (< 760dp).
-          final inlineTabsInEditor =
-              currentTab != null && !splitActive && viewportWidth >= 760;
+          // Unified persistent top tab bar across portrait & landscape: hides
+          // only in narrow-screen single-doc Reader mode where reader chrome
+          // collapses for distraction-free reading.
           final hideOuterTabsInNarrowReader =
               !splitActive &&
               currentTab != null &&
               currentTab.readerMode &&
               viewportWidth < 760 &&
               workspace.tabs.length <= 1;
-          final tabsInsideLibrary =
-              currentTab == null &&
-              workspace.tabs.isNotEmpty &&
-              viewportWidth >= 760;
           final l10n = context.l10n;
           Widget buildTabsBar({
             required bool inline,
             bool showLibraryTab = true,
             bool showSplitActions = true,
-            GlobalKey? tabsStripKey,
-            Animation<double>? tabsVisibility,
           }) => _TabsBar(
             key: const ValueKey('meowo-tabs-bar'),
             workspace: workspace,
             inline: inline,
             showLibraryTab: showLibraryTab,
             showSplitActions: showSplitActions,
-            tabsStripKey: tabsStripKey,
-            tabsVisibility: tabsVisibility,
             onShowLibrary: () => _guard(() async {
               await workspace.showLibrary();
             }),
@@ -669,21 +671,17 @@ class _MeowoShellState extends State<MeowoShell>
               ),
             ),
             onSwapSplit: workspace.swapSplitPanes,
+            onResetSplit: _animateSplitReset,
+            onPickSplitDocument: currentTab != null
+                ? () => unawaited(
+                    _pickSecondaryDocument(context, currentTab, companionTab),
+                  )
+                : null,
           );
           if (currentTab != null && currentTab.documentId != _lastActiveDocId) {
             _lastActiveDocId = currentTab.documentId;
           } else if (currentTab == null) {
             _lastActiveDocId = null;
-          }
-          if ((viewportWidth - _lastTabsViewportWidth).abs() > 1.0 ||
-              (viewportHeight - _lastTabsViewportHeight).abs() > 1.0 ||
-              (topPadding - _lastTabsTopPadding).abs() > 0.5) {
-            _lastTabsViewportWidth = viewportWidth;
-            _lastTabsViewportHeight = viewportHeight;
-            _lastTabsTopPadding = topPadding;
-            _lastLibraryTabsRect = null;
-            _lastEditorTabsRect = null;
-            _lastInfiniteEditorTabsRect = null;
           }
           // Keep live editor controller synced while active; clear safely if
           // disposed (e.g. closing the last tab).
@@ -703,32 +701,12 @@ class _MeowoShellState extends State<MeowoShell>
             }
           }
 
-          final outgoingWasSplit =
-              currentTab == null &&
-              _renderedEditorTab != null &&
-              _renderedSecondaryTab != null &&
-              !identical(_renderedEditorTab, _renderedSecondaryTab) &&
-              viewportWidth >= 680;
-          final hideRedundantSinglePhoneTab =
-              viewportWidth < 600 &&
-              currentTab != null &&
-              workspace.tabs.length == 1 &&
-              !workspace.isSplitScreen;
           final showOuterTabsBar =
-              workspace.tabs.isNotEmpty &&
-              !hideOuterTabsInNarrowReader &&
-              !hideRedundantSinglePhoneTab &&
-              !inlineTabsInEditor &&
-              !tabsInsideLibrary;
+              workspace.tabs.isNotEmpty && !hideOuterTabsInNarrowReader;
           final shellViewKey = currentTab == null
               ? 'shell-library'
               : 'shell-workspace';
           final reducedNow = MeowoMotion.reduce(context);
-          if (_tabsFlightActive &&
-              (viewportWidth < 760 || splitActive || workspace.tabs.isEmpty)) {
-            _tabsFlightActive = false;
-            _tabsSlotVisibility.visible = true;
-          }
           if (shellViewKey != _lastShellKey) {
             final enteringDoc = shellViewKey == 'shell-workspace';
             if (enteringDoc) {
@@ -741,82 +719,6 @@ class _MeowoShellState extends State<MeowoShell>
               _pendingCloseToLibrary = false;
             }
             _lastShellKey = shellViewKey;
-            if (_lastTabsHomeSection != workspace.homeSection) {
-              _lastTabsHomeSection = workspace.homeSection;
-              _lastLibraryTabsRect = null;
-            }
-
-            final connectTabs =
-                !reducedNow &&
-                !splitActive &&
-                !outgoingWasSplit &&
-                viewportWidth >= 760 &&
-                workspace.tabs.isNotEmpty &&
-                _hadTabsInPreviousBuild &&
-                _shellTransition != _ShellTransitionKind.closeDocument;
-            if (connectTabs) {
-              final refTab = currentTab ?? _renderedEditorTab;
-              final refIsInfinite = refTab?.meta.isInfinite ?? false;
-              final topInset = topPadding;
-              final isRtl = Directionality.of(context) == TextDirection.rtl;
-              final startInset = isRtl
-                  ? MediaQuery.paddingOf(context).right
-                  : MediaQuery.paddingOf(context).left;
-              final isWideHome =
-                  viewportWidth >= 760 && viewportWidth > viewportHeight;
-              final sidebarWidth = isWideHome
-                  ? HomeUnifiedSidebar.expandedWidth + startInset
-                  : 0.0;
-              final libHPad = viewportWidth >= 900 ? 24.0 : 14.0;
-              final libLeft = sidebarWidth + libHPad;
-              final fallbackTop =
-                  topInset +
-                  (MeowoControl.topBarHeight - MeowoControl.tabHeight) / 2.0;
-              final fallbackHeight = MeowoControl.tabHeight + 6.0;
-              final libFallback = Rect.fromLTWH(
-                libLeft,
-                fallbackTop,
-                (viewportWidth - libLeft - libHPad).clamp(
-                  180.0,
-                  viewportWidth,
-                ),
-                fallbackHeight,
-              );
-              final editorFallback = Rect.fromLTWH(
-                refIsInfinite ? 40.0 : 76.0,
-                fallbackTop,
-                (viewportWidth - (refIsInfinite ? 324.0 : 360.0)).clamp(
-                  180.0,
-                  viewportWidth - 76.0,
-                ),
-                fallbackHeight,
-              );
-              final measuredFrom = _tabsFlightActive
-                  ? null
-                  : _measureRectInRoot(
-                      enteringDoc ? _libraryTabsSlotKey : _editorTabsSlotKey,
-                      enteringDoc ? _libraryRootKey : _editorRootKey,
-                    );
-              if (measuredFrom != null && !measuredFrom.isEmpty) {
-                if (enteringDoc) {
-                  _lastLibraryTabsRect = measuredFrom;
-                } else if (refIsInfinite) {
-                  _lastInfiniteEditorTabsRect = measuredFrom;
-                } else {
-                  _lastEditorTabsRect = measuredFrom;
-                }
-              }
-              final cachedEditor = refIsInfinite
-                  ? _lastInfiniteEditorTabsRect
-                  : _lastEditorTabsRect;
-              _tabsFlightLibraryRect = _lastLibraryTabsRect ?? libFallback;
-              _tabsFlightEditorRect = cachedEditor ?? editorFallback;
-              _tabsFlightActive = true;
-              _tabsSlotVisibility.visible = false;
-            } else if (_tabsFlightActive) {
-              _tabsFlightActive = false;
-              _tabsSlotVisibility.visible = true;
-            }
 
             if (reducedNow) {
               _pendingEnterForward = false;
@@ -834,9 +736,6 @@ class _MeowoShellState extends State<MeowoShell>
                 milliseconds: viewportWidth < 760 ? 220 : 210,
               );
               if (_shellTransitionController.isDismissed) {
-                // Let Frame 0 mount, lay out, and paint EditorScreen offscreen
-                // so its initial widget build never eats the animation clock,
-                // then kick the GPU transition cleanly on the next vsync.
                 _pendingEnterForward = true;
                 WidgetsBinding.instance.addPostFrameCallback((_) {
                   if (!mounted || !_pendingEnterForward) return;
@@ -854,8 +753,6 @@ class _MeowoShellState extends State<MeowoShell>
               _pendingEnterForward = false;
               if (_shellTransitionController.isDismissed) {
                 _pendingReturnReverse = false;
-                _tabsFlightActive = false;
-                _tabsSlotVisibility.visible = true;
                 _renderedEditorTab = null;
                 _renderedSecondaryTab = null;
                 _retireClosingEditorSnapshot();
@@ -868,8 +765,6 @@ class _MeowoShellState extends State<MeowoShell>
                           : (viewportWidth < 760 ? 200 : 190),
                 );
                 if (_shellTransitionController.isCompleted) {
-                  // Let Frame 0 wake Offstage LibraryScreen invisibly behind
-                  // EditorScreen so its relayout finishes BEFORE reverse() ticks.
                   _pendingReturnReverse = true;
                   WidgetsBinding.instance.addPostFrameCallback((_) {
                     if (!mounted || !_pendingReturnReverse) return;
@@ -886,33 +781,12 @@ class _MeowoShellState extends State<MeowoShell>
               }
             }
           }
-          _hadTabsInPreviousBuild = workspace.tabs.isNotEmpty;
-          if (tabsInsideLibrary) {
-            _recordActiveTabsRect(inLibrary: true);
-          } else if (inlineTabsInEditor) {
-            _recordActiveTabsRect(
-              inLibrary: false,
-              isInfinite: currentTab.meta.isInfinite,
-            );
-          }
 
           // Library stays persistently mounted (Offstage when resting in
           // Editor) so returning to Library never re-mounts the grid, never
           // evicts decoded cover textures, and preserves scroll position.
           final showLibraryLayer =
               currentTab == null || !_shellTransitionController.isCompleted;
-          final showLibraryTabs =
-              workspace.tabs.isNotEmpty &&
-              viewportWidth >= 760 &&
-              (currentTab == null || _tabsFlightActive);
-          final Widget? libTabs = showLibraryTabs
-              ? buildTabsBar(
-                  inline: false,
-                  showLibraryTab: false,
-                  tabsStripKey: _libraryTabsSlotKey,
-                  tabsVisibility: _tabsSlotVisibility,
-                )
-              : null;
 
           final isCloseTransition =
               _shellTransition == _ShellTransitionKind.closeDocument;
@@ -928,8 +802,6 @@ class _MeowoShellState extends State<MeowoShell>
               viewportWidth >= 680 &&
               displayTab != null &&
               (workspace.isSplitScreen || hasCompanionDoc);
-          final displayInlineTabs =
-              displayTab != null && !displaySplitActive && viewportWidth >= 760;
 
           final useExitSnapshot =
               currentTab == null &&
@@ -977,101 +849,6 @@ class _MeowoShellState extends State<MeowoShell>
                       ? constraints.maxWidth
                       : viewportWidth;
 
-                  Future<void> pickSecondaryDocument() async {
-                    final candidates = [
-                      for (final doc in workspace.allActiveDocuments)
-                        if (doc.id != displayTab.documentId) doc,
-                    ];
-                    final pickedId = await showModalBottomSheet<String>(
-                      context: context,
-                      useSafeArea: true,
-                      showDragHandle: true,
-                      builder: (sheetCtx) => SafeArea(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxHeight: 420),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
-                                child: Text(
-                                  l10n.splitScreenOpen,
-                                  style: Theme.of(sheetCtx)
-                                      .textTheme
-                                      .titleMedium
-                                      ?.copyWith(fontWeight: FontWeight.w700),
-                                ),
-                              ),
-                              if (candidates.isEmpty)
-                                Padding(
-                                  padding: const EdgeInsets.all(24),
-                                  child: Text(
-                                    l10n.noDocuments,
-                                    textAlign: TextAlign.center,
-                                    style: MeowoType.captionStyle(
-                                      Theme.of(sheetCtx)
-                                          .colorScheme
-                                          .onSurfaceVariant,
-                                    ),
-                                  ),
-                                )
-                              else
-                                Flexible(
-                                  child: ListView.builder(
-                                    shrinkWrap: true,
-                                    itemCount: candidates.length,
-                                    itemBuilder: (ctx, idx) {
-                                      final doc = candidates[idx];
-                                      final isCurrent =
-                                          hasCompanionDoc &&
-                                          doc.id == displayCompanion.documentId;
-                                      return ListTile(
-                                        leading: Icon(
-                                          switch (doc.kind) {
-                                            DocumentKind.book =>
-                                              Icons.menu_book_outlined,
-                                            DocumentKind.infinite =>
-                                              Icons.open_with,
-                                            DocumentKind.outline =>
-                                              Icons.account_tree_outlined,
-                                            DocumentKind.paged =>
-                                              Icons.description_outlined,
-                                          },
-                                        ),
-                                        title: Text(
-                                          doc.title.trim().isEmpty
-                                              ? l10n.untitled
-                                              : doc.title.trim(),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                        trailing: isCurrent
-                                            ? Icon(
-                                                Icons.check_rounded,
-                                                color: Theme.of(ctx)
-                                                    .colorScheme
-                                                    .primary,
-                                              )
-                                            : null,
-                                        onTap: () =>
-                                            Navigator.of(sheetCtx).pop(doc.id),
-                                      );
-                                    },
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    );
-                    if (pickedId != null && mounted) {
-                      await _guard(
-                        () => workspace.openDocumentInSecondaryPane(pickedId),
-                      );
-                    }
-                  }
-
                   return ValueListenableBuilder<double>(
                     valueListenable: workspace.splitRatioNotifier,
                     builder: (context, splitRatio, _) {
@@ -1115,9 +892,9 @@ class _MeowoShellState extends State<MeowoShell>
                             child: GestureDetector(
                               key: const ValueKey('split-screen-divider'),
                               behavior: HitTestBehavior.opaque,
-                              onDoubleTap: () {
-                                unawaited(HapticFeedback.selectionClick());
-                                workspace.setSplitRatio(0.5);
+                              onDoubleTap: _animateSplitReset,
+                              onHorizontalDragStart: (_) {
+                                _splitResetController.stop();
                               },
                               onHorizontalDragUpdate: (details) {
                                 if (totalWidth <= 0) return;
@@ -1136,85 +913,17 @@ class _MeowoShellState extends State<MeowoShell>
                                 width: 14,
                                 color: scheme.surfaceContainerHighest
                                     .withValues(alpha: 0.72),
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Container(
-                                      width: 3,
-                                      height: 36,
-                                      decoration: BoxDecoration(
-                                        color: scheme.outline.withValues(
-                                          alpha: 0.55,
-                                        ),
-                                        borderRadius: BorderRadius.circular(2),
+                                child: Center(
+                                  child: Container(
+                                    width: 3,
+                                    height: 40,
+                                    decoration: BoxDecoration(
+                                      color: scheme.outline.withValues(
+                                        alpha: 0.55,
                                       ),
+                                      borderRadius: BorderRadius.circular(2),
                                     ),
-                                    const SizedBox(height: 10),
-                                    MeowoAnchoredMenuButton<String>(
-                                      key: const ValueKey('split-divider-menu'),
-                                      tooltip: l10n.splitScreenOpen,
-                                      onSelected: (action) {
-                                        switch (action) {
-                                          case 'pick':
-                                            unawaited(pickSecondaryDocument());
-                                          case 'swap':
-                                            workspace.swapSplitPanes();
-                                          case 'reset':
-                                            workspace.setSplitRatio(0.5);
-                                          case 'close':
-                                            unawaited(
-                                              _guard(
-                                                workspace
-                                                    .closeSplitScreenAsync,
-                                              ),
-                                            );
-                                        }
-                                      },
-                                      itemBuilder: (_) => [
-                                        PopupMenuItem(
-                                          value: 'pick',
-                                          child: MeowoMenuRow(
-                                            icon: Icons.folder_open_outlined,
-                                            label: l10n.open,
-                                          ),
-                                        ),
-                                        if (hasCompanionDoc)
-                                          PopupMenuItem(
-                                            value: 'swap',
-                                            child: MeowoMenuRow(
-                                              icon: Icons.swap_horiz_rounded,
-                                              label: l10n.splitScreenSwap,
-                                            ),
-                                          ),
-                                        PopupMenuItem(
-                                          value: 'reset',
-                                          child: const MeowoMenuRow(
-                                            icon: Icons.vertical_split_outlined,
-                                            label: '50 / 50',
-                                          ),
-                                        ),
-                                        const PopupMenuDivider(),
-                                        PopupMenuItem(
-                                          value: 'close',
-                                          child: MeowoMenuRow(
-                                            icon: Icons.close_rounded,
-                                            label: l10n.splitScreenClose,
-                                          ),
-                                        ),
-                                      ],
-                                      child: SizedBox(
-                                        width: 14,
-                                        height: 28,
-                                        child: Center(
-                                          child: Icon(
-                                            Icons.more_horiz,
-                                            size: 14,
-                                            color: scheme.onSurfaceVariant,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
+                                  ),
                                 ),
                               ),
                             ),
@@ -1283,20 +992,13 @@ class _MeowoShellState extends State<MeowoShell>
                 },
               );
             } else {
-              final Widget? editorTabs = displayInlineTabs
-                  ? buildTabsBar(
-                      inline: true,
-                      tabsStripKey: _editorTabsSlotKey,
-                      tabsVisibility: _tabsSlotVisibility,
-                    )
-                  : null;
               editorSurface = KeyedSubtree(
                 key: _editorRootKey,
                 child: EditorScreen(
                   key: _editorKey,
                   controller: displayTab,
                   workspace: workspace,
-                  leadingTabsSlot: editorTabs,
+                  hideTitleInTopBar: showOuterTabsBar,
                 ),
               );
             }
@@ -1322,7 +1024,6 @@ class _MeowoShellState extends State<MeowoShell>
               child: _HomeWorkspaceHost(
                 key: _homeHostKey,
                 workspace: workspace,
-                topTabsBar: libTabs,
                 wide: viewportWidth >= 760 && viewportWidth > viewportHeight,
                 keyboardOpen: keyboardOpen,
                 onBackTargetChanged: () {
@@ -1643,59 +1344,6 @@ class _MeowoShellState extends State<MeowoShell>
                                       ),
                                     );
                                   },
-                                ),
-                              ),
-                            ),
-                          if (_tabsFlightActive &&
-                              _tabsFlightLibraryRect != null &&
-                              _tabsFlightEditorRect != null &&
-                              workspace.tabs.isNotEmpty)
-                            Positioned(
-                              left: 0,
-                              top: 0,
-                              right: 0,
-                              height:
-                                  topPadding +
-                                  MeowoControl.topBarHeight +
-                                  8.0,
-                              child: IgnorePointer(
-                                child: AnimatedBuilder(
-                                  animation: _shellCurve,
-                                  builder: (context, child) {
-                                    final libRect = _tabsFlightLibraryRect!;
-                                    final edRect = _tabsFlightEditorRect!;
-                                    final t = _shellCurve.value.clamp(0.0, 1.0);
-                                    final x =
-                                        libRect.left +
-                                        (edRect.left - libRect.left) * t;
-                                    final y =
-                                        libRect.top +
-                                        (edRect.top - libRect.top) * t;
-                                    return Align(
-                                      alignment: Alignment.topLeft,
-                                      child: Transform.translate(
-                                        offset: Offset(x, y),
-                                        child: child,
-                                      ),
-                                    );
-                                  },
-                                  child: SizedBox(
-                                    width: _shellTransition ==
-                                            _ShellTransitionKind.enterDocument
-                                        ? _tabsFlightEditorRect!.width
-                                        : _tabsFlightLibraryRect!.width,
-                                    height: _tabsFlightEditorRect!.height,
-                                    child: RepaintBoundary(
-                                      child: Material(
-                                        color: Colors.transparent,
-                                        child: buildTabsBar(
-                                          inline: true,
-                                          showLibraryTab: false,
-                                          showSplitActions: false,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
                                 ),
                               ),
                             ),

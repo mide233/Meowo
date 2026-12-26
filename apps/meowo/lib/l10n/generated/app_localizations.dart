@@ -242,6 +242,12 @@ abstract class AppLocalizations {
   /// **'Folders'**
   String get folders;
 
+  /// No description provided for @rootFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Root folder'**
+  String get rootFolder;
+
   /// No description provided for @newFolder.
   ///
   /// In en, this message translates to:

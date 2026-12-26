@@ -29,6 +29,7 @@ class LibraryLocationList extends StatelessWidget {
                 LibraryFilter.all => 0,
                 LibraryFilter.favorites => 1,
                 LibraryFilter.trash => 2,
+                LibraryFilter.uncategorized => -1,
               };
         return ListView(
       controller: scrollController,
@@ -86,43 +87,25 @@ class LibraryLocationList extends StatelessWidget {
             ),
           ],
         ),
-        if (folders.isNotEmpty || showCreateButton) ...[
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  l10n.folders,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: scheme.onSurfaceVariant,
-                  ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                l10n.folders,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onSurfaceVariant,
                 ),
               ),
-              if (showCreateButton && folders.isNotEmpty)
-                IconButton(
-                  tooltip: l10n.newFolder,
-                  visualDensity: VisualDensity.compact,
-                  onPressed: workspace.readOnly
-                      ? null
-                      : () => _showFolderDialog(
-                          context,
-                          workspace,
-                          parentId: null,
-                          existing: null,
-                        ),
-                  icon: const Icon(Icons.create_new_folder_outlined, size: 19),
-                ),
-            ],
-          ),
-          if (folders.isEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 8, 10),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(MeowoRadius.sm),
-                onTap: workspace.readOnly
+            ),
+            if (showCreateButton)
+              IconButton(
+                tooltip: l10n.newFolder,
+                visualDensity: VisualDensity.compact,
+                onPressed: workspace.readOnly
                     ? null
                     : () => _showFolderDialog(
                         context,
@@ -130,42 +113,62 @@ class LibraryLocationList extends StatelessWidget {
                         parentId: null,
                         existing: null,
                       ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.add_circle_outline,
-                        size: MeowoIconSize.xs,
-                        color: workspace.readOnly
+                icon: const Icon(Icons.create_new_folder_outlined, size: 19),
+              ),
+          ],
+        ),
+        _RootFolderTile(
+          workspace: workspace,
+          onChanged: onChanged,
+        ),
+        if (folders.isEmpty && showCreateButton)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 8, 10),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(MeowoRadius.sm),
+              onTap: workspace.readOnly
+                  ? null
+                  : () => _showFolderDialog(
+                      context,
+                      workspace,
+                      parentId: null,
+                      existing: null,
+                    ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.add_circle_outline,
+                      size: MeowoIconSize.xs,
+                      color: workspace.readOnly
+                          ? scheme.onSurfaceVariant
+                          : scheme.primary,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      l10n.newFolder,
+                      style: MeowoType.captionStyle(
+                        workspace.readOnly
                             ? scheme.onSurfaceVariant
                             : scheme.primary,
+                        weight: FontWeight.w500,
                       ),
-                      const SizedBox(width: 6),
-                      Text(
-                        l10n.newFolder,
-                        style: MeowoType.captionStyle(
-                          workspace.readOnly
-                              ? scheme.onSurfaceVariant
-                              : scheme.primary,
-                          weight: FontWeight.w500,
-                        ),
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
-            )
-          else
-            for (final entry in folders)
-              _FolderTile(
-                workspace: workspace,
-                folder: entry.folder,
-                depth: entry.depth,
-                onChanged: onChanged,
-              ),
-        ],
+            ),
+          )
+        else
+          for (final entry in folders)
+            _FolderTile(
+              workspace: workspace,
+              folder: entry.folder,
+              depth: entry.depth,
+              onChanged: onChanged,
+            ),
       ],
     );
       },
@@ -307,6 +310,118 @@ class _LocationTile extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _RootFolderTile extends StatelessWidget {
+  const _RootFolderTile({
+    required this.workspace,
+    required this.onChanged,
+  });
+
+  final WorkspaceController workspace;
+  final VoidCallback onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final reduced = MeowoMotion.reduce(context);
+    final selected =
+        workspace.selectedFolderId == null &&
+        workspace.filter == LibraryFilter.uncategorized;
+    final count = workspace.uncategorizedDocumentCount;
+    final shape = MeowoSurface.superellipse(12);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 1.5),
+      child: Stack(
+        alignment: AlignmentDirectional.centerStart,
+        children: [
+          AnimatedContainer(
+            duration: reduced ? Duration.zero : MeowoMotion.exitFast,
+            curve: MeowoMotion.standard,
+            decoration: ShapeDecoration(
+              color: selected
+                  ? scheme.onSurface.withValues(alpha: 0.075)
+                  : Colors.transparent,
+              shape: shape,
+            ),
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                key: const ValueKey('library-root-folder-tile'),
+                customBorder: shape,
+                onTap: () {
+                  onChanged();
+                  unawaited(workspace.setFilter(LibraryFilter.uncategorized));
+                },
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14.0, 8, 12, 8),
+                  child: Row(
+                    children: [
+                      Icon(
+                        selected ? Icons.home_rounded : Icons.home_outlined,
+                        size: MeowoIconSize.sm,
+                        color: selected
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          l10n.rootFolder,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: MeowoType.labelStyle(
+                            scheme.onSurface,
+                            weight: selected
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                          ),
+                        ),
+                      ),
+                      if (count > 0)
+                        Text(
+                          '$count',
+                          style: MeowoType.captionStyle(
+                            selected
+                                ? scheme.primary
+                                : scheme.onSurfaceVariant,
+                            weight: selected
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                            tabularFigures: true,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          PositionedDirectional(
+            start: 0,
+            child: IgnorePointer(
+              child: AnimatedScale(
+                scale: selected ? 1.0 : 0.35,
+                duration: reduced ? Duration.zero : MeowoMotion.enterFast,
+                curve: MeowoMotion.standard,
+                child: AnimatedContainer(
+                  duration: reduced ? Duration.zero : MeowoMotion.exitFast,
+                  curve: MeowoMotion.standard,
+                  width: 3,
+                  height: 16,
+                  decoration: ShapeDecoration(
+                    color: scheme.primary.withValues(alpha: selected ? 1.0 : 0.0),
+                    shape: const StadiumBorder(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

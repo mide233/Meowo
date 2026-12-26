@@ -7,26 +7,26 @@ class _TabsBar extends StatefulWidget {
     this.inline = false,
     this.showLibraryTab = true,
     this.showSplitActions = true,
-    this.tabsStripKey,
-    this.tabsVisibility,
     required this.onShowLibrary,
     required this.onActivate,
     required this.onClose,
     required this.onToggleSplit,
     required this.onSwapSplit,
+    this.onResetSplit,
+    this.onPickSplitDocument,
   });
 
   final WorkspaceController workspace;
   final bool inline;
   final bool showLibraryTab;
   final bool showSplitActions;
-  final GlobalKey? tabsStripKey;
-  final Animation<double>? tabsVisibility;
   final VoidCallback onShowLibrary;
   final ValueChanged<EditorController> onActivate;
   final ValueChanged<EditorController> onClose;
   final VoidCallback onToggleSplit;
   final VoidCallback onSwapSplit;
+  final VoidCallback? onResetSplit;
+  final VoidCallback? onPickSplitDocument;
 
   @override
   State<_TabsBar> createState() => _TabsBarState();
@@ -245,94 +245,83 @@ class _TabsBarState extends State<_TabsBar> {
           const SizedBox(width: 4),
         ],
         Expanded(
-          child: KeyedSubtree(
-            key: widget.tabsStripKey,
-            child: Builder(
-              builder: (context) {
-                final strip = LayoutBuilder(
-                  builder: (context, constraints) {
-                    // On narrow/portrait viewports (including 200% font scale),
-                    // fit up to 2 tabs without clipping the trailing close button.
-                    final count = workspace.tabs.length;
-                    final double tabMaxWidth;
-                    if (narrow &&
-                        count > 0 &&
-                        count <= 2 &&
-                        constraints.maxWidth.isFinite) {
-                      tabMaxWidth = (constraints.maxWidth / count).clamp(112.0, 220.0);
-                    } else {
-                      tabMaxWidth = narrow
-                          ? 168.0
-                          : (count == 1 ? 280.0 : 220.0);
-                    }
-                    final children = <Widget>[];
-                    void appendClosingAfter(String? anchorId) {
-                      if (reduced) return;
-                      for (final slot in _closingSlots) {
-                        if (slot.insertAfterId == anchorId) {
-                          children.add(
-                            _ClosingTabPhantom(
-                              key: ValueKey('closing-tab-${slot.token}'),
-                              snapshot: slot.snapshot,
-                              maxWidth: tabMaxWidth,
-                              height: tabHeight,
-                              onDone: () {
-                                if (!mounted) return;
-                                setState(() {
-                                  _closingSlots.removeWhere(
-                                    (s) => s.token == slot.token,
-                                  );
-                                });
-                              },
-                            ),
-                          );
-                        }
-                      }
-                    }
-
-                    appendClosingAfter(null);
-                    for (final tab in workspace.tabs) {
-                      final isNewlyAdded = !_knownTabIds.contains(tab.documentId);
-                      if (isNewlyAdded) {
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          _knownTabIds.add(tab.documentId);
-                        });
-                      }
-                      children.add(
-                        _TabEntrance(
-                          key: ValueKey('tab-slot-${tab.documentId}'),
-                          animateIn: isNewlyAdded && !reduced,
-                          child: Padding(
-                            padding: const EdgeInsetsDirectional.only(end: 4),
-                            child: _buildTab(
-                              context,
-                              tab,
-                              scheme,
-                              active: tab == workspace.activeTab,
-                              secondary: tab == workspace.secondaryTab,
-                              importing: importing,
-                              l10n: l10n,
-                              maxWidth: tabMaxWidth,
-                              height: tabHeight,
-                            ),
-                          ),
-                        ),
-                      );
-                      appendClosingAfter(tab.documentId);
-                    }
-                    return SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(vertical: 3),
-                      child: Row(children: children),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // On narrow/portrait viewports (including 200% font scale),
+              // fit up to 2 tabs without clipping the trailing close button.
+              final count = workspace.tabs.length;
+              final double tabMaxWidth;
+              if (narrow &&
+                  count > 0 &&
+                  count <= 2 &&
+                  constraints.maxWidth.isFinite) {
+                tabMaxWidth = (constraints.maxWidth / count).clamp(112.0, 220.0);
+              } else {
+                tabMaxWidth = narrow
+                    ? 168.0
+                    : (count == 1 ? 280.0 : 220.0);
+              }
+              final children = <Widget>[];
+              void appendClosingAfter(String? anchorId) {
+                if (reduced) return;
+                for (final slot in _closingSlots) {
+                  if (slot.insertAfterId == anchorId) {
+                    children.add(
+                      _ClosingTabPhantom(
+                        key: ValueKey('closing-tab-${slot.token}'),
+                        snapshot: slot.snapshot,
+                        maxWidth: tabMaxWidth,
+                        height: tabHeight,
+                        onDone: () {
+                          if (!mounted) return;
+                          setState(() {
+                            _closingSlots.removeWhere(
+                              (s) => s.token == slot.token,
+                            );
+                          });
+                        },
+                      ),
                     );
-                  },
+                  }
+                }
+              }
+
+              appendClosingAfter(null);
+              for (final tab in workspace.tabs) {
+                final isNewlyAdded = !_knownTabIds.contains(tab.documentId);
+                if (isNewlyAdded) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    _knownTabIds.add(tab.documentId);
+                  });
+                }
+                children.add(
+                  _TabEntrance(
+                    key: ValueKey('tab-slot-${tab.documentId}'),
+                    animateIn: isNewlyAdded && !reduced,
+                    child: Padding(
+                      padding: const EdgeInsetsDirectional.only(end: 4),
+                      child: _buildTab(
+                        context,
+                        tab,
+                        scheme,
+                        active: tab == workspace.activeTab,
+                        secondary: tab == workspace.secondaryTab,
+                        importing: importing,
+                        l10n: l10n,
+                        maxWidth: tabMaxWidth,
+                        height: tabHeight,
+                      ),
+                    ),
+                  ),
                 );
-                final vis = widget.tabsVisibility;
-                return vis != null
-                    ? FadeTransition(opacity: vis, child: strip)
-                    : strip;
-              },
-            ),
+                appendClosingAfter(tab.documentId);
+              }
+              return SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(vertical: 3),
+                child: Row(children: children),
+              );
+            },
           ),
         ),
         if (widget.inline && workspace.activeTab != null)
@@ -353,15 +342,77 @@ class _TabsBarState extends State<_TabsBar> {
             axis: Axis.horizontal,
             slideOffset: const Offset(0.15, 0),
             alignment: AlignmentDirectional.centerEnd,
-            child: IconButton(
-              key: const ValueKey('tabs-split-swap'),
-              tooltip: l10n.splitScreenSwap,
-              visualDensity: VisualDensity.compact,
-              padding: EdgeInsets.zero,
-              constraints: MeowoControl.toolbarIconConstraints,
-              iconSize: MeowoIconSize.md,
-              onPressed: importing ? null : widget.onSwapSplit,
-              icon: const Icon(Icons.swap_horiz),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  key: const ValueKey('tabs-split-swap'),
+                  tooltip: l10n.splitScreenSwap,
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: MeowoControl.toolbarIconConstraints,
+                  iconSize: MeowoIconSize.md,
+                  onPressed: importing ? null : widget.onSwapSplit,
+                  icon: const Icon(Icons.swap_horiz),
+                ),
+                MeowoAnchoredMenuButton<String>(
+                  key: const ValueKey('tabs-split-menu'),
+                  tooltip: l10n.more,
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  iconConstraints: MeowoControl.toolbarIconConstraints,
+                  iconSize: MeowoIconSize.md,
+                  icon: const Icon(Icons.tune_rounded),
+                  onSelected: importing
+                      ? null
+                      : (action) {
+                          switch (action) {
+                            case 'pick':
+                              widget.onPickSplitDocument?.call();
+                            case 'swap':
+                              widget.onSwapSplit();
+                            case 'reset':
+                              widget.onResetSplit?.call();
+                            case 'close':
+                              widget.onToggleSplit();
+                          }
+                        },
+                  itemBuilder: (_) => [
+                    if (widget.onPickSplitDocument != null)
+                      PopupMenuItem(
+                        value: 'pick',
+                        child: MeowoMenuRow(
+                          icon: Icons.folder_open_outlined,
+                          label: l10n.open,
+                        ),
+                      ),
+                    if (workspace.secondaryTab != null)
+                      PopupMenuItem(
+                        value: 'swap',
+                        child: MeowoMenuRow(
+                          icon: Icons.swap_horiz_rounded,
+                          label: l10n.splitScreenSwap,
+                        ),
+                      ),
+                    if (widget.onResetSplit != null)
+                      const PopupMenuItem(
+                        value: 'reset',
+                        child: MeowoMenuRow(
+                          icon: Icons.vertical_split_outlined,
+                          label: '50 / 50',
+                        ),
+                      ),
+                    const PopupMenuDivider(),
+                    PopupMenuItem(
+                      value: 'close',
+                      child: MeowoMenuRow(
+                        icon: Icons.close_rounded,
+                        label: l10n.splitScreenClose,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
           IconButton(

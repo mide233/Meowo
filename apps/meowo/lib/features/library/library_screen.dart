@@ -139,14 +139,15 @@ class LibraryScreenState extends State<LibraryScreen> {
     if (folderId != null) {
       final flat = LibraryLocationList._flatten(workspace.folders, null, 0);
       for (var i = 0; i < flat.length; i++) {
-        if (flat[i].folder.id == folderId) return 3 + i;
+        if (flat[i].folder.id == folderId) return 4 + i;
       }
-      return 3;
+      return 4;
     }
     return switch (filter) {
       LibraryFilter.all => 0,
       LibraryFilter.favorites => 1,
       LibraryFilter.trash => 2,
+      LibraryFilter.uncategorized => 3,
     };
   }
 
@@ -1035,23 +1036,7 @@ class LibraryScreenState extends State<LibraryScreen> {
       children: [
         if (widget.showPortraitChrome) ...[
           if (workspace.readOnly) _buildReadOnlyBanner(context, l10n, scheme),
-          MeowoHomeTopBar(
-            workspace: workspace,
-            trailingActions: [
-              IconButton(
-                key: const ValueKey('library-locations-sheet-btn'),
-                tooltip: l10n.folders,
-                visualDensity: VisualDensity.compact,
-                constraints: MeowoControl.toolbarIconConstraints,
-                padding: EdgeInsets.zero,
-                onPressed: _openLocationsSheet,
-                icon: const Icon(
-                  Icons.folder_outlined,
-                  size: MeowoIconSize.md,
-                ),
-              ),
-            ],
-          ),
+          MeowoHomeTopBar(workspace: workspace),
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
             child: _searchField(context),

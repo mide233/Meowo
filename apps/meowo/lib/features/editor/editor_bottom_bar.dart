@@ -751,7 +751,9 @@ class EditorBottomBar extends StatelessWidget {
                           ),
                         ),
                       ),
-                      if (!controller.readOnly && controller.canPaste)
+                      if (!controller.readOnly &&
+                          controller.canPaste &&
+                          !controller.hasSelection)
                         Semantics(
                           button: true,
                           enabled: true,

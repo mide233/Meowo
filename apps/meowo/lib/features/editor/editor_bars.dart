@@ -28,6 +28,8 @@ part 'editor_floating_pills.dart';
 /// reader top bar overflow menus.
 void handleEditorMenuAction(String value, EditorScreenActions actions) {
   switch (value) {
+    case 'rename':
+      actions.onRename();
     case 'meowo':
       actions.onExportMeowo();
     case 'markdown':
@@ -250,6 +252,7 @@ class EditorTopBar extends StatelessWidget {
     required this.controller,
     required this.actions,
     this.leadingTabsSlot,
+    this.hideTitle = false,
     this.focusMode = false,
     this.onToggleFocus,
     this.navPanelOpen = false,
@@ -261,6 +264,7 @@ class EditorTopBar extends StatelessWidget {
   final EditorController controller;
   final EditorScreenActions actions;
   final Widget? leadingTabsSlot;
+  final bool hideTitle;
   final bool focusMode;
   final VoidCallback? onToggleFocus;
   final bool navPanelOpen;
@@ -320,6 +324,22 @@ class EditorTopBar extends StatelessWidget {
                 ),
               if (leadingTabsSlot != null)
                 Expanded(child: leadingTabsSlot!)
+              else if (hideTitle)
+                Expanded(
+                  child: Row(
+                    children: [
+                      if (controller.readOnly)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 6),
+                          child: Icon(
+                            Icons.lock_outline,
+                            size: 15,
+                            color: scheme.outline,
+                          ),
+                        ),
+                    ],
+                  ),
+                )
               else
                 Expanded(
                   child: Semantics(
@@ -522,6 +542,16 @@ class EditorTopBar extends StatelessWidget {
                           ),
                         ),
                     ],
+                    if (!controller.readOnly && hideTitle)
+                      PopupMenuItem(
+                        height: 40,
+                        key: const ValueKey('editor-rename-doc'),
+                        value: 'rename',
+                        child: _EditorMenuRow(
+                          icon: Icons.drive_file_rename_outline,
+                          label: l10n.renameDocument,
+                        ),
+                      ),
                     if (actions.onCopyPageLink != null)
                       PopupMenuItem(
                         height: 40,

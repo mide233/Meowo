@@ -1677,8 +1677,10 @@ class MemoScreenState extends State<MemoScreen> {
                         ),
                         const SizedBox(width: 4),
                       ],
-                      _buildPinFilterSwitch(context),
-                      const SizedBox(width: 10),
+                      if (widget.showWideSidebar) ...[
+                        _buildPinFilterSwitch(context),
+                        const SizedBox(width: 10),
+                      ],
                       SizedBox(
                         width: compactWide ? 176 : 240,
                         child: _buildSearchField(context),

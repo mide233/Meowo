@@ -67,11 +67,13 @@ class EditorScreen extends StatefulWidget {
     required this.controller,
     required this.workspace,
     this.leadingTabsSlot,
+    this.hideTitleInTopBar = false,
   });
 
   final EditorController controller;
   final WorkspaceController workspace;
   final Widget? leadingTabsSlot;
+  final bool hideTitleInTopBar;
 
   @override
   State<EditorScreen> createState() => EditorScreenState();

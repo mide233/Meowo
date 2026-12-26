@@ -7,6 +7,7 @@ class _DocumentCard extends StatelessWidget {
     required this.coverCache,
     this.customCover,
     this.compactRow = false,
+    this.heroSpotlight = false,
     required this.readingPosition,
     required this.readOnly,
     required this.selectionMode,
@@ -25,7 +26,7 @@ class _DocumentCard extends StatelessWidget {
   final DocumentCoverCache coverCache;
   final DocumentCoverTheme? customCover;
   final bool compactRow;
-  final bool heroSpotlight = false;
+  final bool heroSpotlight;
   final ReadingPosition? readingPosition;
   final bool readOnly;
   final bool selectionMode;
@@ -538,6 +539,7 @@ class _DocumentCard extends StatelessWidget {
           : null;
       final isLight = scheme.brightness == Brightness.light;
       return Container(
+        key: const ValueKey('library-hero-spotlight'),
         decoration: BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.topLeft,
