@@ -241,10 +241,6 @@ class SelectionBar extends StatelessWidget {
                             controller.setSelectedStrokesBrush(BrushKind.ballpoint);
                           case 'fountain':
                             controller.setSelectedStrokesBrush(BrushKind.fountain);
-                          case 'brush':
-                            controller.setSelectedStrokesBrush(BrushKind.brush);
-                          case 'marker':
-                            controller.setSelectedStrokesBrush(BrushKind.marker);
                           case 'pencil':
                             controller.setSelectedStrokesBrush(BrushKind.pencil);
                           case 'dashed':

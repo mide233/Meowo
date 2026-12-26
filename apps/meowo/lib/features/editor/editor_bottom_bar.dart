@@ -782,6 +782,8 @@ class EditorBottomBar extends StatelessWidget {
                       tooltip: l10n.insertMenu,
                       onSelected: (value) {
                         switch (value) {
+                          case 'paste':
+                            controller.pasteClipboard();
                           case 'text':
                             actions.onInsertText();
                           case 'image':
@@ -803,6 +805,15 @@ class EditorBottomBar extends StatelessWidget {
                         }
                       },
                       itemBuilder: (context) => [
+                        if (!controller.readOnly && controller.canPaste)
+                          PopupMenuItem(
+                            key: const ValueKey('insert-paste'),
+                            value: 'paste',
+                            child: MeowoMenuRow(
+                              icon: Icons.content_paste_rounded,
+                              label: l10n.paste,
+                            ),
+                          ),
                         PopupMenuItem(
                           value: 'text',
                           enabled: !controller.readOnly,

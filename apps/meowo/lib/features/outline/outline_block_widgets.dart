@@ -261,7 +261,9 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
   void _onFocusChanged() {
     if (_focusNode.hasFocus) {
       widget.onActiveControllerChanged(_textCtrl);
-      widget.controller.focusBlock(widget.block.id);
+      if (widget.controller.focusedBlockId != widget.block.id) {
+        widget.controller.focusBlock(widget.block.id);
+      }
     } else {
       widget.onActiveControllerChanged(null, previous: _textCtrl);
       if (widget.controller.focusedBlockId == widget.block.id) {
@@ -1305,7 +1307,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
             : constraints.maxWidth * b.imageWidth.maxFraction;
         final maxW = (_draggingImageWidth ?? baseW)
             .clamp(minW, constraints.maxWidth);
-        final cacheW = (maxW * dpr).round().clamp(256, 2048);
+        final cacheW = (constraints.maxWidth * dpr).round().clamp(256, 2048);
         Widget imageWidget;
         String? lightboxPath;
         if (b.url.startsWith('meowo-blob://')) {
@@ -1319,7 +1321,9 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
                 null,
                 FileImage(File(cached)),
               ),
+              width: maxW,
               fit: BoxFit.contain,
+              gaplessPlayback: true,
               errorBuilder: (_, _, _) {
                 WidgetsBinding.instance.addPostFrameCallback((_) {
                   final owned = ctrl.isOwnedBlobFile(sha);
@@ -1359,7 +1363,9 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
               null,
               FileImage(File(b.url)),
             ),
+            width: maxW,
             fit: BoxFit.contain,
+            gaplessPlayback: true,
             errorBuilder: (_, _, _) =>
                 const Icon(Icons.broken_image_outlined, size: 42),
           );
@@ -1417,7 +1423,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
                   });
                 },
                 child: SizedBox(
-                  width: 28,
+                  width: 42,
                   child: Center(
                     child: AnimatedContainer(
                       duration: MeowoMotion.reduce(context)
@@ -1687,11 +1693,26 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
 
   Widget _buildInlineToc(BuildContext context, ColorScheme scheme) {
     final l10n = context.l10n;
+    final ctrl = widget.controller;
+    final editable = !ctrl.readOnly && !ctrl.readMode;
     return ValueListenableBuilder<int>(
-      valueListenable: widget.controller.headingsNotifier,
+      valueListenable: ctrl.headingsNotifier,
       builder: (context, _, _) {
-        final headings = widget.controller.headings;
-        return Container(
+        final headings = ctrl.headings;
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: editable
+              ? () {
+                  final nextIndex = widget.index + 1;
+                  if (nextIndex < ctrl.blocks.length &&
+                      ctrl.blocks[nextIndex].isTextual) {
+                    ctrl.focusBlock(ctrl.blocks[nextIndex].id, offset: 0);
+                  } else {
+                    ctrl.insertBlockAfter(widget.index);
+                  }
+                }
+              : null,
+          child: Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: MeowoSurface.blockColor(scheme),
@@ -1747,9 +1768,10 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
                   ),
                 ),
               ),
-        ],
-      ),
-    );
+            ],
+          ),
+        ),
+        );
       },
     );
   }

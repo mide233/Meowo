@@ -1047,6 +1047,12 @@ class OutlineController extends ChangeNotifier {
         ? _blocks.length
         : (afterIndex + 1).clamp(0, _blocks.length);
     _blocks.insert(idx, block);
+    if (idx == _blocks.length - 1) {
+      _blocks.insert(
+        idx + 1,
+        OutlineBlock(kind: OutlineBlockKind.paragraph),
+      );
+    }
     _bufferVersion++;
     _onBlockContentChanged();
     _markDirty();

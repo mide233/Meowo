@@ -86,8 +86,6 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
   final TextEditingController _sharedSearch = TextEditingController();
   final FocusNode _sharedSearchFocus = FocusNode();
   Timer? _searchDebounce;
-  final ValueNotifier<int> _libraryLocationsSignal = ValueNotifier<int>(0);
-  final ValueNotifier<int> _todoListsSignal = ValueNotifier<int>(0);
   late final AnimationController _switchCtrl = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 150),
@@ -336,8 +334,6 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
     _sharedSearchFocus.removeListener(_onSharedSearchFocusChanged);
     _sharedSearch.dispose();
     _sharedSearchFocus.dispose();
-    _libraryLocationsSignal.dispose();
-    _todoListsSignal.dispose();
     _searchCollapsePx.dispose();
     _searchSnapCtrl.dispose();
     _switchCtrl.dispose();
@@ -506,7 +502,6 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
               workspace: widget.workspace,
               showPortraitChrome: !sharedPortraitChrome,
               showWideSidebar: !widget.wide,
-              openLocationsSignal: _libraryLocationsSignal,
               topContentInset: portraitTopInset,
               topHeaderCollapseOffset: sharedPortraitChrome
                   ? _searchCollapsePx
@@ -533,7 +528,6 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
                 workspace: widget.workspace,
                 showPortraitChrome: !sharedPortraitChrome,
                 showWideSidebar: !widget.wide,
-                openListsSignal: _todoListsSignal,
                 topContentInset: portraitTopInset,
                 topHeaderCollapseOffset: sharedPortraitChrome
                     ? _searchCollapsePx
@@ -673,10 +667,16 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
                             child: showWideScopeBar
                                 ? Container(
                                     color: pageColor,
-                                    padding: const EdgeInsets.fromLTRB(
-                                      24,
+                                    padding: EdgeInsets.fromLTRB(
+                                      paneHorizontalPadding(
+                                        context,
+                                        wide: true,
+                                      ),
                                       8,
-                                      24,
+                                      paneHorizontalPadding(
+                                        context,
+                                        wide: true,
+                                      ),
                                       6,
                                     ),
                                     child: Row(

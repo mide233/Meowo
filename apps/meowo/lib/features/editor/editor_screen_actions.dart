@@ -98,6 +98,7 @@ extension _EditorScreenActions on EditorScreenState {
   }
 
   Future<void> _insertText() async {
+    if (!controller.requestDrawingAllowed()) return;
     final l10n = context.l10n;
     final markdown = await showMarkdownEditor(
       context,
@@ -114,6 +115,7 @@ extension _EditorScreenActions on EditorScreenState {
   }
 
   Future<void> _insertImage() async {
+    if (!controller.requestDrawingAllowed()) return;
     PickedFile? picked;
     try {
       picked = await pickFileForImport(
@@ -164,7 +166,9 @@ extension _EditorScreenActions on EditorScreenState {
         );
         if (!added) {
           await discardUploaded(asset);
-          if (mounted) _showErrorSnackText(l10n.errorGeneric);
+          if (mounted && activeController.canDraw) {
+            _showErrorSnackText(l10n.errorGeneric);
+          }
         }
       });
     } catch (error) {
@@ -176,6 +180,7 @@ extension _EditorScreenActions on EditorScreenState {
   }
 
   Future<void> _insertAttachment({bool propagateErrors = false}) async {
+    if (!controller.requestDrawingAllowed()) return;
     Future<void> run() async {
       PickedFile? picked;
       try {
@@ -211,7 +216,9 @@ extension _EditorScreenActions on EditorScreenState {
         );
         if (!added) {
           await discardUploaded(asset);
-          if (mounted) _showErrorSnackText(context.l10n.errorGeneric);
+          if (mounted && activeController.canDraw) {
+            _showErrorSnackText(context.l10n.errorGeneric);
+          }
         }
       } finally {
         final file = picked;

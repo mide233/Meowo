@@ -117,6 +117,13 @@ class LibraryScreenState extends State<LibraryScreen> {
         needsSetState = true;
       }
     }
+    if (!(_debounce?.isActive ?? false) && _search.text != workspace.query) {
+      final q = workspace.query;
+      _search.value = TextEditingValue(
+        text: q,
+        selection: TextSelection.collapsed(offset: q.length),
+      );
+    }
     if (needsSetState) setState(() {});
   }
 

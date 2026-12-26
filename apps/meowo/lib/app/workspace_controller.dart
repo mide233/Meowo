@@ -265,7 +265,7 @@ class WorkspaceController extends ChangeNotifier {
     final clamped = allowEdgeZone
         ? next.clamp(0.10, 0.90).toDouble()
         : next.clamp(0.25, 0.75).toDouble();
-    if ((clamped - splitRatio).abs() < 0.002) return;
+    if ((clamped - splitRatio).abs() < 0.002 && clamped != 0.5) return;
     splitRatio = clamped;
     splitRatioNotifier.value = clamped;
     if (!_disposed) notifyListeners();

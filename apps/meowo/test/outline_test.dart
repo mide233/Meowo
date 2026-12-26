@@ -2288,5 +2288,69 @@ final greeting = 'hello';
         }
       },
     );
+
+    test(
+      'Sign-off regression: sole textual block preserved on mergeWithPreviousBlock(0), image =Wx preserves align, LaTeX & adjacent links word count',
+      () async {
+        final created = repo.createDocument(
+          title: 'SignOff Outline',
+          kind: DocumentKind.outline,
+        );
+        final ctrl = OutlineController(
+          repository: repo,
+          meta: created.document,
+          readOnly: false,
+        );
+        await ctrl.initialize();
+        try {
+          // Create [paragraph(""), toc] and backspace at block 0 -> must keep sole textual block.
+          ctrl.insertBlockAfter(0, kind: OutlineBlockKind.toc);
+          ctrl.updateBlockText(0, '', cursorOffset: 0);
+          ctrl.mergeWithPreviousBlock(0);
+          expect(ctrl.blocks.any((b) => b.isTextual), isTrue);
+
+          // focusFirstBlock on leading non-textual block focuses a textual block.
+          ctrl.deleteBlock(0);
+          expect(ctrl.blocks.any((b) => b.isTextual), isTrue);
+          ctrl.focusFirstBlock();
+          final focused = ctrl.blocks.firstWhere(
+            (b) => b.id == ctrl.focusedBlockId,
+          );
+          expect(focused.isTextual, isTrue);
+
+          // Image =Wx preserves non-center imageAlign round-trip.
+          final img = OutlineBlock(
+            kind: OutlineBlockKind.image,
+            text: 'cap',
+            url: 'meowo-blob://abc',
+            imagePxWidth: 420,
+            imageAlign: 'left',
+          );
+          final md = serializeOutlineBlocks([img]);
+          expect(md, '![cap](meowo-blob://abc =420x "align=left")');
+          final parsed = parseOutlineMarkdown(md);
+          expect(parsed.single.imagePxWidth, 420);
+          expect(parsed.single.imageAlign, 'left');
+
+          // Word count strips LaTeX commands and separates adjacent inline links.
+          expect(
+            countOutlineWords(
+              parseOutlineMarkdown(r'hello[world](https://x.com) $\frac{a}{b}$'),
+            ),
+            4,
+          );
+          expect(
+            countOutlineWords(
+              parseOutlineMarkdown(
+                '\$\$\n\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}\n\$\$',
+              ),
+            ),
+            4,
+          );
+        } finally {
+          ctrl.dispose();
+        }
+      },
+    );
   });
 }

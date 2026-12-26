@@ -666,8 +666,8 @@ extension _LibraryScreenActions on LibraryScreenState {
               mainAxisSize: MainAxisSize.min,
               children: [
                 ListTile(
-                  leading: const Icon(Icons.folder_off_outlined),
-                  title: Text(l10n.unclassified),
+                  leading: const Icon(Icons.home_outlined),
+                  title: Text(l10n.rootFolder),
                   onTap: () => Navigator.pop(dialogContext, ''),
                 ),
                 for (final folder in _flattenFolders())

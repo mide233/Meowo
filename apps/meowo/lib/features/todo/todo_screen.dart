@@ -133,6 +133,13 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
 
   void _onTodoControllerChanged() {
     if (!mounted) return;
+    if (!(_searchDebounce?.isActive ?? false) && _search.text != todo.query) {
+      final q = todo.query;
+      _search.value = TextEditingValue(
+        text: q,
+        selection: TextSelection.collapsed(offset: q.length),
+      );
+    }
     final show = todo.showEmbeddedTasks;
     if (show && !_lastShowEmbeddedTasks) {
       _lastShowEmbeddedTasks = true;

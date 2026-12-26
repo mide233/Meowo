@@ -38,6 +38,7 @@ class OutlineScreen extends StatefulWidget {
     required this.controller,
     required this.workspace,
     this.leadingTabsSlot,
+    this.hideTitleInTopBar = false,
     this.viewportWrapper,
     this.initialPageId,
   });
@@ -46,6 +47,7 @@ class OutlineScreen extends StatefulWidget {
   final OutlineController controller;
   final WorkspaceController workspace;
   final Widget? leadingTabsSlot;
+  final bool hideTitleInTopBar;
   final Widget Function(Widget child)? viewportWrapper;
   final String? initialPageId;
 
@@ -1379,13 +1381,17 @@ class OutlineScreenState extends State<OutlineScreen> {
                     Expanded(
                       child: Row(
                         children: [
-                          Expanded(
-                            child: _buildCollapsedBreadcrumbs(
-                              ctrl.breadcrumbs,
-                              scheme,
-                              l10n,
-                            ),
-                          ),
+                          if (!widget.hideTitleInTopBar ||
+                              ctrl.breadcrumbs.length > 1)
+                            Expanded(
+                              child: _buildCollapsedBreadcrumbs(
+                                ctrl.breadcrumbs,
+                                scheme,
+                                l10n,
+                              ),
+                            )
+                          else
+                            const Spacer(),
                           if (ctrl.readOnly)
                             Padding(
                               padding: const EdgeInsets.only(left: 4),
@@ -1847,6 +1853,23 @@ class OutlineScreenState extends State<OutlineScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    if (!ctrl.readOnly && !ctrl.readMode)
+                      GestureDetector(
+                        key: const ValueKey('outline-after-blocks-tap-area'),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () {
+                          ctrl.dismissOverlays();
+                          if (blocks.isEmpty || !blocks.last.isTextual) {
+                            ctrl.insertBlockAfter(blocks.length - 1);
+                          } else {
+                            ctrl.focusBlock(
+                              blocks.last.id,
+                              offset: blocks.last.text.length,
+                            );
+                          }
+                        },
+                        child: const SizedBox(height: 36),
+                      ),
                     OutlineSubPagesStrip(
                       childrenPages: ctrl.childPagesOf(page.id),
                       readOnly: ctrl.readOnly || ctrl.readMode,

@@ -205,7 +205,18 @@ extension OutlineControllerEditing on OutlineController {
       _blocks = [OutlineBlock(kind: OutlineBlockKind.paragraph)];
       _bufferVersion++;
     }
-    focusBlock(_blocks.first.id, offset: 0);
+    final firstTextual = _blocks.cast<OutlineBlock?>().firstWhere(
+      (b) => b != null && b.isTextual,
+      orElse: () => null,
+    );
+    if (firstTextual != null) {
+      focusBlock(firstTextual.id, offset: 0);
+      return;
+    }
+    final trailing = OutlineBlock(kind: OutlineBlockKind.paragraph);
+    _blocks.add(trailing);
+    _bufferVersion++;
+    focusBlock(trailing.id, offset: 0);
   }
 
   // ---------------------------------------------------------------------------
@@ -700,6 +711,13 @@ extension OutlineControllerEditing on OutlineController {
     final shouldClearPx =
         clearImagePxWidth || (width != null && imagePxWidth == null);
     final clampedPx = imagePxWidth?.clamp(100, 2400);
+    if (width == null &&
+        align == null &&
+        caption == null &&
+        !shouldClearPx &&
+        clampedPx == cur.imagePxWidth) {
+      return;
+    }
     _pushUndo(onlyCaption ? 'img-caption-${cur.id}' : null);
     _blocks[index] = cur.copyWith(
       imageWidth: width ?? cur.imageWidth,
@@ -750,6 +768,11 @@ extension OutlineControllerEditing on OutlineController {
             text: cur.secondaryText,
           ),
         );
+      } else if (index == _blocks.length - 1) {
+        _blocks.insert(
+          index + 1,
+          OutlineBlock(kind: OutlineBlockKind.paragraph),
+        );
       }
     } else if (targetKind.isVoid) {
       _blocks[index] = cur.copyWith(
@@ -771,6 +794,7 @@ extension OutlineControllerEditing on OutlineController {
         _blocks.insert(index + 1, trailing);
         _focusedBlockId = trailing.id;
         _pendingFocusOffset = trailing.text.length;
+        _focusRequestSeq++;
       } else if (index == _blocks.length - 1 || !_blocks[index + 1].isTextual) {
         final trailing = OutlineBlock(kind: OutlineBlockKind.paragraph);
         _blocks.insert(index + 1, trailing);
@@ -847,6 +871,12 @@ extension OutlineControllerEditing on OutlineController {
       secondaryText: '',
       dividerMarker: cur.text.trim(),
     );
+    if (index == _blocks.length - 1 || !_blocks.any((b) => b.isTextual)) {
+      _blocks.insert(
+        index + 1,
+        OutlineBlock(kind: OutlineBlockKind.paragraph),
+      );
+    }
     _bufferVersion++;
     _onBlockContentChanged(headings: false);
     _markDirty();
@@ -875,9 +905,14 @@ extension OutlineControllerEditing on OutlineController {
         if (parsed.length > 1) {
           _blocks.insertAll(index + 1, parsed.sublist(1));
         }
-        final last = _blocks[index + parsed.length - 1];
+        var last = _blocks[index + parsed.length - 1];
+        if (!_blocks.any((b) => b.isTextual)) {
+          last = OutlineBlock(kind: OutlineBlockKind.paragraph);
+          _blocks.add(last);
+        }
         _focusedBlockId = last.isTextual ? last.id : null;
         _pendingFocusOffset = last.isTextual ? last.text.length : -1;
+        if (last.isTextual) _focusRequestSeq++;
         _bufferVersion++;
         _slashTrigger = null;
         _wikiTrigger = null;
@@ -1041,12 +1076,15 @@ extension OutlineControllerEditing on OutlineController {
       return;
     }
     if (index == 0) {
-      if (cur.text.isEmpty && _blocks.length > 1) {
+      if (cur.text.isEmpty &&
+          _blocks.length > 1 &&
+          _blocks.skip(1).any((b) => b.isTextual)) {
         _pushUndo(null);
         _blocks.removeAt(0);
-        final next = _blocks.first;
-        _focusedBlockId = next.isTextual ? next.id : null;
-        _pendingFocusOffset = next.isTextual ? 0 : -1;
+        final next = _blocks.firstWhere((b) => b.isTextual);
+        _focusedBlockId = next.id;
+        _pendingFocusOffset = 0;
+        _focusRequestSeq++;
         _bufferVersion++;
         _onBlockContentChanged();
         _markDirty();
@@ -1115,10 +1153,19 @@ extension OutlineControllerEditing on OutlineController {
           _pendingFocusOffset = targetBlock.text.length;
           _focusRequestSeq++;
         } else {
-          final nearestTextual = _blocks.cast<OutlineBlock?>().firstWhere(
-            (b) => b != null && b.isTextual,
-            orElse: () => null,
-          );
+          OutlineBlock? nearestTextual;
+          for (var dist = 1; dist < _blocks.length; dist++) {
+            final before = target - dist;
+            if (before >= 0 && _blocks[before].isTextual) {
+              nearestTextual = _blocks[before];
+              break;
+            }
+            final after = target + dist;
+            if (after < _blocks.length && _blocks[after].isTextual) {
+              nearestTextual = _blocks[after];
+              break;
+            }
+          }
           _focusedBlockId = nearestTextual?.id;
           _pendingFocusOffset =
               nearestTextual != null ? nearestTextual.text.length : -1;
@@ -1160,6 +1207,11 @@ extension OutlineControllerEditing on OutlineController {
         metaSize: copy.metaSize,
         imageWidth: copy.imageWidth,
         imageAlign: copy.imageAlign,
+        imagePxWidth: copy.imagePxWidth,
+        imagePxHeight: copy.imagePxHeight,
+        listStart: copy.listStart,
+        listMarker: copy.listMarker,
+        quoteDepth: copy.quoteDepth,
         dividerMarker: copy.dividerMarker,
       ),
     );
@@ -1352,6 +1404,12 @@ extension OutlineControllerEditing on OutlineController {
         text: '',
       ),
     );
+    if (idx == _blocks.length - 1) {
+      _blocks.insert(
+        idx + 1,
+        OutlineBlock(kind: OutlineBlockKind.paragraph),
+      );
+    }
     _bufferVersion++;
     _onBlockContentChanged();
     _markDirty();

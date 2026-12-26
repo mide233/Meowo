@@ -180,7 +180,12 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
       ..color = _drawingColor
       ..width = _drawingWidth
       ..highlighter = _drawingHighlighter
-      ..brush = _drawingBrush
+      ..brush = _snappedPoints != null
+          ? ((_drawingBrush == BrushKind.dashed ||
+                    _drawingBrush == BrushKind.tape)
+                ? _drawingBrush
+                : BrushKind.ballpoint)
+          : _drawingBrush
       ..eraserCursor = _erasing ? _eraseLast : null
       ..eraserRadius = controller.eraserRadius;
     _liveInk.bump();
@@ -384,11 +389,16 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
         unawaited(HapticFeedback.mediumImpact());
         return;
       }
+      final commitBrush = snapped != null
+          ? ((brush == BrushKind.dashed || brush == BrushKind.tape)
+                ? brush
+                : BrushKind.ballpoint)
+          : brush;
       controller.addStroke(
         processed.points,
         processed.pressures,
         highlighter,
-        brush: brush,
+        brush: commitBrush,
       );
       // Auto-advance if the stroke finished inside the rightmost 22% zone.
       final advanceThresholdX = box.left + box.width * 0.78;

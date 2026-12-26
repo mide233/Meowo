@@ -542,6 +542,7 @@ class ReaderSpreadViewState extends State<ReaderSpreadView>
       }
       _lastSpreadLeft = left;
       _lastSpreadRight = right;
+      _swipeDragDx = 0.0;
       resetZoom();
     }
     final activeIds = <String>{};
@@ -887,9 +888,27 @@ class ReaderSpreadViewState extends State<ReaderSpreadView>
           ],
         );
 
+        final hasPrev =
+            previousSpreadPageIndex(
+              controller.pageIndex,
+              controller.pages.length,
+              coverSolo: widget.coverSolo,
+            ) !=
+            null;
+        final hasNext =
+            nextSpreadPageIndex(
+              controller.pageIndex,
+              controller.pages.length,
+              coverSolo: widget.coverSolo,
+            ) !=
+            null;
         return Listener(
           behavior: HitTestBehavior.translucent,
           onPointerDown: (event) {
+            if (_zoomAnimController.isAnimating) {
+              _zoomAnimController.stop();
+              _zoomAnimation = null;
+            }
             _activePointers.add(event.pointer);
             if (_activePointers.length > 1 || _isZoomed) {
               _swipePointer = null;
@@ -923,7 +942,10 @@ class ReaderSpreadViewState extends State<ReaderSpreadView>
               }
             }
             if (_swipeHorizontalLocked) {
-              final clamped = (delta.dx * 0.28).clamp(-64.0, 64.0).toDouble();
+              final canTurnDir = delta.dx < 0 ? hasNext : hasPrev;
+              final factor = canTurnDir ? 0.28 : 0.10;
+              final limit = canTurnDir ? 64.0 : 20.0;
+              final clamped = (delta.dx * factor).clamp(-limit, limit).toDouble();
               if ((clamped - _swipeDragDx).abs() > 0.5) {
                 setState(() => _swipeDragDx = clamped);
               }
@@ -940,22 +962,22 @@ class ReaderSpreadViewState extends State<ReaderSpreadView>
                     DateTime.now().difference(_swipeStartTime!).inMilliseconds,
                   );
             final vx = delta.dx * 1000.0 / elapsedMs;
-            final shouldTurn =
+            final wantsTurn =
                 !_isZoomed &&
                 delta.dx.abs() > delta.dy.abs() * 1.2 &&
                 (delta.dx.abs() > 48.0 ||
                     (delta.dx.abs() > 22.0 && vx.abs() > 280.0));
+            final canTurn = wantsTurn && (delta.dx < 0 ? hasNext : hasPrev);
             _swipePointer = null;
             _swipeHorizontalLocked = false;
-            if (_swipeDragDx != 0.0) {
-              setState(() => _swipeDragDx = 0.0);
-            }
-            if (shouldTurn) {
+            if (canTurn) {
               if (delta.dx < 0) {
                 stepNext();
               } else {
                 stepPrev();
               }
+            } else if (_swipeDragDx != 0.0) {
+              setState(() => _swipeDragDx = 0.0);
             }
           },
           onPointerCancel: (event) {
@@ -971,6 +993,12 @@ class ReaderSpreadViewState extends State<ReaderSpreadView>
           child: InteractiveViewer(
             key: const ValueKey('reader-spread-viewer'),
             transformationController: _transform,
+            onInteractionStart: (_) {
+              if (_zoomAnimController.isAnimating) {
+                _zoomAnimController.stop();
+                _zoomAnimation = null;
+              }
+            },
             panEnabled: _isZoomed,
             minScale: 1.0,
             maxScale: 4.0,
@@ -981,8 +1009,14 @@ class ReaderSpreadViewState extends State<ReaderSpreadView>
                   horizontal: padH,
                   vertical: padV,
                 ),
-                child: Transform.translate(
-                  offset: Offset(_swipeDragDx, 0),
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween<double>(end: _swipeDragDx),
+                  duration: (_swipePointer != null || reduced)
+                      ? Duration.zero
+                      : MeowoMotion.exitFast,
+                  curve: MeowoMotion.standard,
+                  builder: (context, dx, child) =>
+                      Transform.translate(offset: Offset(dx, 0), child: child),
                   child: AnimatedSwitcher(
                     duration: reduced ? Duration.zero : MeowoMotion.enterMedium,
                     switchInCurve: MeowoMotion.standard,

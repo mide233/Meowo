@@ -590,6 +590,12 @@ class ReaderPageTileState extends State<ReaderPageTile> {
     );
     final eraseMode =
         isInvertedStylus || (!stylusOnly && controller.tool == EditorTool.eraser);
+    if (eraseMode
+        ? !controller.requestErasingAllowed()
+        : !controller.requestDrawingAllowed()) {
+      _inkPointer = null;
+      return;
+    }
     if (eraseMode) {
       _inkErasing = true;
       _inkEraseLast = pt;

@@ -201,6 +201,7 @@ class _MeowoShellState extends State<MeowoShell>
     });
   }
   String _lastShellKey = 'shell-library';
+  bool _wasOverlayTabsInReader = false;
   String? _lastActiveDocId;
   _ShellTransitionKind _shellTransition = _ShellTransitionKind.enterDocument;
   bool _pendingCloseToLibrary = false;
@@ -702,13 +703,15 @@ class _MeowoShellState extends State<MeowoShell>
               currentTab != null &&
               currentTab.readerMode &&
               workspace.tabs.isNotEmpty &&
+              viewportWidth >= 640 &&
               !hideOuterTabsInNarrowReader;
+          final instantReaderTabsHandoff =
+              overlayTabsInReader || _wasOverlayTabsInReader;
+          _wasOverlayTabsInReader = overlayTabsInReader;
           final showOuterTabsBar =
               workspace.tabs.isNotEmpty &&
               !hideOuterTabsInNarrowReader &&
               !overlayTabsInReader;
-          final isWideHome =
-              viewportWidth >= 760 && viewportWidth > viewportHeight;
           final shellViewKey = currentTab == null
               ? 'shell-library'
               : 'shell-workspace';
@@ -1141,19 +1144,16 @@ class _MeowoShellState extends State<MeowoShell>
                 children: [
                   MeowoReveal(
                     visible: showOuterTabsBar,
-                    enterDuration: overlayTabsInReader
+                    enterDuration: instantReaderTabsHandoff
                         ? Duration.zero
                         : MeowoMotion.enterFast,
-                    exitDuration: overlayTabsInReader
+                    exitDuration: instantReaderTabsHandoff
                         ? Duration.zero
                         : MeowoMotion.exitFast,
                     slideOffset: const Offset(0, -0.35),
                     alignment: Alignment.topCenter,
                     child: showOuterTabsBar
-                        ? buildTabsBar(
-                            inline: false,
-                            showLibraryTab: currentTab != null || !isWideHome,
-                          )
+                        ? buildTabsBar(inline: false)
                         : const SizedBox.shrink(),
                   ),
                   Expanded(

@@ -261,15 +261,14 @@ void paintPaperBackground(
   }
   if (background == PageBackground.isometric) {
     const step = 28.0;
-    const tan30 = 0.57735026919;
-    final dx = step;
-    final dy = step * tan30;
+    const tan30 = 0.5773502691896257;
+    final rowStep = 2.0 * step * tan30;
     final isoPaint = Paint()
       ..color = paperTone.lineColor.withValues(alpha: paperTone.isDark ? 0.30 : 0.36)
       ..strokeWidth = 0.65;
     final coords = <double>[];
-    final firstX = dx - _positiveModulo(worldOffset.dx, dx);
-    for (double x = firstX; x < rect.width; x += dx) {
+    final firstX = _positiveModulo(-worldOffset.dx, step);
+    for (double x = firstX; x <= rect.width + 0.5; x += step) {
       final px = rect.left + x;
       coords
         ..add(px)
@@ -277,16 +276,26 @@ void paintPaperBackground(
         ..add(px)
         ..add(rect.bottom);
     }
-    final span = rect.height + rect.width * tan30;
-    final rowStep = dy * 2;
     final diagDy = rect.width * tan30;
-    for (double y = -diagDy; y <= span; y += rowStep) {
+    // World-anchored +30° diagonals: y_world - x_world * tan30 = k * rowStep.
+    final anchorA = -worldOffset.dy + worldOffset.dx * tan30;
+    final minA = -diagDy;
+    final firstA = minA + _positiveModulo(anchorA - minA, rowStep);
+    for (double y = firstA; y <= rect.height + 0.5; y += rowStep) {
       final py = rect.top + y;
       coords
         ..add(rect.left)
         ..add(py)
         ..add(rect.right)
-        ..add(py + diagDy)
+        ..add(py + diagDy);
+    }
+    // World-anchored -30° diagonals: y_world + x_world * tan30 = k * rowStep.
+    final anchorB = -worldOffset.dy - worldOffset.dx * tan30;
+    final firstB = _positiveModulo(anchorB, rowStep);
+    final maxB = rect.height + diagDy;
+    for (double y = firstB; y <= maxB + 0.5; y += rowStep) {
+      final py = rect.top + y;
+      coords
         ..add(rect.left)
         ..add(py)
         ..add(rect.right)
@@ -392,7 +401,11 @@ void paintInfiniteBackdrop(
   if (background != PageBackground.blank &&
       sheetLeft < size.width &&
       sheetTop < size.height) {
-    final spacing = background == PageBackground.ruled ? 28.0 : 24.0;
+    final spacing =
+        (background == PageBackground.ruled ||
+                background == PageBackground.isometric)
+            ? 28.0
+            : 24.0;
     final step = spacing * scale;
     if (step >= 6.0) {
       final fade = ((step - 6.0) / 10.0).clamp(0.0, 1.0);
@@ -411,11 +424,13 @@ void paintInfiniteBackdrop(
           sheetTop + _positiveModulo(viewOffset.dy - sheetTop, step);
 
       if (background == PageBackground.ruled) {
-        final countY = ((size.height - firstY) / step).floor() + 1;
+        final countY =
+            firstY <= size.height ? ((size.height - firstY) / step).floor() + 1 : 0;
         if (countY > 0) {
           final buf = _ensureBackdropBuf(countY * 4);
           var ptr = 0;
-          for (double y = firstY; y <= size.height; y += step) {
+          for (var idx = 0; idx < countY; idx++) {
+            final y = firstY + idx * step;
             buf[ptr++] = sheetLeft;
             buf[ptr++] = y;
             buf[ptr++] = size.width;
@@ -433,20 +448,23 @@ void paintInfiniteBackdrop(
           );
         }
       } else if (background == PageBackground.grid) {
-        final countY = ((size.height - firstY) / step).floor() + 1;
-        final countX = ((size.width - firstX) / step).floor() + 1;
-        final totalLines =
-            (math.max(0, countY) + math.max(0, countX)).toInt();
+        final countY =
+            firstY <= size.height ? ((size.height - firstY) / step).floor() + 1 : 0;
+        final countX =
+            firstX <= size.width ? ((size.width - firstX) / step).floor() + 1 : 0;
+        final totalLines = countY + countX;
         if (totalLines > 0) {
           final buf = _ensureBackdropBuf(totalLines * 4);
           var ptr = 0;
-          for (double y = firstY; y <= size.height; y += step) {
+          for (var idx = 0; idx < countY; idx++) {
+            final y = firstY + idx * step;
             buf[ptr++] = sheetLeft;
             buf[ptr++] = y;
             buf[ptr++] = size.width;
             buf[ptr++] = y;
           }
-          for (double x = firstX; x <= size.width; x += step) {
+          for (var idx = 0; idx < countX; idx++) {
+            final x = firstX + idx * step;
             buf[ptr++] = x;
             buf[ptr++] = sheetTop;
             buf[ptr++] = x;
@@ -473,14 +491,18 @@ void paintInfiniteBackdrop(
           final spanY = sheetW * tan30;
           final isoFirstX =
               sheetLeft + _positiveModulo(viewOffset.dx - sheetLeft, isoStepX);
-          final countX = ((size.width - isoFirstX) / isoStepX).floor() + 1;
+          final countX = isoFirstX <= size.width + 0.5
+              ? ((size.width + 0.5 - isoFirstX) / isoStepX).floor() + 1
+              : 0;
 
           // World-anchored +30° diagonals: y_screen - x_screen * tan30 ==
           // (viewOffset.dy - viewOffset.dx * tan30) + k * rowStep.
           final anchorA = viewOffset.dy + (sheetLeft - viewOffset.dx) * tan30;
           final minA = sheetTop - spanY;
           final firstA = minA + _positiveModulo(anchorA - minA, rowStep);
-          final countA = ((size.height - firstA) / rowStep).floor() + 1;
+          final countA = firstA <= size.height + 0.5
+              ? ((size.height + 0.5 - firstA) / rowStep).floor() + 1
+              : 0;
 
           // World-anchored -30° diagonals: y_screen + x_screen * tan30 ==
           // (viewOffset.dy + viewOffset.dx * tan30) + k * rowStep.
@@ -488,27 +510,30 @@ void paintInfiniteBackdrop(
           final minB = sheetTop;
           final firstB = minB + _positiveModulo(anchorB - minB, rowStep);
           final maxB = size.height + spanY;
-          final countB = ((maxB - firstB) / rowStep).floor() + 1;
+          final countB = firstB <= maxB + 0.5
+              ? ((maxB + 0.5 - firstB) / rowStep).floor() + 1
+              : 0;
 
-          final int totalLines =
-              (math.max(0, countX) + math.max(0, countA) + math.max(0, countB))
-                  .toInt();
+          final totalLines = countX + countA + countB;
           if (totalLines > 0) {
             final buf = _ensureBackdropBuf(totalLines * 4);
             var ptr = 0;
-            for (double x = isoFirstX; x <= size.width + 0.5; x += isoStepX) {
+            for (var idx = 0; idx < countX; idx++) {
+              final x = isoFirstX + idx * isoStepX;
               buf[ptr++] = x;
               buf[ptr++] = sheetTop;
               buf[ptr++] = x;
               buf[ptr++] = size.height;
             }
-            for (double y = firstA; y <= size.height + 0.5; y += rowStep) {
+            for (var idx = 0; idx < countA; idx++) {
+              final y = firstA + idx * rowStep;
               buf[ptr++] = sheetLeft;
               buf[ptr++] = y;
               buf[ptr++] = size.width;
               buf[ptr++] = y + spanY;
             }
-            for (double y = firstB; y <= maxB + 0.5; y += rowStep) {
+            for (var idx = 0; idx < countB; idx++) {
+              final y = firstB + idx * rowStep;
               buf[ptr++] = sheetLeft;
               buf[ptr++] = y;
               buf[ptr++] = size.width;
@@ -832,9 +857,25 @@ Path _smoothStrokePath(int count, Offset Function(int index) pointAt) {
     path.lineTo(second.dx, second.dy);
     return path;
   }
-  // Preserve crisp polygon corners for synthetic geometric shapes (3-5 vertices
-  // with sharp angles such as arrows and rectangles).
-  if (count <= 5) {
+  // Preserve crisp polygon corners for synthetic geometric shapes (3-5 vertex
+  // rectangles/triangles/arrows, and 6-8 vertex double-arrows with sharp
+  // wing reversals).
+  var crispPolygon = count <= 5;
+  if (!crispPolygon && count <= 8) {
+    for (var i = 1; i < count - 1; i++) {
+      final a = pointAt(i - 1);
+      final b = pointAt(i);
+      final c = pointAt(i + 1);
+      final v1 = b - a;
+      final v2 = c - b;
+      final m = v1.distance * v2.distance;
+      if (m > 1e-4 && (v1.dx * v2.dx + v1.dy * v2.dy) / m < -0.25) {
+        crispPolygon = true;
+        break;
+      }
+    }
+  }
+  if (crispPolygon) {
     for (var i = 1; i < count; i++) {
       final p = pointAt(i);
       path.lineTo(p.dx, p.dy);
@@ -1442,14 +1483,14 @@ abstract final class _StrokeGeometryCache {
 
 class _StrokeChunkEntry {
   _StrokeChunkEntry({
-    required this.firstStroke,
-    required this.lastStroke,
+    required this.strokes,
+    required this.grainVersion,
     required this.picture,
     required this.bounds,
   });
 
-  final WeakReference<StrokeElement> firstStroke;
-  final WeakReference<StrokeElement> lastStroke;
+  final List<WeakReference<StrokeElement>> strokes;
+  final int grainVersion;
   final ui.Picture picture;
   final Rect bounds;
 }
@@ -1488,15 +1529,22 @@ abstract final class _StrokeChunkCache {
 
   static _StrokeChunkEntry? get(
     Object key,
-    StrokeElement first,
-    StrokeElement last,
+    List<CanvasElement> elements,
+    int startIndex,
+    int grainVersion,
   ) {
     final entry = _cache.remove(key);
     if (entry == null) return null;
-    if (!identical(entry.firstStroke.target, first) ||
-        !identical(entry.lastStroke.target, last)) {
+    if (entry.grainVersion != grainVersion ||
+        entry.strokes.length != chunkSize) {
       _retire(entry.picture);
       return null;
+    }
+    for (var k = 0; k < chunkSize; k++) {
+      if (!identical(entry.strokes[k].target, elements[startIndex + k])) {
+        _retire(entry.picture);
+        return null;
+      }
     }
     _cache[key] = entry;
     return entry;
@@ -2024,11 +2072,11 @@ void paintPageLayers(
   Set<String> revealedTapeIds = const {},
   Set<String> audioDimmedElementIds = const {},
 }) {
-  final hasDynamicStrokeState =
+  final hasDynamicMasks =
       hiddenElementId != null ||
       hiddenElementIds.isNotEmpty ||
-      revealedTapeIds.isNotEmpty ||
       audioDimmedElementIds.isNotEmpty;
+  final grainVersion = PencilGrainCache.readyVersion.value;
   for (final layer in page.layers) {
     if (!layer.visible || layer.opacity <= 0.01) continue;
     final elements = layer.elements;
@@ -2036,7 +2084,6 @@ void paintPageLayers(
     var i = 0;
     while (i < total) {
       if (paintStrokes &&
-          !hasDynamicStrokeState &&
           total - i >= _StrokeChunkCache.chunkSize &&
           elements[i] is StrokeElement &&
           elements[i + _StrokeChunkCache.chunkSize - 1] is StrokeElement) {
@@ -2044,7 +2091,12 @@ void paintPageLayers(
         var allStrokes = true;
         for (var k = i; k < chunkEnd; k++) {
           final el = elements[k];
-          if (el is! StrokeElement || el.brush == BrushKind.tape) {
+          if (el is! StrokeElement ||
+              el.brush == BrushKind.tape ||
+              (hasDynamicMasks &&
+                  (el.id == hiddenElementId ||
+                      hiddenElementIds.contains(el.id) ||
+                      audioDimmedElementIds.contains(el.id)))) {
             allStrokes = false;
             break;
           }
@@ -2062,13 +2114,20 @@ void paintPageLayers(
             darkSurface,
             (layer.opacity * 1000).round(),
           );
-          var entry = _StrokeChunkCache.get(chunkKey, first, last);
+          var entry = _StrokeChunkCache.get(
+            chunkKey,
+            elements,
+            i,
+            grainVersion,
+          );
           if (entry == null) {
             Rect? union;
             final rec = ui.PictureRecorder();
             final chunkCanvas = Canvas(rec);
+            final refs = <WeakReference<StrokeElement>>[];
             for (var k = i; k < chunkEnd; k++) {
               final stroke = elements[k] as StrokeElement;
+              refs.add(WeakReference(stroke));
               final b = stroke.bounds;
               if (!b.isEmpty) {
                 union = union == null ? b : union.expandToInclude(b);
@@ -2082,8 +2141,8 @@ void paintPageLayers(
               );
             }
             entry = _StrokeChunkEntry(
-              firstStroke: WeakReference(first),
-              lastStroke: WeakReference(last),
+              strokes: refs,
+              grainVersion: grainVersion,
               picture: rec.endRecording(),
               bounds: union ?? Rect.zero,
             );

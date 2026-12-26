@@ -1057,7 +1057,7 @@ class ReaderScrollViewState extends State<ReaderScrollView>
                                     onPressed:
                                         effectiveZoom >
                                                 kReaderScrollMinZoom + 0.01
-                                            ? () => setScrollZoom(
+                                            ? () => animateScrollZoomTo(
                                                 _scrollZoom - zoomStepOut,
                                               )
                                             : null,
@@ -1103,7 +1103,7 @@ class ReaderScrollViewState extends State<ReaderScrollView>
                                     onPressed:
                                         effectiveZoom <
                                                 kReaderScrollMaxZoom - 0.01
-                                            ? () => setScrollZoom(
+                                            ? () => animateScrollZoomTo(
                                                 _scrollZoom + zoomStepIn,
                                               )
                                             : null,

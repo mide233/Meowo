@@ -38,6 +38,7 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
   bool _showArchived = false;
   bool _showTrash = false;
   String? _lastActivePageId;
+  String? _draggingPageId;
   late final TextEditingController _searchCtrl =
       TextEditingController(text: widget.controller.sidebarSearchQuery);
 
@@ -56,6 +57,7 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
       _branchSource = null;
       _branchById = const {};
       _lastActivePageId = null;
+      _draggingPageId = null;
     }
     _ensureActiveExpandedIfChanged();
   }
@@ -82,6 +84,12 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
     final scheme = Theme.of(context).colorScheme;
     final l10n = context.l10n;
     final searching = ctrl.sidebarSearchQuery.trim().isNotEmpty;
+
+    final draggingNested =
+        !ctrl.readOnly &&
+        !searching &&
+        _draggingPageId != null &&
+        _branchLookup()[_draggingPageId!]?.parentId != null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -118,6 +126,19 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
               ],
             ],
           ),
+        ),
+        MeowoReveal(
+          visible: draggingNested,
+          slideOffset: const Offset(0, -0.2),
+          alignment: Alignment.topCenter,
+          enterDuration: MeowoMotion.enterFast,
+          exitDuration: MeowoMotion.exitFast,
+          child: draggingNested
+              ? Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                  child: _buildPinnedRootDropBar(context, l10n),
+                )
+              : const SizedBox.shrink(),
         ),
         Expanded(
           child: searching
@@ -339,6 +360,67 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
                   overflow: TextOverflow.ellipsis,
                 ),
           onTap: () => widget.onSelectPage(h.pageId),
+        );
+      },
+    );
+  }
+
+  Widget _buildPinnedRootDropBar(
+    BuildContext context,
+    AppLocalizations l10n,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    return DragTarget<String>(
+      key: const ValueKey('outline-pinned-root-drop-zone'),
+      onWillAcceptWithDetails: (details) =>
+          _branchLookup()[details.data]?.parentId != null,
+      onAcceptWithDetails: (details) {
+        if (_draggingPageId != null) {
+          setState(() => _draggingPageId = null);
+        }
+        unawaited(_movePageFromDrop(details.data, null));
+      },
+      builder: (context, candidates, _) {
+        final active = candidates.isNotEmpty;
+        return AnimatedContainer(
+          duration: MeowoMotion.reduce(context)
+              ? Duration.zero
+              : MeowoMotion.enterFast,
+          constraints: const BoxConstraints(minHeight: 46),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: active
+                ? scheme.primary.withValues(alpha: 0.22)
+                : scheme.primaryContainer.withValues(alpha: 0.5),
+            borderRadius: BorderRadius.circular(MeowoRadius.sm),
+            border: Border.all(
+              color: active
+                  ? scheme.primary
+                  : scheme.primary.withValues(alpha: 0.55),
+              width: active ? 2 : 1.25,
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                Icons.drive_file_move_outlined,
+                size: MeowoIconSize.sm,
+                color: scheme.primary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  l10n.outlineDropToRoot,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: MeowoType.labelStyle(
+                    scheme.primary,
+                    weight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
         );
       },
     );
@@ -775,6 +857,21 @@ class _OutlineSidebarState extends State<OutlineSidebar> {
         builder: (context, candidates, _) {
           return LongPressDraggable<String>(
             data: p.id,
+            onDragStarted: () {
+              if (mounted && _draggingPageId != p.id) {
+                setState(() => _draggingPageId = p.id);
+              }
+            },
+            onDragEnd: (_) {
+              if (mounted && _draggingPageId == p.id) {
+                setState(() => _draggingPageId = null);
+              }
+            },
+            onDraggableCanceled: (_, _) {
+              if (mounted && _draggingPageId == p.id) {
+                setState(() => _draggingPageId = null);
+              }
+            },
             feedback: Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(

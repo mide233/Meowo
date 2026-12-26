@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
 
 import '../../core/models.dart';
 
@@ -520,6 +521,7 @@ abstract final class PencilGrainCache {
   static ui.Image? _grainImage;
   static ui.ImageShader? _shader;
   static bool _building = false;
+  static final ValueNotifier<int> readyVersion = ValueNotifier<int>(0);
 
   /// Returns a cached graphite [ui.ImageShader] when ready, or kicks off an
   /// async 1-time 64x64 texture bake and returns null on the very first frame.
@@ -580,7 +582,9 @@ abstract final class PencilGrainCache {
     unawaited(
       completer.future.then((image) {
         _grainImage = image;
+        _shader = null;
         _building = false;
+        readyVersion.value++;
       }),
     );
   }

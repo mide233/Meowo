@@ -155,6 +155,14 @@ class MemoScreenState extends State<MemoScreen> {
 
   void _onMemoControllerChanged() {
     if (!mounted) return;
+    if (!(_searchDebounce?.isActive ?? false) &&
+        _search.text != memoController.query) {
+      final q = memoController.query;
+      _search.value = TextEditingValue(
+        text: q,
+        selection: TextSelection.collapsed(offset: q.length),
+      );
+    }
     if (memoController.pendingFocusMemoId != null &&
         memoController.focusGeneration != _handledFocusGen) {
       unawaited(_handlePendingFocus());

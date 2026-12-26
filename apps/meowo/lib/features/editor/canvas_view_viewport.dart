@@ -900,10 +900,12 @@ extension _CanvasViewViewport on CanvasViewState {
     _liveInk.width = _drawingWidth;
     _liveInk.highlighter = _shaping ? false : _drawingHighlighter;
     _liveInk.brush = (_shaping || _snappedShapePoints != null)
-        ? ((_shaping ? controller.brushState.penBrush : _drawingBrush) ==
-                  BrushKind.dashed
-              ? BrushKind.dashed
-              : BrushKind.ballpoint)
+        ? (() {
+            final b = _shaping ? controller.brushState.penBrush : _drawingBrush;
+            return (b == BrushKind.dashed || b == BrushKind.tape)
+                ? b
+                : BrushKind.ballpoint;
+          })()
         : (_drawingHighlighter ? BrushKind.ballpoint : _drawingBrush);
     _liveInk.lasso = _lasso;
     _liveInk.eraserCursor = _eraserCursor;

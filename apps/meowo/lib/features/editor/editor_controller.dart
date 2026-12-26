@@ -1658,6 +1658,19 @@ class EditorController extends ChangeNotifier {
     return _editableLayer() != null;
   }
 
+  /// Checks whether erasing is allowed: in Erase-All-Layers mode, any visible
+  /// unlocked layer suffices; otherwise delegates to [requestDrawingAllowed].
+  bool requestErasingAllowed() {
+    if (!_requireWritable()) return false;
+    if (eraseAllLayers) {
+      final page = _page;
+      if (page != null && page.layers.any((l) => l.visible && !l.locked)) {
+        return true;
+      }
+    }
+    return _editableLayer() != null;
+  }
+
   /// Commits a stroke drawn directly on page [pageIndex] in continuous scroll.
   bool addScrollStroke(
     int pageIndex,
@@ -1763,6 +1776,9 @@ class EditorController extends ChangeNotifier {
 
   void updateSelectionScale(ui.Rect bounds) => _updateSelectionScaleImpl(bounds);
 
+  void updateSingleRotatedElementFrame(ui.Rect frame) =>
+      _updateSingleRotatedElementFrameImpl(frame);
+
   void endSelectionTransform() {
     final before = _transformBeforePage;
     _resetTransformState();
@@ -1821,7 +1837,7 @@ class EditorController extends ChangeNotifier {
     if (_disposed || readOnly) return false;
     final page = _page;
     if (page == null) return false;
-    if (_editableLayer() != null) return true;
+    if (_editableLayer(notify: false) != null) return true;
     return page.layers.any((l) => l.visible && !l.locked);
   }
 
@@ -1863,7 +1879,7 @@ class EditorController extends ChangeNotifier {
     _commitLiveGestures();
     final page = _page;
     if (page == null) return null;
-    var layer = _editableLayer();
+    var layer = _editableLayer(notify: false);
     if (layer == null) {
       for (final candidate in page.layers) {
         if (candidate.visible && !candidate.locked) {
@@ -1872,7 +1888,10 @@ class EditorController extends ChangeNotifier {
         }
       }
     }
-    if (layer == null) return null;
+    if (layer == null) {
+      _editableLayer(notify: true);
+      return null;
+    }
     final safeAspect = (aspectRatio.isFinite && aspectRatio > 0.05)
         ? aspectRatio.clamp(0.15, 8.0).toDouble()
         : 1.4;
@@ -1970,7 +1989,8 @@ class EditorController extends ChangeNotifier {
 
   void copySelection() => _copySelectionImpl();
 
-  void pasteClipboard() => _pasteClipboardImpl();
+  void pasteClipboard({ui.Offset? targetCenter}) =>
+      _pasteClipboardImpl(targetCenter: targetCenter);
 
   /// Pastes internal canvas elements if available, otherwise falls back to
   /// system clipboard text creating a cleanly sized [TextElement].

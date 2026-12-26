@@ -392,12 +392,12 @@ extension _CanvasViewOverlays on CanvasViewState {
                 if (_interactionPolicy.allowsCanvasOverlays &&
                     controller.pageHasTapeStrokes &&
                     !controller.isInlineEditing)
-                  Positioned(
-                    top: (widget.floatingCornerPillsVisible &&
-                            viewport.width >= 760)
-                        ? 62.0
+                  PositionedDirectional(
+                    top: widget.floatingCornerPillsVisible
+                        ? (MediaQuery.textScalerOf(context).scale(14.0) + 48.0)
+                              .clamp(62.0, 92.0)
                         : 12.0,
-                    right: 12,
+                    end: 12,
                     child: ConstrainedBox(
                       constraints: BoxConstraints(
                         maxWidth: math.max(120.0, viewport.width - 24.0),
@@ -458,7 +458,11 @@ extension _CanvasViewOverlays on CanvasViewState {
                       ),
                       onPressed: () {
                         unawaited(HapticFeedback.selectionClick());
-                        controller.pasteClipboard();
+                        controller.pasteClipboard(
+                          targetCenter: _isInfinite
+                              ? _toPage(viewport.center(Offset.zero))
+                              : null,
+                        );
                       },
                     ),
                   ),

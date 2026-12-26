@@ -646,11 +646,53 @@ extension _EditorControllerReader on EditorController {
     if (!s.highlighter || s.brush == BrushKind.tape || s.points.isEmpty) {
       return false;
     }
+    // Fast coarse reject using padded bounds.
     final sb = s.bounds;
     if (sb.isEmpty) return false;
+    var coarseHit = false;
     for (final r in rects) {
-      final inter = sb.intersect(r);
-      if (inter.width > 1.5 && inter.height > 1.5) return true;
+      if (sb.overlaps(r)) {
+        coarseHit = true;
+        break;
+      }
+    }
+    if (!coarseHit) return false;
+
+    // Exact unpadded geometry test for 2-point horizontal text highlights so
+    // adjacent words or tight adjacent lines never trigger false positives.
+    final halfW = math.max(1.0, s.width * 0.5);
+    if (s.points.length == 2) {
+      final p0 = s.points[0].offset;
+      final p1 = s.points[1].offset;
+      if ((p0.dy - p1.dy).abs() <= 2.0) {
+        final y = (p0.dy + p1.dy) * 0.5;
+        final sx0 = math.min(p0.dx, p1.dx);
+        final sx1 = math.max(p0.dx, p1.dx);
+        for (final r in rects) {
+          if (r.bottom < y - halfW + 1.5 || r.top > y + halfW - 1.5) continue;
+          final ovL = math.max(sx0, r.left);
+          final ovR = math.min(sx1, r.right);
+          if (ovR - ovL > 1.5) return true;
+        }
+        return false;
+      }
+    }
+
+    // Exact segment/point overlap using half stroke width for freehand strokes.
+    final shrinkPad = halfW * 0.75;
+    for (var i = 0; i < s.points.length; i++) {
+      final p = s.points[i].offset;
+      final q = i + 1 < s.points.length ? s.points[i + 1].offset : p;
+      final segRect = ui.Rect.fromLTRB(
+        math.min(p.dx, q.dx) - shrinkPad,
+        math.min(p.dy, q.dy) - shrinkPad,
+        math.max(p.dx, q.dx) + shrinkPad,
+        math.max(p.dy, q.dy) + shrinkPad,
+      );
+      for (final r in rects) {
+        final inter = segRect.intersect(r);
+        if (inter.width > 1.5 && inter.height > 1.5) return true;
+      }
     }
     return false;
   }
@@ -754,9 +796,12 @@ extension _EditorControllerReader on EditorController {
             final nextElements = <CanvasElement>[];
             for (final el in layer.elements) {
               if (el is StrokeElement && _strokeOverlapsRects(el, rects)) {
-                layerChanged = true;
-                changed = true;
-                nextElements.addAll(_subtractRectsFromHighlight(el, rects));
+                final pieces = _subtractRectsFromHighlight(el, rects);
+                if (pieces.length != 1 || !identical(pieces.first, el)) {
+                  layerChanged = true;
+                  changed = true;
+                }
+                nextElements.addAll(pieces);
               } else {
                 nextElements.add(el);
               }

@@ -160,20 +160,4 @@ class InkSmoother {
     }
     return (point: outPoint, pressure: outPressure);
   }
-
-  /// Computes a short 1-frame lookahead tip position (in page space) based on
-  /// recent pointer velocity to reduce perceived 60Hz stylus/touch latency.
-  /// Used purely for live visual preview and never persisted to disk.
-  Offset? predictNext(Offset current, Offset? previous, double dtSeconds) {
-    if (previous == null || dtSeconds <= 1e-4 || dtSeconds > 0.06) return null;
-    final delta = current - previous;
-    final dist = delta.distance;
-    if (dist < 0.8 || dist > 48.0) return null;
-    // Project ~0.55 of the latest frame step, clamped to avoid overshoot.
-    final step = delta * 0.55;
-    if (step.distance > 18.0) {
-      return current + step * (18.0 / step.distance);
-    }
-    return current + step;
-  }
 }

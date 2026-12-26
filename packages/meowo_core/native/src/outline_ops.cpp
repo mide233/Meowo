@@ -174,28 +174,253 @@ bool is_hex64_lower(std::string_view sv) {
 
 }  // namespace
 
+namespace {
+
+uint32_t decode_utf8_cp(std::string_view s, size_t& i) {
+  const unsigned char c0 = static_cast<unsigned char>(s[i]);
+  if (c0 < 0x80u) {
+    ++i;
+    return c0;
+  }
+  if ((c0 & 0xE0u) == 0xC0u && i + 1 < s.size()) {
+    const unsigned char c1 = static_cast<unsigned char>(s[i + 1]);
+    if ((c1 & 0xC0u) == 0x80u) {
+      i += 2;
+      return ((c0 & 0x1Fu) << 6) | (c1 & 0x3Fu);
+    }
+  }
+  if ((c0 & 0xF0u) == 0xE0u && i + 2 < s.size()) {
+    const unsigned char c1 = static_cast<unsigned char>(s[i + 1]);
+    const unsigned char c2 = static_cast<unsigned char>(s[i + 2]);
+    if ((c1 & 0xC0u) == 0x80u && (c2 & 0xC0u) == 0x80u) {
+      i += 3;
+      return ((c0 & 0x0Fu) << 12) | ((c1 & 0x3Fu) << 6) | (c2 & 0x3Fu);
+    }
+  }
+  if ((c0 & 0xF8u) == 0xF0u && i + 3 < s.size()) {
+    const unsigned char c1 = static_cast<unsigned char>(s[i + 1]);
+    const unsigned char c2 = static_cast<unsigned char>(s[i + 2]);
+    const unsigned char c3 = static_cast<unsigned char>(s[i + 3]);
+    if ((c1 & 0xC0u) == 0x80u && (c2 & 0xC0u) == 0x80u &&
+        (c3 & 0xC0u) == 0x80u) {
+      i += 4;
+      return ((c0 & 0x07u) << 18) | ((c1 & 0x3Fu) << 12) |
+             ((c2 & 0x3Fu) << 6) | (c3 & 0x3Fu);
+    }
+  }
+  ++i;
+  return 0xFFFDu;
+}
+
+bool is_cjk_word_cp(uint32_t cp) {
+  return (cp >= 0x3040u && cp <= 0x30FFu) ||
+         (cp >= 0x3400u && cp <= 0x4DBFu) ||
+         (cp >= 0x4E00u && cp <= 0x9FFFu) ||
+         (cp >= 0xF900u && cp <= 0xFAFFu) ||
+         (cp >= 0xAC00u && cp <= 0xD7AFu);
+}
+
+bool is_latin_word_cp(uint32_t cp) {
+  return (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') ||
+         (cp >= '0' && cp <= '9') ||
+         (cp >= 0x00C0u && cp <= 0x024Fu) ||
+         (cp >= 0x0400u && cp <= 0x04FFu);
+}
+
+bool is_word_joiner_cp(uint32_t cp) {
+  return cp == '\'' || cp == 0x2019u || cp == '_' || cp == '-';
+}
+
+std::string strip_outline_markdown_for_words(std::string_view md) {
+  std::string out;
+  out.reserve(md.size());
+  bool in_code_fence = false;
+  bool in_math_block = false;
+  bool in_embed = false;
+  size_t pos = 0;
+  while (pos < md.size()) {
+    size_t nl = md.find('\n', pos);
+    const size_t line_end = (nl == std::string_view::npos) ? md.size() : nl;
+    std::string_view line = md.substr(pos, line_end - pos);
+    if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+    pos = (nl == std::string_view::npos) ? md.size() : nl + 1;
+
+    std::string_view trimmed = line;
+    while (!trimmed.empty() && (trimmed.front() == ' ' || trimmed.front() == '\t')) {
+      trimmed.remove_prefix(1);
+    }
+    while (!trimmed.empty() && (trimmed.back() == ' ' || trimmed.back() == '\t')) {
+      trimmed.remove_suffix(1);
+    }
+
+    if (in_code_fence) {
+      if (trimmed.rfind("```", 0) == 0 || trimmed.rfind("~~~", 0) == 0) {
+        in_code_fence = false;
+        continue;
+      }
+      out.append(line);
+      out.push_back('\n');
+      continue;
+    }
+    if (in_math_block) {
+      if (trimmed == "$$") {
+        in_math_block = false;
+        continue;
+      }
+      // Strip LaTeX commands inside math blocks.
+      for (size_t i = 0; i < line.size();) {
+        if (line[i] == '\\' && i + 1 < line.size() &&
+            std::isalpha(static_cast<unsigned char>(line[i + 1]))) {
+          ++i;
+          size_t cmd_start = i;
+          while (i < line.size() &&
+                 std::isalpha(static_cast<unsigned char>(line[i]))) {
+            ++i;
+          }
+          std::string_view cmd = line.substr(cmd_start, i - cmd_start);
+          if ((cmd == "begin" || cmd == "end") && i < line.size() &&
+              line[i] == '{') {
+            const size_t close = line.find('}', i + 1);
+            if (close != std::string_view::npos) i = close + 1;
+          }
+          out.push_back(' ');
+        } else {
+          out.push_back(line[i++]);
+        }
+      }
+      out.push_back('\n');
+      continue;
+    }
+    if (in_embed) {
+      if (trimmed == ":::") in_embed = false;
+      continue;
+    }
+    if (trimmed.rfind("```", 0) == 0 || trimmed.rfind("~~~", 0) == 0) {
+      in_code_fence = true;
+      continue;
+    }
+    if (trimmed == "$$") {
+      in_math_block = true;
+      continue;
+    }
+    if (trimmed == "[TOC]" || trimmed == "[toc]" ||
+        trimmed.rfind("[attachment:", 0) == 0) {
+      continue;
+    }
+    if (trimmed.rfind(":::embed", 0) == 0) {
+      in_embed = true;
+      continue;
+    }
+    if (trimmed.rfind(":::", 0) == 0 || trimmed.rfind("+++", 0) == 0) {
+      if (trimmed.rfind("+++", 0) == 0 && trimmed.size() > 3) {
+        out.append(trimmed.substr(3));
+        out.push_back('\n');
+      }
+      continue;
+    }
+    // Skip horizontal rules (---, ***, ___).
+    if (trimmed.size() >= 3 &&
+        (trimmed.find_first_not_of('-') == std::string_view::npos ||
+         trimmed.find_first_not_of('*') == std::string_view::npos ||
+         trimmed.find_first_not_of('_') == std::string_view::npos)) {
+      continue;
+    }
+
+    // Inline strip: images/links URLs, wiki-link targets, HTML tags, LaTeX \cmds.
+    for (size_t i = 0; i < line.size();) {
+      if (line[i] == '[' && i + 1 < line.size() && line[i + 1] == '[') {
+        const size_t close = line.find("]]", i + 2);
+        if (close != std::string_view::npos) {
+          std::string_view inner = line.substr(i + 2, close - (i + 2));
+          const size_t bar = inner.find('|');
+          out.push_back(' ');
+          out.append(bar == std::string_view::npos ? inner : inner.substr(bar + 1));
+          out.push_back(' ');
+          i = close + 2;
+          continue;
+        }
+      }
+      if ((line[i] == '!' && i + 1 < line.size() && line[i + 1] == '[') ||
+          line[i] == '[') {
+        const size_t open_b = (line[i] == '!') ? i + 1 : i;
+        const size_t close_b = line.find(']', open_b + 1);
+        if (close_b != std::string_view::npos && close_b + 1 < line.size() &&
+            line[close_b + 1] == '(') {
+          int depth = 1;
+          size_t j = close_b + 2;
+          while (j < line.size() && depth > 0) {
+            if (line[j] == '(') ++depth;
+            else if (line[j] == ')') --depth;
+            ++j;
+          }
+          if (depth == 0) {
+            out.push_back(' ');
+            out.append(line.substr(open_b + 1, close_b - (open_b + 1)));
+            out.push_back(' ');
+            i = j;
+            continue;
+          }
+        }
+      }
+      if (line[i] == '<' && i + 1 < line.size() &&
+          (std::isalpha(static_cast<unsigned char>(line[i + 1])) ||
+           line[i + 1] == '/')) {
+        const size_t close = line.find('>', i + 1);
+        if (close != std::string_view::npos) {
+          out.push_back(' ');
+          i = close + 1;
+          continue;
+        }
+      }
+      if (line[i] == '\\' && i + 1 < line.size() &&
+          std::isalpha(static_cast<unsigned char>(line[i + 1]))) {
+        ++i;
+        size_t cmd_start = i;
+        while (i < line.size() &&
+               std::isalpha(static_cast<unsigned char>(line[i]))) {
+          ++i;
+        }
+        std::string_view cmd = line.substr(cmd_start, i - cmd_start);
+        if ((cmd == "begin" || cmd == "end") && i < line.size() &&
+            line[i] == '{') {
+          const size_t close = line.find('}', i + 1);
+          if (close != std::string_view::npos) i = close + 1;
+        }
+        out.push_back(' ');
+        continue;
+      }
+      out.push_back(line[i++]);
+    }
+    out.push_back('\n');
+  }
+  return out;
+}
+
+}  // namespace
+
 int count_outline_words(std::string_view md) {
+  const std::string text = strip_outline_markdown_for_words(md);
   int words = 0;
   bool in_word = false;
-  for (size_t i = 0; i < md.size();) {
-    const unsigned char c = static_cast<unsigned char>(md[i]);
-    if (c < 0x80u) {
-      if (std::isalnum(c)) {
-        if (!in_word) {
-          ++words;
-          in_word = true;
-        }
-      } else {
-        in_word = false;
-      }
-      ++i;
-    } else {
-      // Count each non-ASCII UTF-8 lead byte (CJK characters etc.) as 1 unit.
-      if ((c & 0xC0u) != 0x80u) {
+  for (size_t i = 0; i < text.size();) {
+    const uint32_t cp = decode_utf8_cp(text, i);
+    if (is_cjk_word_cp(cp)) {
+      ++words;
+      in_word = false;
+    } else if (is_latin_word_cp(cp)) {
+      if (!in_word) {
         ++words;
-        in_word = false;
+        in_word = true;
       }
-      ++i;
+    } else if (in_word && is_word_joiner_cp(cp)) {
+      // Only bridge within a Latin word if followed by another Latin word char.
+      size_t peek = i;
+      if (peek < text.size() && is_latin_word_cp(decode_utf8_cp(text, peek))) {
+        continue;
+      }
+      in_word = false;
+    } else {
+      in_word = false;
     }
   }
   return words;

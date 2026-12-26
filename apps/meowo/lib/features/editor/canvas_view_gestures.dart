@@ -9,6 +9,14 @@ extension _CanvasViewGestures on CanvasViewState {
     return false;
   }
 
+  bool _checkErasingAllowed() {
+    if (controller.requestErasingAllowed()) return true;
+    if (!controller.readOnly && mounted) {
+      unawaited(HapticFeedback.lightImpact());
+    }
+    return false;
+  }
+
   ({Rect bounds, double radians})? _singleRotatedSelectionFrame() {
     final single = controller.singleSelectedElement;
     if (single == null) return null;
@@ -240,7 +248,7 @@ extension _CanvasViewGestures on CanvasViewState {
     if (event.kind == PointerDeviceKind.invertedStylus &&
         effectiveTool != EditorTool.eraser &&
         _interactionPolicy.allowsInkMutation) {
-      if (!_checkDrawingAllowed()) return;
+      if (!_checkErasingAllowed()) return;
       final point = _toPage(event.localPosition);
       _toolPointer = event.pointer;
       _toolKind = event.kind;
@@ -333,7 +341,7 @@ extension _CanvasViewGestures on CanvasViewState {
         _toolKind = event.kind;
         _pointerTextSelectDown(point);
       case EditorTool.eraser:
-        if (!_checkDrawingAllowed()) return;
+        if (!_checkErasingAllowed()) return;
         _toolPointer = event.pointer;
         _toolKind = event.kind;
         _invertedEraser = false;
@@ -858,8 +866,8 @@ extension _CanvasViewGestures on CanvasViewState {
             break;
           }
           final commitBrush = snapped != null
-              ? (brush == BrushKind.dashed
-                    ? BrushKind.dashed
+              ? ((brush == BrushKind.dashed || brush == BrushKind.tape)
+                    ? brush
                     : BrushKind.ballpoint)
               : brush;
           controller.addStroke(
@@ -1361,7 +1369,8 @@ extension _CanvasViewGestures on CanvasViewState {
         _selecting = true;
         _selectGesture = 'scale';
         _scaleHandle = handle;
-        _scaleStartBounds = bounds;
+        _scaleStartBounds = frameBounds;
+        _scaleBaseRadians = frameRad;
       });
       return true;
     }
@@ -1463,7 +1472,33 @@ extension _CanvasViewGestures on CanvasViewState {
     if (_selectGesture == 'scale') {
       final startBounds = _scaleStartBounds;
       if (startBounds == null) return;
-      controller.updateSelectionScale(_resizedBounds(startBounds, _scaleHandle, point));
+      if (_scaleBaseRadians.abs() > 1e-4) {
+        final localPt = _toSelectionLocalPoint(
+          point,
+          startBounds,
+          _scaleBaseRadians,
+        );
+        final resizedLocal = _resizedBounds(startBounds, _scaleHandle, localPt);
+        final dLocal = resizedLocal.center - startBounds.center;
+        final cosA = math.cos(_scaleBaseRadians);
+        final sinA = math.sin(_scaleBaseRadians);
+        final worldCenter = startBounds.center +
+            Offset(
+              dLocal.dx * cosA - dLocal.dy * sinA,
+              dLocal.dx * sinA + dLocal.dy * cosA,
+            );
+        controller.updateSingleRotatedElementFrame(
+          Rect.fromCenter(
+            center: worldCenter,
+            width: resizedLocal.width,
+            height: resizedLocal.height,
+          ),
+        );
+      } else {
+        controller.updateSelectionScale(
+          _resizedBounds(startBounds, _scaleHandle, point),
+        );
+      }
       return;
     }
     if (_selectGesture == 'reflow') {
@@ -1486,20 +1521,22 @@ extension _CanvasViewGestures on CanvasViewState {
       final rawDelta =
           math.atan2(point.dy - pivot.dy, point.dx - pivot.dx) -
           _rotateStartAngle;
+      final rawTotal = _rotateBaseRadians + rawDelta;
       final snap = computeRotationSnap(
-        rawDelta,
+        rawTotal,
         strict15Deg: HardwareKeyboard.instance.isShiftPressed,
       );
       if (snap.snapped && !_wasRotateSnapped) {
         unawaited(HapticFeedback.selectionClick());
       }
       _wasRotateSnapped = snap.snapped;
-      final totalRad = _rotateBaseRadians + snap.radians;
+      final totalRad = snap.radians;
+      final deltaRad = totalRad - _rotateBaseRadians;
       _rotateLiveDegrees = normalizeElementRotation(totalRad * 180.0 / math.pi);
       _liveInk.rotateLiveDegrees = _rotateLiveDegrees;
       _liveInk.rotateLiveRadians = totalRad;
       _liveInk.bump();
-      controller.updateSelectionRotation(snap.radians);
+      controller.updateSelectionRotation(deltaRad);
       return;
     }
     if (_selectGesture == 'lasso') {
@@ -1608,6 +1645,7 @@ extension _CanvasViewGestures on CanvasViewState {
       _selectStart = null;
       _scaleHandle = -1;
       _scaleStartBounds = null;
+      _scaleBaseRadians = 0;
       _rotatePivot = null;
       _rotateBaseRadians = 0;
       _rotateStartAngle = 0;

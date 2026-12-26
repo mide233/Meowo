@@ -1036,20 +1036,7 @@ extension _TodoScreenSections on TodoScreenState {
           ),
         ] else if (widget.showPortraitChrome) ...[
           // Portrait standalone fallback: ZERO sidebar/drawer.
-          MeowoHomeTopBar(
-            workspace: widget.workspace,
-            trailingActions: [
-              IconButton(
-                key: const ValueKey('todo-lists-sheet-btn'),
-                tooltip: l10n.todoLists,
-                onPressed: _openListsSheet,
-                icon: const Icon(
-                  Icons.format_list_bulleted_rounded,
-                  size: MeowoIconSize.md,
-                ),
-              ),
-            ],
-          ),
+          MeowoHomeTopBar(workspace: widget.workspace),
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
             child: _buildSearchField(context),

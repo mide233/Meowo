@@ -549,6 +549,7 @@ extension _ReaderScrollGestures on ReaderScrollViewState {
       if (kb.isControlPressed || kb.isMetaPressed) {
         final dy = event.scrollDelta.dy;
         if (dy == 0) return;
+        _cancelZoomAnimation();
         final factor = dy < 0 ? 1.15 : (1 / 1.15);
         setScrollZoom(
           _scrollZoom * factor,
@@ -560,6 +561,7 @@ extension _ReaderScrollGestures on ReaderScrollViewState {
 
   void _onScrollPanZoomStart(PointerPanZoomStartEvent event) {
     _requestKeyboardFocus();
+    _cancelZoomAnimation();
     _haltActiveScrollActivities();
     _trackpadBaseZoom = _scrollZoom;
   }
@@ -708,6 +710,7 @@ extension _ReaderScrollGestures on ReaderScrollViewState {
   }
 
   void _resetForNewController() {
+    _cancelZoomAnimation();
     _anchorTimer?.cancel();
     _anchorTimer = null;
     _windowTimer?.cancel();

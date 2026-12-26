@@ -17,7 +17,7 @@ final RegExp _kCalloutOpenRe = RegExp(
 );
 final RegExp _kEmbedOpenRe = RegExp(r'^:::\s*embed\s+(.+)$', caseSensitive: false);
 final RegExp _kImageRe = RegExp(
-  r'^!\[((?:\\.|[^\]])*)\]\((\S+?)(?:\s+"([^"]*)"|\s+=(\d*)x(\d*))?\)\s*$',
+  r'^!\[((?:\\.|[^\]])*)\]\((\S+?)(?:\s+=(\d*)x(\d*))?(?:\s+"([^"]*)")?\)\s*$',
 );
 final RegExp _kAttachmentRe = RegExp(
   r'^\[attachment:((?:\\.|[^|\]])*)\|(\d+)\|([^\]]*)\]\(([^)]+)\)\s*$',
@@ -35,10 +35,18 @@ final RegExp _kCjkCharRe = RegExp(
 final RegExp _kLatinWordRe = RegExp(
   r"[A-Za-z0-9\u00C0-\u024F\u0400-\u04FF]+(?:['’_-][A-Za-z0-9\u00C0-\u024F\u0400-\u04FF]+)*",
 );
-final RegExp _kInlineImageWordRe = RegExp(r'!\[([^\]]*)\]\([^)]*\)');
-final RegExp _kInlineLinkWordRe = RegExp(r'\[([^\]]+)\]\([^)]*\)');
+final RegExp _kInlineImageWordRe = RegExp(
+  r'!\[([^\]]*)\]\((?:[^()\s]|\([^()]*\))*(?:\s+[^)]*)?\)',
+);
+final RegExp _kInlineLinkWordRe = RegExp(
+  r'\[([^\]]+)\]\((?:[^()\s]|\([^()]*\))*(?:\s+[^)]*)?\)',
+);
 final RegExp _kWikiLinkWordRe = RegExp(r'\[\[([^|\]]+)(?:\|([^\]]+))?\]\]');
 final RegExp _kHtmlTagWordRe = RegExp(r'</?[a-zA-Z][^>]*>');
+final RegExp _kLatexEnvCmdRe = RegExp(
+  r'\\(?:begin|end)\{[a-zA-Z*]+\}|\\[a-zA-Z]+',
+);
+final RegExp _kInlineMathSpanRe = RegExp(r'\$\$([^$]+)\$\$|\$([^$\n]+)\$');
 
 int _indentLevel(String ws) {
   var spaces = 0;
@@ -422,9 +430,9 @@ List<OutlineBlock> parseOutlineMarkdown(String markdown) {
     if (imgMatch != null) {
       final caption = _unescapeBracketText(imgMatch.group(1) ?? '');
       final url = imgMatch.group(2) ?? '';
-      final opts = imgMatch.group(3) ?? '';
-      final pxW = int.tryParse(imgMatch.group(4) ?? '');
-      final pxH = int.tryParse(imgMatch.group(5) ?? '');
+      final pxW = int.tryParse(imgMatch.group(3) ?? '');
+      final pxH = int.tryParse(imgMatch.group(4) ?? '');
+      final opts = imgMatch.group(5) ?? '';
       var width = ImageWidthPreset.medium;
       var align = 'center';
       for (final part in opts.split(';')) {
@@ -769,7 +777,11 @@ String serializeOutlineBlocks(
         if (b.imagePxWidth != null || b.imagePxHeight != null) {
           final w = b.imagePxWidth?.toString() ?? '';
           final h = b.imagePxHeight?.toString() ?? '';
-          out.write('![${_escapeBracketText(b.text)}](${b.url} =${w}x$h)');
+          final alignOpt =
+              b.imageAlign != 'center' ? ' "align=${b.imageAlign}"' : '';
+          out.write(
+            '![${_escapeBracketText(b.text)}](${b.url} =${w}x$h$alignOpt)',
+          );
         } else {
           final opts = 'w=${b.imageWidth.name};align=${b.imageAlign}';
           out.write('![${_escapeBracketText(b.text)}](${b.url} "$opts")');
@@ -819,11 +831,15 @@ List<OutlineHeadingAnchor> extractOutlineHeadings(List<OutlineBlock> blocks) {
 String _plainProseForWordCount(String raw) {
   if (raw.isEmpty) return '';
   return raw
-      .replaceAllMapped(_kInlineImageWordRe, (m) => m.group(1) ?? '')
-      .replaceAllMapped(_kInlineLinkWordRe, (m) => m.group(1) ?? '')
+      .replaceAllMapped(_kInlineImageWordRe, (m) => ' ${m.group(1) ?? ''} ')
+      .replaceAllMapped(_kInlineLinkWordRe, (m) => ' ${m.group(1) ?? ''} ')
       .replaceAllMapped(
         _kWikiLinkWordRe,
-        (m) => (m.group(2) ?? m.group(1) ?? ''),
+        (m) => ' ${m.group(2) ?? m.group(1) ?? ''} ',
+      )
+      .replaceAllMapped(
+        _kInlineMathSpanRe,
+        (m) => ' ${(m.group(1) ?? m.group(2) ?? '').replaceAll(_kLatexEnvCmdRe, ' ')} ',
       )
       .replaceAll(_kHtmlTagWordRe, ' ');
 }
@@ -839,9 +855,14 @@ int countOutlineWords(List<OutlineBlock> blocks) {
     }
     final raw = b.plainTextForSearch;
     if (raw.isEmpty) continue;
-    final text = b.kind == OutlineBlockKind.code
-        ? raw
-        : _plainProseForWordCount(raw);
+    final String text;
+    if (b.kind == OutlineBlockKind.code) {
+      text = raw;
+    } else if (b.kind == OutlineBlockKind.math) {
+      text = raw.replaceAll(_kLatexEnvCmdRe, ' ');
+    } else {
+      text = _plainProseForWordCount(raw);
+    }
     if (text.isEmpty) continue;
     total += _kCjkCharRe.allMatches(text).length;
     total += _kLatinWordRe.allMatches(text).length;

@@ -615,17 +615,17 @@ extension _EditorControllerTools on EditorController {
     _notify();
   }
 
-  PageLayer? _editableLayer() {
+  PageLayer? _editableLayer({bool notify = true}) {
     final page = _page;
     if (page == null) return null;
     final layer = activeLayer;
     if (layer == null) return null;
     if (!layer.visible) {
-      _notice('layer_hidden');
+      if (notify) _notice('layer_hidden');
       return null;
     }
     if (layer.locked) {
-      _notice('layer_locked');
+      if (notify) _notice('layer_locked');
       return null;
     }
     return layer;

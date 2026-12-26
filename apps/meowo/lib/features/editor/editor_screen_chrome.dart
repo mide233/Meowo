@@ -500,8 +500,20 @@ extension _EditorScreenChrome on EditorScreenState {
                     unawaited(_copySelectedCardsOutline()),
                 onSaveFailure: _notifySaveFailure,
                 minimapBottomInset:
-                    MediaQuery.sizeOf(context).width >= 760 ? 84.0 : 12.0,
-                floatingCornerPillsVisible: !isReader && !hideEditorChrome,
+                    (_lastLayoutWidth > 0
+                            ? _lastLayoutWidth
+                            : MediaQuery.sizeOf(context).width) >=
+                        760
+                    ? 84.0
+                    : 12.0,
+                floatingCornerPillsVisible:
+                    (!isReader &&
+                        !hideEditorChrome &&
+                        (_lastLayoutWidth > 0
+                                ? _lastLayoutWidth
+                                : MediaQuery.sizeOf(context).width) >=
+                            760) ||
+                    (!isReader && _focusMode),
                 onMinimapVisibilityChanged: (visible) {
                   if (mounted && _minimapVisible != visible) {
                     _setState(() => _minimapVisible = visible);

@@ -20,6 +20,7 @@ import 'editor_controller.dart';
 import 'inline_text_editor.dart';
 import 'ink_geometry.dart';
 import 'ink_gestures.dart';
+import 'ink_ribbon.dart';
 import 'ink_smoother.dart';
 import 'page_painter.dart';
 import 'reader_overlays.dart';
@@ -153,6 +154,7 @@ class CanvasViewState extends State<CanvasView>
   // Selection rotation state.
   Offset? _rotatePivot;
   double _rotateBaseRadians = 0;
+  double _scaleBaseRadians = 0;
   double _rotateStartAngle = 0;
   double? _rotateLiveDegrees;
   Rect? _moveStartBounds;
@@ -427,6 +429,7 @@ class CanvasViewState extends State<CanvasView>
     _lastAnimatedPageId = controller.page?.id;
     controller.addListener(_onControllerChanged);
     controller.brushState.addListener(_onBrushStateChanged);
+    PencilGrainCache.readyVersion.addListener(_onPencilGrainReady);
     _observedSearchNavigationGeneration =
         controller.searchNavigationGeneration;
     _observedViewportFitGeneration = controller.viewportFitGeneration;
@@ -794,8 +797,20 @@ class CanvasViewState extends State<CanvasView>
     }
   }
 
+  void _onPencilGrainReady() {
+    if (!mounted) return;
+    _retireStaticPicture(_staticPicture);
+    _staticPicture = null;
+    _staticKey = null;
+    _staticLatestKey = null;
+    _staticDeltaStrokes = const [];
+    _clearStaticBacking();
+    setState(() {});
+  }
+
   @override
   void dispose() {
+    PencilGrainCache.readyVersion.removeListener(_onPencilGrainReady);
     _zoomAnimController.dispose();
     _pageTurnAnimController.dispose();
     _laserTicker?.dispose();

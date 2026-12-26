@@ -407,7 +407,12 @@ extension _EditorControllerSelection on EditorController {
         lineOnly: el.highlighter,
       );
       if (snapped == null || snapped.length < 2) continue;
+      final normBrush =
+          (el.brush == BrushKind.dashed || el.brush == BrushKind.tape)
+              ? el.brush
+              : BrushKind.ballpoint;
       replacements[el.id] = el.copyWith(
+        brush: normBrush,
         points: [for (final o in snapped) StrokePoint(o, 1.0)],
       );
     }
@@ -468,6 +473,42 @@ extension _EditorControllerSelection on EditorController {
         return MapEntry(id, element.scaled(start, bounds));
       }),
     );
+    _page = newPage;
+    _cachePage(newPage);
+    _notifyCanvasOnly();
+  }
+
+  void _updateSingleRotatedElementFrameImpl(ui.Rect frame) {
+    if (_disposed || readOnly) return;
+    final before = _transformBeforePage;
+    final originals = _transformOriginals;
+    if (before == null || originals.length != 1) return;
+    final entry = originals.entries.first;
+    final el = entry.value;
+    final w = math.max(12.0, frame.width);
+    final h = math.max(12.0, frame.height);
+    final x = frame.center.dx - w * 0.5;
+    final y = frame.center.dy - h * 0.5;
+    final CanvasElement updated;
+    if (el is TextElement) {
+      final sx = el.w > 0 ? w / el.w : 1.0;
+      final sy = el.h > 0 ? h / el.h : 1.0;
+      final uniform = (sx + sy) * 0.5;
+      updated = el.copyWith(
+        x: x,
+        y: y,
+        w: w,
+        h: h,
+        fontSize: (el.fontSize * uniform).clamp(4.0, 200.0),
+      );
+    } else if (el is ImageElement) {
+      updated = el.copyWith(x: x, y: y, w: w, h: h);
+    } else if (el is AttachmentElement) {
+      updated = el.copyWith(x: x, y: y, w: w, h: h);
+    } else {
+      return;
+    }
+    final newPage = _replaceElements(before, {entry.key: updated});
     _page = newPage;
     _cachePage(newPage);
     _notifyCanvasOnly();
@@ -585,7 +626,7 @@ extension _EditorControllerSelection on EditorController {
     _commitLiveGestures();
     final page = _page;
     if (page == null) return null;
-    var layer = _editableLayer();
+    var layer = _editableLayer(notify: false);
     if (layer == null) {
       for (final candidate in page.layers) {
         if (candidate.visible && !candidate.locked) {
@@ -594,7 +635,10 @@ extension _EditorControllerSelection on EditorController {
         }
       }
     }
-    if (layer == null) return null;
+    if (layer == null) {
+      _editableLayer(notify: true);
+      return null;
+    }
     final markdown = formatStudyBoardExcerptMarkdown(
       sourceTitle: sourceTitle,
       sourcePageIndex: sourcePageIndex,
@@ -609,7 +653,7 @@ extension _EditorControllerSelection on EditorController {
     _commitLiveGestures();
     final page = _page;
     if (page == null) return null;
-    var layer = _editableLayer();
+    var layer = _editableLayer(notify: false);
     if (layer == null) {
       for (final candidate in page.layers) {
         if (candidate.visible && !candidate.locked) {
@@ -618,7 +662,10 @@ extension _EditorControllerSelection on EditorController {
         }
       }
     }
-    if (layer == null) return null;
+    if (layer == null) {
+      _editableLayer(notify: true);
+      return null;
+    }
     final trimmed = markdown.trim();
     if (trimmed.isEmpty) return null;
     final inkColor =
@@ -796,11 +843,12 @@ extension _EditorControllerSelection on EditorController {
       _paperTone.isDark ? const ui.Color(0xFFE8E6E1) : AppColors.ink;
 
   PageLayer? _findWritableLayer(PageModel page) {
-    final active = _editableLayer();
+    final active = _editableLayer(notify: false);
     if (active != null) return active;
     for (final candidate in page.layers) {
       if (candidate.visible && !candidate.locked) return candidate;
     }
+    _editableLayer(notify: true);
     return null;
   }
 
@@ -879,16 +927,32 @@ extension _EditorControllerSelection on EditorController {
     _notify();
   }
 
-  void _pasteClipboardImpl() {
+  void _pasteClipboardImpl({ui.Offset? targetCenter}) {
     if (!_requireWritable()) return;
     final page = _page;
     final layer = _editableLayer();
     if (page == null || layer == null || _clipboard.isEmpty) return;
     final samePage = _clipboardPageId == page.id;
+    ui.Offset shift = samePage ? const ui.Offset(12, 12) : ui.Offset.zero;
+    if (targetCenter != null && _meta.isInfinite) {
+      ui.Rect? clipBounds;
+      for (final item in _clipboard) {
+        final b = item.visualBounds;
+        if (!b.isEmpty && b.isFinite) {
+          clipBounds = clipBounds == null ? b : clipBounds.expandToInclude(b);
+        }
+      }
+      if (clipBounds != null) {
+        final dist = (clipBounds.center - targetCenter).distance;
+        if (!samePage || dist > 480.0) {
+          shift = targetCenter - clipBounds.center;
+        }
+      }
+    }
     final idMap = <String, String>{};
     final clonedPairs = <({CanvasElement orig, CanvasElement cloned})>[];
     for (final item in _clipboard) {
-      final moved = samePage ? item.translated(const ui.Offset(12, 12)) : item;
+      final moved = shift == ui.Offset.zero ? item : item.translated(shift);
       final cloned = _cloneWithNewId(moved);
       idMap[item.id] = cloned.id;
       clonedPairs.add((orig: item, cloned: cloned));
@@ -921,7 +985,7 @@ extension _EditorControllerSelection on EditorController {
   Future<bool> _pasteClipboardSmartImpl({ui.Offset? center}) async {
     if (!_requireWritable()) return false;
     if (_clipboard.isNotEmpty) {
-      pasteClipboard();
+      pasteClipboard(targetCenter: center);
       return true;
     }
     try {

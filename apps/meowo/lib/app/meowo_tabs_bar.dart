@@ -197,42 +197,19 @@ class _TabsBarState extends State<_TabsBar> {
                         minHeight: tabHeight,
                         maxHeight: tabHeight,
                       ),
-                      padding: narrow
-                          ? const EdgeInsets.symmetric(horizontal: 10)
-                          : const EdgeInsetsDirectional.fromSTEB(10, 0, 12, 0),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
                       decoration: BoxDecoration(
                         color: workspace.activeTab == null
                             ? scheme.primaryContainer
                             : Colors.transparent,
                         borderRadius: BorderRadius.circular(12),
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.auto_stories_outlined,
-                            size: MeowoIconSize.sm,
-                            color: workspace.activeTab == null
-                                ? scheme.onPrimaryContainer
-                                : scheme.onSurfaceVariant,
-                          ),
-                          if (!narrow) ...[
-                            const SizedBox(width: 6),
-                            ExcludeSemantics(
-                              child: Text(
-                                l10n.libraryTab,
-                                style: MeowoType.labelStyle(
-                                  workspace.activeTab == null
-                                      ? scheme.onPrimaryContainer
-                                      : scheme.onSurface,
-                                  weight: workspace.activeTab == null
-                                      ? FontWeight.w600
-                                      : FontWeight.w500,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
+                      child: Icon(
+                        Icons.auto_stories_outlined,
+                        size: MeowoIconSize.sm,
+                        color: workspace.activeTab == null
+                            ? scheme.onPrimaryContainer
+                            : scheme.onSurfaceVariant,
                       ),
                     ),
                   ),
@@ -352,7 +329,9 @@ class _TabsBarState extends State<_TabsBar> {
                   padding: EdgeInsets.zero,
                   constraints: MeowoControl.toolbarIconConstraints,
                   iconSize: MeowoIconSize.md,
-                  onPressed: importing ? null : widget.onSwapSplit,
+                  onPressed: importing || workspace.secondaryTab == null
+                      ? null
+                      : widget.onSwapSplit,
                   icon: const Icon(Icons.swap_horiz),
                 ),
                 MeowoAnchoredMenuButton<String>(

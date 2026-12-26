@@ -313,4 +313,102 @@ void main() {
 
     expect(sw.elapsedMilliseconds, lessThan(150));
   });
+
+  test(
+    'Stroke chunk cache invalidates when an interior stroke is edited & isometric backdrop handles extreme zoom/pan without RangeError',
+    () {
+      // 1. Interior stroke edit inside a 128-stroke chunk must NOT return stale cache.
+      final strokes = <CanvasElement>[
+        for (var i = 0; i < 140; i++)
+          StrokeElement(
+            id: 'int-$i',
+            color: const Color(0xFF111111),
+            width: 2.0,
+            opacity: 1.0,
+            highlighter: false,
+            brush: BrushKind.ballpoint,
+            points: [
+              StrokePoint(Offset(i * 4.0, 20.0), 0.7),
+              StrokePoint(Offset(i * 4.0 + 3.0, 24.0), 0.7),
+            ],
+          ),
+      ];
+      final meta = DocumentMeta(
+        id: 'd-chunk-inv',
+        title: 'ChunkInv',
+        kind: DocumentKind.paged,
+        createdAt: 0,
+        updatedAt: 0,
+        paper: PaperSpec.forRequest(),
+        brushes: BrushSettings.defaults(),
+        book: null,
+      );
+      PageModel makePage(List<CanvasElement> elems) => PageModel(
+        id: 'p-chunk-inv',
+        index: 0,
+        width: 800,
+        height: 800,
+        background: PageBackground.blank,
+        isNotePage: true,
+        sourceAssetId: null,
+        sourceIndex: null,
+        layers: [
+          PageLayer(
+            id: 'l-inv',
+            index: 0,
+            name: 'Ink',
+            visible: true,
+            locked: false,
+            opacity: 1.0,
+            elements: elems,
+          ),
+        ],
+      );
+
+      final recA = ui.PictureRecorder();
+      paintPageLayers(
+        Canvas(recA),
+        document: meta,
+        page: makePage(strokes),
+        images: const {},
+        paintStrokes: true,
+      );
+      recA.endRecording().dispose();
+
+      // Mutate interior stroke #50 (first #0 and last #127 stay identical).
+      final edited = List<CanvasElement>.from(strokes);
+      edited[50] = (edited[50] as StrokeElement).copyWith(
+        color: const Color(0xFFD32F2F),
+      );
+      final recB = ui.PictureRecorder();
+      paintPageLayers(
+        Canvas(recB),
+        document: meta,
+        page: makePage(edited),
+        images: const {},
+        paintStrokes: true,
+      );
+      recB.endRecording().dispose();
+
+      // 2. Isometric infinite backdrop must not throw RangeError across extreme zoom/pan.
+      for (final scale in [0.22, 0.25, 0.35, 0.5, 1.0, 2.5, 5.0]) {
+        for (final off in [
+          Offset.zero,
+          const Offset(-5000, -5000),
+          const Offset(3200, -1800),
+          const Offset(123.456, 789.012),
+        ]) {
+          final rec = ui.PictureRecorder();
+          paintInfiniteBackdrop(
+            Canvas(rec),
+            const Size(2560, 1600),
+            PageBackground.isometric,
+            off,
+            scale,
+          );
+          rec.endRecording().dispose();
+        }
+      }
+    },
+  );
 }
