@@ -438,6 +438,34 @@ extension _EditorControllerPages on EditorController {
     _loadCustomStampsFromStorage(prefetchedSettings);
     final startIndex = _meta.isBook ? _savedReadingStartIndex() : 0;
     try {
+      var useAsyncPageLoad = false;
+      try {
+        useAsyncPageLoad = WidgetsBinding.instance is WidgetsFlutterBinding;
+      } catch (_) {
+        useAsyncPageLoad = false;
+      }
+      if (useAsyncPageLoad &&
+          startIndex >= 0 &&
+          startIndex < _pages.length) {
+        final startSummary = _pages[startIndex];
+        if (!_pageCache.containsKey(startSummary.id) &&
+            !_pending.upsertPages.containsKey(startSummary.id)) {
+          try {
+            final loaded = await repository.getPageAsync(
+              documentId,
+              pageId: startSummary.id,
+            );
+            if (_disposed) return;
+            if (!_pageCache.containsKey(startSummary.id) &&
+                !_pending.upsertPages.containsKey(startSummary.id)) {
+              _cachePage(_normalizedIndex(loaded, startSummary.index));
+            }
+          } catch (_) {
+            // Fall back to synchronous _setPageModelFromSource below.
+          }
+        }
+      }
+      if (_disposed) return;
       _setPageModelFromSource(startIndex);
       _loading = false;
     } catch (error) {

@@ -13,6 +13,7 @@ import 'package:meowo/features/editor/editor_controller.dart';
 import 'package:meowo/features/editor/ink_ribbon.dart';
 import 'package:meowo/features/editor/ink_smoother.dart';
 import 'package:meowo/features/editor/page_painter.dart';
+import 'package:meowo/features/library/document_cover_cache.dart';
 import 'package:meowo/l10n/generated/app_localizations.dart';
 
 void main() {
@@ -565,6 +566,56 @@ void main() {
       await tester.runAsync(editor.flush);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'DocumentCoverCache.deferFor pauses cover rasterization during shell transitions and resumes cleanly',
+    (tester) async {
+      final dir = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('meowo_cover_defer_'),
+      ))!;
+      late MeowoRepository repo;
+      late DocumentCoverCache cache;
+      late DocumentSummary summary;
+      await tester.runAsync(() async {
+        final core = await MeowoCore.open(dir.path);
+        repo = MeowoRepository(core: core, libraryRoot: dir.path);
+        final created = repo.createDocument(
+          title: 'DeferredCoverNote',
+          kind: DocumentKind.paged,
+        );
+        summary = repo.listDocuments().firstWhere(
+          (d) => d.id == created.document.id,
+        );
+        cache = DocumentCoverCache(repository: repo);
+      });
+      addTearDown(() async {
+        DocumentCoverCache.clearDeferForTesting();
+        CanvasView.clearPersistedStaticBackings();
+        await tester.runAsync(() async {
+          cache.dispose();
+          repo.dispose();
+          if (dir.existsSync()) await dir.delete(recursive: true);
+        });
+      });
+
+      await tester.runAsync(() async {
+        DocumentCoverCache.deferFor(
+          const Duration(milliseconds: 120),
+          forceInTests: true,
+        );
+        cache.ensureLoaded(summary);
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        // Must still be deferred during the active transition window.
+        expect(cache.peek(summary), isNull);
+        // After the deferral window passes, cover rasterization resumes.
+        for (var i = 0; i < 20 && cache.peek(summary) == null; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 30));
+        }
+        expect(cache.peek(summary), isNotNull);
+      });
+      expect(CanvasView.debugPersistedStaticBackingCount, 0);
     },
   );
 }

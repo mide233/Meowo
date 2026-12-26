@@ -142,7 +142,11 @@ extension _CanvasViewOverlays on CanvasViewState {
         );
         final dpr = MediaQuery.devicePixelRatioOf(context);
         final isGesturing =
-            _zoomAnimController.isAnimating || _panning || _viewGesture;
+            _zoomAnimController.isAnimating ||
+            _panning ||
+            _viewGesture ||
+            _drawing ||
+            _erasing;
         final isBookSource = document.isBook && !page.isNotePage;
         // Only bake a 1:1 native-DPI full-page backing texture for genuinely
         // heavy notes at fit zoom (<= 1.35x). Light notes, Book PDFs, and all
@@ -153,7 +157,41 @@ extension _CanvasViewOverlays on CanvasViewState {
             !_isInfinite &&
             !isBookSource &&
             _zoom <= 1.35 &&
-            _cachedComplexity >= 180;
+            _cachedComplexity >= 100;
+        if (useStaticBacking &&
+            _staticBackingImage == null &&
+            _staticLatestKey != null &&
+            _staticLatestKey!.pagedCullRect == null &&
+            _lastScale > 0 &&
+            _lastScale.isFinite) {
+          final margins = page.margins;
+          final totalW = page.width + margins.left + margins.right;
+          final totalH = page.height + margins.top + margins.bottom;
+          final nativeScale = _lastScale * dpr;
+          if (totalW > 0 &&
+              totalH > 0 &&
+              nativeScale.isFinite &&
+              nativeScale > 0 &&
+              math.max(totalW, totalH) * nativeScale <= 3072.0) {
+            final pixelW = (totalW * nativeScale).round().clamp(1, 3072);
+            final pixelH = (totalH * nativeScale).round().clamp(1, 3072);
+            final restored = _PersistedStaticBackingCache.takeIfMatching(
+              documentId: controller.documentId,
+              pageId: page.id,
+              sceneKey: _staticLatestKey!,
+              pixelW: pixelW,
+              pixelH: pixelH,
+              pencilGrainVersion: PencilGrainCache.readyVersion.value,
+              revealedTapeIds: controller.revealedTapeIds,
+              audioDimmedIds: controller.audioDimmedElementIds,
+            );
+            if (restored != null) {
+              _staticBackingImage = restored.image;
+              _staticBackingImageKey = _staticLatestKey;
+              _staticBackingScale = restored.scale;
+            }
+          }
+        }
         if (useStaticBacking && _staticLatestKey != null && !isGesturing) {
           _maybeBakeStaticBacking(
             picture,

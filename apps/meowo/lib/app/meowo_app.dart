@@ -8,9 +8,11 @@ import 'package:flutter/services.dart';
 
 import '../core/models.dart';
 import '../features/editor/asset_cache.dart';
+import '../features/editor/canvas_view.dart';
 import '../features/editor/editor_bars.dart';
 import '../features/editor/editor_controller.dart';
 import '../features/editor/editor_screen.dart';
+import '../features/library/document_cover_cache.dart';
 import '../features/library/library_screen.dart';
 import '../features/memo/memo_screen.dart';
 import '../features/todo/todo_screen.dart';
@@ -465,11 +467,13 @@ class _MeowoShellState extends State<MeowoShell>
   @override
   void didHaveMemoryPressure() {
     super.didHaveMemoryPressure();
+    CanvasView.clearPersistedStaticBackings();
     workspace.releaseBackgroundTabResources();
   }
 
   @override
   void dispose() {
+    CanvasView.clearPersistedStaticBackings();
     WidgetsBinding.instance.removeObserver(this);
     _observedReaderModeTab?.removeListener(_onActiveTabChanged);
     _observedReaderModeTab = null;
@@ -1032,6 +1036,9 @@ class _MeowoShellState extends State<MeowoShell>
           }
           if (shellViewKey != _lastShellKey) {
             final enteringDoc = shellViewKey == 'shell-workspace';
+            if (!reducedNow) {
+              DocumentCoverCache.deferFor(const Duration(milliseconds: 300));
+            }
             if (enteringDoc) {
               _shellTransition = _ShellTransitionKind.enterDocument;
               _pendingCloseToLibrary = false;
@@ -1705,26 +1712,13 @@ class _MeowoShellState extends State<MeowoShell>
                                                 _shellTransition ==
                                                     _ShellTransitionKind
                                                         .enterDocument;
-                                            final warmFrame0 =
-                                                _pendingEnterForward &&
-                                                t <= 0.0001;
                                             final showEd =
                                                 atRestEd ||
-                                                warmFrame0 ||
                                                 (entering
                                                     ? (t >= 0.30)
                                                     : (t >= 0.70));
                                             final Matrix4 matrix;
-                                            if (atRestEd) {
-                                              matrix = Matrix4.identity();
-                                            } else if (warmFrame0) {
-                                              matrix =
-                                                  Matrix4.translationValues(
-                                                    viewportWidth + 64.0,
-                                                    0.0,
-                                                    0.0,
-                                                  );
-                                            } else if (!showEd) {
+                                            if (atRestEd || !showEd) {
                                               matrix = Matrix4.identity();
                                             } else if (entering) {
                                               final inP =

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -81,7 +82,146 @@ double pagedCenterPull(double zoom) {
   return (start: quads.first.ll, end: quads.last.lr);
 }
 
+class _PersistedStaticBackingEntry {
+  _PersistedStaticBackingEntry({
+    required this.documentId,
+    required this.pageId,
+    required this.sceneKey,
+    required this.image,
+    required this.scale,
+    required this.pixelW,
+    required this.pixelH,
+    required this.pencilGrainVersion,
+    required this.revealedTapeIds,
+    required this.audioDimmedIds,
+  });
+
+  final String documentId;
+  final String pageId;
+  final _StaticSceneKey sceneKey;
+  final ui.Image image;
+  final double scale;
+  final int pixelW;
+  final int pixelH;
+  final int pencilGrainVersion;
+  final Set<String> revealedTapeIds;
+  final Set<String> audioDimmedIds;
+}
+
+/// Bounded 2-entry LRU cache that preserves exact 1:1 native-DPI full-page
+/// static backing images across `Note -> Home -> Note` shell transitions using
+/// single-owner move semantics (no shared image handles, no double-dispose).
+class _PersistedStaticBackingCache {
+  static const int _maxEntries = 2;
+  static final LinkedHashMap<String, _PersistedStaticBackingEntry> _entries =
+      LinkedHashMap();
+
+  static String _cacheId(String documentId, String pageId) =>
+      '$documentId::$pageId';
+
+  static void _retire(ui.Image image) {
+    try {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        image.dispose();
+      });
+    } catch (_) {
+      image.dispose();
+    }
+  }
+
+  static void put(_PersistedStaticBackingEntry entry) {
+    final id = _cacheId(entry.documentId, entry.pageId);
+    final existing = _entries.remove(id);
+    if (existing != null && !identical(existing.image, entry.image)) {
+      _retire(existing.image);
+    }
+    _entries[id] = entry;
+    while (_entries.length > _maxEntries) {
+      final oldestKey = _entries.keys.first;
+      final evicted = _entries.remove(oldestKey);
+      if (evicted != null) {
+        _retire(evicted.image);
+      }
+    }
+  }
+
+  static _PersistedStaticBackingEntry? takeIfMatching({
+    required String documentId,
+    required String pageId,
+    required _StaticSceneKey sceneKey,
+    required int pixelW,
+    required int pixelH,
+    required int pencilGrainVersion,
+    required Set<String> revealedTapeIds,
+    required Set<String> audioDimmedIds,
+  }) {
+    final id = _cacheId(documentId, pageId);
+    final entry = _entries.remove(id);
+    if (entry == null) return null;
+    final matches =
+        entry.pixelW == pixelW &&
+        entry.pixelH == pixelH &&
+        entry.pencilGrainVersion == pencilGrainVersion &&
+        _sceneMatchesIgnoringPerViewVersions(entry.sceneKey, sceneKey) &&
+        setEquals(entry.revealedTapeIds, revealedTapeIds) &&
+        setEquals(entry.audioDimmedIds, audioDimmedIds);
+    if (!matches) {
+      _retire(entry.image);
+      return null;
+    }
+    return entry;
+  }
+
+  static bool _sceneMatchesIgnoringPerViewVersions(
+    _StaticSceneKey a,
+    _StaticSceneKey b,
+  ) {
+    if (a.hiddenElementId != b.hiddenElementId ||
+        a.hiddenElementsVersion != b.hiddenElementsVersion ||
+        a.infiniteHeaderTitle != b.infiniteHeaderTitle ||
+        a.infiniteCullRect != b.infiniteCullRect ||
+        a.pagedCullRect != b.pagedCullRect) {
+      return false;
+    }
+    return a.baseEquals(b);
+  }
+
+  static void clear({String? documentId}) {
+    if (_entries.isEmpty) return;
+    if (documentId == null) {
+      final all = _entries.values.toList();
+      _entries.clear();
+      for (final entry in all) {
+        _retire(entry.image);
+      }
+      return;
+    }
+    final prefix = '$documentId::';
+    final keys = [
+      for (final key in _entries.keys)
+        if (key.startsWith(prefix)) key,
+    ];
+    for (final key in keys) {
+      final entry = _entries.remove(key);
+      if (entry != null) {
+        _retire(entry.image);
+      }
+    }
+  }
+
+  @visibleForTesting
+  static int get debugLength => _entries.length;
+}
+
 class CanvasView extends StatefulWidget {
+  /// Evicts cached 1:1 native-DPI page backing images (either for a closed
+  /// [documentId] or across all documents on OS memory pressure / shutdown).
+  static void clearPersistedStaticBackings({String? documentId}) =>
+      _PersistedStaticBackingCache.clear(documentId: documentId);
+
+  @visibleForTesting
+  static int get debugPersistedStaticBackingCount =>
+      _PersistedStaticBackingCache.debugLength;
   const CanvasView({
     super.key,
     required this.controller,
@@ -801,6 +941,7 @@ class CanvasViewState extends State<CanvasView>
 
   void _onPencilGrainReady() {
     if (!mounted) return;
+    _PersistedStaticBackingCache.clear();
     _retireStaticPicture(_staticPicture);
     _staticPicture = null;
     _staticKey = null;
@@ -825,6 +966,40 @@ class CanvasViewState extends State<CanvasView>
     _drawingNotifier.dispose();
     _liveInk.dispose();
     _staticPicture?.dispose();
+    final latestKey = _staticLatestKey ?? _staticKey;
+    final currentPage = controller.isDisposed ? null : controller.page;
+    final canPersistBacking =
+        _staticBackingImage != null &&
+        _staticBackingImageKey != null &&
+        latestKey != null &&
+        _staticBackingImageKey == latestKey &&
+        !_isInfinite &&
+        currentPage != null &&
+        !(controller.meta.isBook && !currentPage.isNotePage) &&
+        latestKey.pagedCullRect == null &&
+        !controller.isDisposed;
+    if (canPersistBacking) {
+      final img = _staticBackingImage!;
+      final key = _staticBackingImageKey!;
+      final scale = _staticBackingScale;
+      _staticBackingImage = null;
+      _staticBackingImageKey = null;
+      _staticBackingScale = 0;
+      _PersistedStaticBackingCache.put(
+        _PersistedStaticBackingEntry(
+          documentId: controller.documentId,
+          pageId: currentPage.id,
+          sceneKey: key,
+          image: img,
+          scale: scale,
+          pixelW: img.width,
+          pixelH: img.height,
+          pencilGrainVersion: PencilGrainCache.readyVersion.value,
+          revealedTapeIds: Set<String>.of(controller.revealedTapeIds),
+          audioDimmedIds: Set<String>.of(controller.audioDimmedElementIds),
+        ),
+      );
+    }
     _clearStaticBacking(immediate: true);
     _flushRetiredBackingImages();
     controller.removeListener(_onControllerChanged);

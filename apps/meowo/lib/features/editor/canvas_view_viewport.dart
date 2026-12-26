@@ -493,7 +493,14 @@ extension _CanvasViewViewport on CanvasViewState {
     _staticBakePending = true;
     _staticPendingBakeKey = key;
     _staticBakeTimer?.cancel();
-    _staticBakeTimer = Timer(const Duration(milliseconds: 220), () {
+    // On cold mount (no backing image yet), kick off the async raster bake
+    // immediately so Impeller finishes it during the initial enter veil before
+    // the Editor slides in. Subsequent incremental ink updates remain debounced
+    // by 220ms so continuous handwriting never thrashes the raster thread.
+    final bakeDelay = _staticBackingImage == null
+        ? Duration.zero
+        : const Duration(milliseconds: 220);
+    _staticBakeTimer = Timer(bakeDelay, () {
       _staticBakeTimer = null;
       if (!mounted ||
           generation != _staticBakeGeneration ||

@@ -13,6 +13,7 @@ import '../core/models.dart';
 import '../data/repository.dart';
 import '../features/editor/audio_notes.dart';
 import '../features/editor/book_region_snapshot.dart';
+import '../features/editor/canvas_view.dart';
 import '../features/editor/editor_controller.dart';
 import '../features/memo/memo_controller.dart';
 import '../features/todo/embedded_task_harvester.dart';
@@ -525,6 +526,9 @@ class WorkspaceController extends ChangeNotifier {
   /// Releases heavy GPU raster/vector/thumbnail caches on tabs that are not
   /// currently displayed onscreen (used on tab switches and OS memory pressure).
   void releaseBackgroundTabResources({bool includeAll = false}) {
+    if (includeAll) {
+      CanvasView.clearPersistedStaticBackings();
+    }
     for (final hook in List<VoidCallback>.of(_backgroundFlushHooks)) {
       try {
         hook();
@@ -984,6 +988,7 @@ class WorkspaceController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    CanvasView.clearPersistedStaticBackings();
     _readingProgressGeneration++;
     _catalogGeneration++;
     _importGeneration++;

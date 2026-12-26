@@ -756,11 +756,28 @@ extension _WorkspaceControllerStudy on WorkspaceController {
     _syncReadingPositions(syncIds);
     _notifyShell();
     _flushDeferredCatalogNotify();
-    await refresh(
-      awaitReadingProgress: false,
-      syncReadingDocumentIds: syncIds,
-      silent: true,
-    );
+    if (WidgetsBinding.instance is WidgetsFlutterBinding) {
+      unawaited(
+        Future<void>.delayed(const Duration(milliseconds: 260), () async {
+          if (_disposed || activeTab != null) return;
+          try {
+            await refresh(
+              awaitReadingProgress: false,
+              syncReadingDocumentIds: syncIds,
+              silent: true,
+            );
+          } catch (_) {
+            // Silent post-exit refresh: keep existing catalog state on error.
+          }
+        }),
+      );
+    } else {
+      await refresh(
+        awaitReadingProgress: false,
+        syncReadingDocumentIds: syncIds,
+        silent: true,
+      );
+    }
   }
 
   Future<void> _closeTabImpl(EditorController tab) async {
@@ -806,6 +823,7 @@ extension _WorkspaceControllerStudy on WorkspaceController {
         }
       }
     }
+    CanvasView.clearPersistedStaticBackings(documentId: tab.documentId);
     if (!tab.isDisposed) {
       tab.dispose();
     }
@@ -814,6 +832,19 @@ extension _WorkspaceControllerStudy on WorkspaceController {
     if (activeTab == null) {
       _flushDeferredCatalogNotify();
     }
-    await refresh(reloadReadingProgress: false);
+    if (activeTab == null && WidgetsBinding.instance is WidgetsFlutterBinding) {
+      unawaited(
+        Future<void>.delayed(const Duration(milliseconds: 260), () async {
+          if (_disposed || activeTab != null) return;
+          try {
+            await refresh(reloadReadingProgress: false, silent: true);
+          } catch (_) {
+            // Silent post-close refresh: keep existing catalog state on error.
+          }
+        }),
+      );
+    } else {
+      await refresh(reloadReadingProgress: false);
+    }
   }
 }

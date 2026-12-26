@@ -34,6 +34,7 @@ class _PageTile extends StatefulWidget {
 
 class _PageTileState extends State<_PageTile> {
   static const Duration _kThumbDebounce = Duration(milliseconds: 900);
+  static const Duration _kInitialThumbDelay = Duration(milliseconds: 320);
 
   Future<Uint8List?>? _future;
   Timer? _debounceTimer;
@@ -47,6 +48,21 @@ class _PageTileState extends State<_PageTile> {
     _debounceTimer = null;
     _dirty = false;
     _future = widget.controller.thumbnailFor(widget.summary);
+  }
+
+  void _scheduleInitialOrImmediateLoad() {
+    if (widget.controller.peekThumbnail(widget.summary) != null ||
+        WidgetsBinding.instance is! WidgetsFlutterBinding) {
+      _triggerLoadNow();
+      return;
+    }
+    _dirty = true;
+    _debounceTimer?.cancel();
+    _debounceTimer = Timer(_kInitialThumbDelay, () {
+      _debounceTimer = null;
+      if (!mounted || !_isVisible || !_dirty) return;
+      setState(_triggerLoadNow);
+    });
   }
 
   void _scheduleDebouncedLoad() {
@@ -68,7 +84,7 @@ class _PageTileState extends State<_PageTile> {
   void initState() {
     super.initState();
     if (widget.active) {
-      _triggerLoadNow();
+      _scheduleInitialOrImmediateLoad();
     }
   }
 

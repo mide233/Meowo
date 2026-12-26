@@ -44,9 +44,49 @@ class DocumentCoverCache extends ChangeNotifier {
   final Set<String> _inFlight = {};
   final LinkedHashSet<String> _failed = LinkedHashSet();
   final Queue<DocumentSummary> _queue = Queue();
+  Timer? _deferTimer;
   int _active = 0;
   int _epoch = 0;
   bool _disposed = false;
+
+  static DateTime? _deferUntil;
+
+  /// Temporarily pauses new cover rasterization during shell transitions so
+  /// heavy note cover rendering never contends with `Home <-> Editor` frames.
+  static void deferFor(
+    Duration duration, {
+    @visibleForTesting bool forceInTests = false,
+  }) {
+    if (duration <= Duration.zero) return;
+    if (!forceInTests) {
+      try {
+        if (WidgetsBinding.instance is! WidgetsFlutterBinding) return;
+      } catch (_) {
+        return;
+      }
+    }
+    final target = DateTime.now().add(duration);
+    final current = _deferUntil;
+    if (current == null || target.isAfter(current)) {
+      _deferUntil = target;
+    }
+  }
+
+  @visibleForTesting
+  static void clearDeferForTesting() {
+    _deferUntil = null;
+  }
+
+  static Duration? _remainingDefer() {
+    final until = _deferUntil;
+    if (until == null) return null;
+    final remaining = until.difference(DateTime.now());
+    if (remaining <= Duration.zero) {
+      _deferUntil = null;
+      return null;
+    }
+    return remaining;
+  }
 
   void _retireImage(ui.Image? img) {
     if (img == null) return;
@@ -121,6 +161,16 @@ class DocumentCoverCache extends ChangeNotifier {
   }
 
   void _pump() {
+    if (_disposed || _queue.isEmpty) return;
+    final defer = _remainingDefer();
+    if (defer != null) {
+      _deferTimer?.cancel();
+      _deferTimer = Timer(defer, () {
+        _deferTimer = null;
+        if (!_disposed) _pump();
+      });
+      return;
+    }
     while (!_disposed && _active < maxConcurrent && _queue.isNotEmpty) {
       final doc = _queue.removeFirst();
       final key = cacheKeyFor(doc);
@@ -131,9 +181,9 @@ class DocumentCoverCache extends ChangeNotifier {
 
   Future<T?> _scheduleIdle<T>(T? Function() task) {
     if (_disposed) return Future<T?>.value(null);
-    // Yield to the macrotask event loop so cover decoding runs AFTER the
-    // current frame finishes painting, while remaining cancellable on reset()
-    // or dispose() so zero dangling timers survive teardown.
+    // Yield to the macrotask event loop (and past any active shell transition
+    // deferral window) so cover decoding runs AFTER animations settle, while
+    // remaining cancellable on reset() or dispose().
     final completer = Completer<T?>();
     late final ({Timer timer, VoidCallback cancel}) job;
     void cancel() {
@@ -142,7 +192,8 @@ class DocumentCoverCache extends ChangeNotifier {
       }
     }
 
-    final timer = Timer(Duration.zero, () {
+    final delay = _remainingDefer() ?? Duration.zero;
+    final timer = Timer(delay, () {
       _idleJobs.remove(job);
       if (_disposed) {
         if (!completer.isCompleted) completer.complete(null);
@@ -385,6 +436,8 @@ class DocumentCoverCache extends ChangeNotifier {
   void reset() {
     if (_disposed) return;
     _epoch++;
+    _deferTimer?.cancel();
+    _deferTimer = null;
     _cancelIdleJobs();
     _queue.clear();
     _failed.clear();
@@ -406,6 +459,8 @@ class DocumentCoverCache extends ChangeNotifier {
     if (_disposed) return;
     _disposed = true;
     _epoch++;
+    _deferTimer?.cancel();
+    _deferTimer = null;
     _cancelIdleJobs();
     _queue.clear();
     for (final timer in _retireTimers) {
