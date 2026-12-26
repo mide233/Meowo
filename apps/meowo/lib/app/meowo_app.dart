@@ -210,6 +210,8 @@ class _MeowoShellState extends State<MeowoShell>
   EditorController? _observedReaderModeTab;
   bool? _lastObservedReaderMode;
   double _lastTabsViewportWidth = -1;
+  double _lastTabsViewportHeight = -1;
+  double _lastTabsTopPadding = -1;
   Rect? _lastLibraryTabsRect;
   HomeSection _lastTabsHomeSection = HomeSection.library;
   Rect? _lastEditorTabsRect;
@@ -567,7 +569,10 @@ class _MeowoShellState extends State<MeowoShell>
           EditorController? companionTab,
         ) {
           final importing = workspace.importing;
-          final viewportWidth = MediaQuery.sizeOf(context).width;
+          final mediaSize = MediaQuery.sizeOf(context);
+          final viewportWidth = mediaSize.width;
+          final viewportHeight = mediaSize.height;
+          final topPadding = MediaQuery.paddingOf(context).top;
           final splitActive =
               viewportWidth >= 680 &&
               currentTab != null &&
@@ -670,8 +675,12 @@ class _MeowoShellState extends State<MeowoShell>
           } else if (currentTab == null) {
             _lastActiveDocId = null;
           }
-          if ((viewportWidth - _lastTabsViewportWidth).abs() > 1.0) {
+          if ((viewportWidth - _lastTabsViewportWidth).abs() > 1.0 ||
+              (viewportHeight - _lastTabsViewportHeight).abs() > 1.0 ||
+              (topPadding - _lastTabsTopPadding).abs() > 0.5) {
             _lastTabsViewportWidth = viewportWidth;
+            _lastTabsViewportHeight = viewportHeight;
+            _lastTabsTopPadding = topPadding;
             _lastLibraryTabsRect = null;
             _lastEditorTabsRect = null;
             _lastInfiniteEditorTabsRect = null;
@@ -748,26 +757,39 @@ class _MeowoShellState extends State<MeowoShell>
             if (connectTabs) {
               final refTab = currentTab ?? _renderedEditorTab;
               final refIsInfinite = refTab?.meta.isInfinite ?? false;
-              const railWidth = 73.0;
-              const libLeft = railWidth + 14.0;
-              const libPadRight = 14.0;
+              final topInset = topPadding;
+              final isRtl = Directionality.of(context) == TextDirection.rtl;
+              final startInset = isRtl
+                  ? MediaQuery.paddingOf(context).right
+                  : MediaQuery.paddingOf(context).left;
+              final isWideHome =
+                  viewportWidth >= 760 && viewportWidth > viewportHeight;
+              final sidebarWidth = isWideHome
+                  ? HomeUnifiedSidebar.expandedWidth + startInset
+                  : 0.0;
+              final libHPad = viewportWidth >= 900 ? 24.0 : 14.0;
+              final libLeft = sidebarWidth + libHPad;
+              final fallbackTop =
+                  topInset +
+                  (MeowoControl.topBarHeight - MeowoControl.tabHeight) / 2.0;
+              final fallbackHeight = MeowoControl.tabHeight + 6.0;
               final libFallback = Rect.fromLTWH(
                 libLeft,
-                5.0,
-                (viewportWidth - libLeft - libPadRight).clamp(
+                fallbackTop,
+                (viewportWidth - libLeft - libHPad).clamp(
                   180.0,
                   viewportWidth,
                 ),
-                38.0,
+                fallbackHeight,
               );
               final editorFallback = Rect.fromLTWH(
                 refIsInfinite ? 40.0 : 76.0,
-                5.0,
+                fallbackTop,
                 (viewportWidth - (refIsInfinite ? 324.0 : 360.0)).clamp(
                   180.0,
                   viewportWidth - 76.0,
                 ),
-                38.0,
+                fallbackHeight,
               );
               final measuredFrom = _tabsFlightActive
                   ? null
@@ -1293,7 +1315,6 @@ class _MeowoShellState extends State<MeowoShell>
               viewportWidth < 760 && !isCloseTransition && !useExitSnapshot;
           final useTabletFadeThrough = viewportWidth >= 760;
           final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
-          final viewportHeight = MediaQuery.sizeOf(context).height;
           final pageColor = MeowoSurface.pageColor(Theme.of(context).colorScheme);
           final libraryContent = RepaintBoundary(
             child: KeyedSubtree(
@@ -1633,7 +1654,10 @@ class _MeowoShellState extends State<MeowoShell>
                               left: 0,
                               top: 0,
                               right: 0,
-                              height: MeowoControl.topBarHeight,
+                              height:
+                                  topPadding +
+                                  MeowoControl.topBarHeight +
+                                  8.0,
                               child: IgnorePointer(
                                 child: AnimatedBuilder(
                                   animation: _shellCurve,

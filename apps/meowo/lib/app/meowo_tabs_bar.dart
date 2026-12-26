@@ -167,6 +167,9 @@ class _TabsBarState extends State<_TabsBar> {
     final narrow = MediaQuery.sizeOf(context).width < 640;
     final importing = workspace.importing;
     final reduced = MeowoMotion.reduce(context);
+    final tabHeight =
+        (MediaQuery.textScalerOf(context).scale(MeowoType.label) * 1.35 + 16.0)
+            .clamp(MeowoControl.tabHeight, MeowoControl.topBarHeight - 6.0);
     final row = Row(
       children: [
         if (!widget.inline && widget.showLibraryTab) ...[
@@ -189,9 +192,10 @@ class _TabsBarState extends State<_TabsBar> {
                     child: AnimatedContainer(
                       duration: reduced ? Duration.zero : MeowoMotion.exitFast,
                       curve: MeowoMotion.standard,
-                      constraints: const BoxConstraints(
+                      constraints: BoxConstraints(
                         minWidth: 44,
-                        minHeight: 38,
+                        minHeight: tabHeight,
+                        maxHeight: tabHeight,
                       ),
                       padding: narrow
                           ? const EdgeInsets.symmetric(horizontal: 10)
@@ -271,6 +275,7 @@ class _TabsBarState extends State<_TabsBar> {
                               key: ValueKey('closing-tab-${slot.token}'),
                               snapshot: slot.snapshot,
                               maxWidth: tabMaxWidth,
+                              height: tabHeight,
                               onDone: () {
                                 if (!mounted) return;
                                 setState(() {
@@ -308,6 +313,7 @@ class _TabsBarState extends State<_TabsBar> {
                               importing: importing,
                               l10n: l10n,
                               maxWidth: tabMaxWidth,
+                              height: tabHeight,
                             ),
                           ),
                         ),
@@ -316,6 +322,7 @@ class _TabsBarState extends State<_TabsBar> {
                     }
                     return SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(vertical: 3),
                       child: Row(children: children),
                     );
                   },
@@ -419,6 +426,7 @@ class _TabsBarState extends State<_TabsBar> {
     required bool importing,
     required AppLocalizations l10n,
     required double maxWidth,
+    required double height,
   }) {
     final kindIcon = switch (tab.kind) {
       DocumentKind.book => Icons.menu_book_outlined,
@@ -457,9 +465,10 @@ class _TabsBarState extends State<_TabsBar> {
             curve: MeowoMotion.standard,
             constraints: BoxConstraints(
               maxWidth: maxWidth,
-              minHeight: MeowoControl.tabHeight,
+              minHeight: height,
+              maxHeight: height,
             ),
-            padding: const EdgeInsetsDirectional.only(start: 10, end: 2),
+            padding: const EdgeInsetsDirectional.only(start: 10, end: 3),
             decoration: BoxDecoration(
               color: active
                   ? MeowoSurface.cardColor(scheme)
@@ -508,8 +517,12 @@ class _TabsBarState extends State<_TabsBar> {
                 ),
                 IconButton(
                   tooltip: l10n.closeTab,
+                  visualDensity: VisualDensity.compact,
+                  style: IconButton.styleFrom(
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
                   padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                   iconSize: MeowoIconSize.xs,
                   onPressed: importing ? null : () => widget.onClose(tab),
                   icon: const Icon(Icons.close),
@@ -583,11 +596,13 @@ class _ClosingTabPhantom extends StatefulWidget {
     super.key,
     required this.snapshot,
     required this.maxWidth,
+    required this.height,
     required this.onDone,
   });
 
   final _TabSnapshot snapshot;
   final double maxWidth;
+  final double height;
   final VoidCallback onDone;
 
   @override
@@ -648,7 +663,8 @@ class _ClosingTabPhantomState extends State<_ClosingTabPhantom>
               child: Container(
                 constraints: BoxConstraints(
                   maxWidth: widget.maxWidth,
-                  minHeight: 36,
+                  minHeight: widget.height,
+                  maxHeight: widget.height,
                 ),
                 padding: const EdgeInsetsDirectional.only(
                   start: 10,

@@ -8,14 +8,21 @@ import '../platform/dynamic_color.dart';
 /// matches the resolved light or dark [ThemeData].
 Widget buildSystemUiRegion(BuildContext context, Widget? child) {
   final brightness = Theme.of(context).brightness;
-  final base = brightness == Brightness.dark
+  final isDark = brightness == Brightness.dark;
+  final iconBrightness = isDark ? Brightness.light : Brightness.dark;
+  final base = isDark
       ? SystemUiOverlayStyle.light
       : SystemUiOverlayStyle.dark;
   return AnnotatedRegion<SystemUiOverlayStyle>(
     value: base.copyWith(
       statusBarColor: Colors.transparent,
+      statusBarIconBrightness: iconBrightness,
+      statusBarBrightness: brightness,
+      systemStatusBarContrastEnforced: false,
       systemNavigationBarColor: Colors.transparent,
       systemNavigationBarDividerColor: Colors.transparent,
+      systemNavigationBarIconBrightness: iconBrightness,
+      systemNavigationBarContrastEnforced: false,
     ),
     child: child ?? const SizedBox.shrink(),
   );

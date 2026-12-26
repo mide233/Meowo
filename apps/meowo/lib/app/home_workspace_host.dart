@@ -616,14 +616,22 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
             },
           ),
           Expanded(
-            child: SafeArea(
-              left: isRtl,
-              right: !isRtl,
+            child: MediaQuery.removePadding(
+              context: context,
+              removeLeft: !isRtl,
+              removeRight: isRtl,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   MeowoTopTabsReveal(topTabsBar: widget.topTabsBar),
-                  Expanded(child: body),
+                  Expanded(
+                    child: SafeArea(
+                      top: widget.topTabsBar == null,
+                      left: isRtl,
+                      right: !isRtl,
+                      child: body,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -640,13 +648,18 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
 
     return ColoredBox(
       color: MeowoSurface.pageColor(scheme),
-      child: SafeArea(
-        bottom: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
           MeowoTopTabsReveal(topTabsBar: widget.topTabsBar),
-          if (widget.workspace.readOnly) const MeowoReadOnlyBanner(),
+          Expanded(
+            child: SafeArea(
+              top: widget.topTabsBar == null,
+              bottom: false,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (widget.workspace.readOnly) const MeowoReadOnlyBanner(),
           // Shared persistent top bar + search pill: stay rock-steady across
           // Library / To Do / Memos transitions while only the page content
           // below glides smoothly.
@@ -911,8 +924,11 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
               ),
             ),
           ),
+                ],
+              ),
+            ),
+          ),
         ],
-        ),
       ),
     );
   }

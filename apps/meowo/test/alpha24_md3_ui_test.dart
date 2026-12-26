@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meowo/app/meowo_app.dart';
 import 'package:meowo/app/workspace_controller.dart';
@@ -1011,6 +1012,108 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('page-picker-close')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('page-picker-sheet')), findsNothing);
+  });
+
+  testWidgets('buildSystemUiRegion disables contrast scrims and aligns icon brightness', (tester) async {
+    for (final brightness in Brightness.values) {
+      final theme = brightness == Brightness.dark
+          ? MeowoTheme.dark()
+          : MeowoTheme.light();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          themeAnimationDuration: Duration.zero,
+          builder: buildSystemUiRegion,
+          home: const SizedBox.shrink(),
+        ),
+      );
+      final region = tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+        find.byType(AnnotatedRegion<SystemUiOverlayStyle>).last,
+      );
+      final style = region.value;
+      final expectedIconBrightness = brightness == Brightness.dark
+          ? Brightness.light
+          : Brightness.dark;
+      expect(style.statusBarColor, Colors.transparent);
+      expect(style.systemNavigationBarColor, Colors.transparent);
+      expect(style.systemNavigationBarDividerColor, Colors.transparent);
+      expect(style.systemStatusBarContrastEnforced, isFalse);
+      expect(style.systemNavigationBarContrastEnforced, isFalse);
+      expect(style.statusBarIconBrightness, expectedIconBrightness);
+      expect(style.systemNavigationBarIconBrightness, expectedIconBrightness);
+      expect(style.statusBarBrightness, brightness);
+    }
+  });
+
+  testWidgets('Tablet landscape immerses status bar behind tab bar and keeps tab pill compact', (tester) async {
+    tester.view.physicalSize = const Size(1138, 711);
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.padding = const FakeViewPadding(
+      top: 28,
+      bottom: 16,
+      left: 0,
+      right: 0,
+    );
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      tester.view.resetPadding();
+    });
+
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async {
+      harness.repository.dispose();
+      await harness.dispose();
+    });
+    final workspace = WorkspaceController(repository: harness.repository);
+    addTearDown(workspace.dispose);
+    late String docId;
+    await tester.runAsync(() async {
+      await workspace.initialize();
+      docId = harness.repository
+          .createDocument(title: 'Tablet Tab', kind: DocumentKind.paged)
+          .document
+          .id;
+      await workspace.refresh();
+      await workspace.openDocument(docId);
+    });
+
+    await tester.pumpWidget(MeowoApp(workspace: workspace));
+    await tester.pumpAndSettle();
+
+    // Editor inline tab bar: compact pill height (<= 38dp, not bloated to 48dp).
+    final editorTabPill = find.ancestor(
+      of: find.text('Tablet Tab'),
+      matching: find.byType(AnimatedContainer),
+    );
+    expect(editorTabPill, findsOneWidget);
+    expect(tester.getRect(editorTabPill).height, lessThanOrEqualTo(38.0));
+
+    final editorCloseBtn = find.descendant(
+      of: editorTabPill,
+      matching: find.byType(IconButton),
+    );
+    expect(editorCloseBtn, findsOneWidget);
+    expect(tester.getRect(editorCloseBtn).width, lessThanOrEqualTo(34.0));
+    expect(tester.getRect(editorCloseBtn).height, lessThanOrEqualTo(34.0));
+
+    // Return to Library with the tab kept open: tab bar starts at y == 0
+    // (behind the 28dp status bar) with total height 28 + 48 == 76dp.
+    await tester.runAsync(() => workspace.showLibrary());
+    await tester.pumpAndSettle();
+
+    final libraryTabsBar = find.byKey(const ValueKey('meowo-tabs-bar'));
+    expect(libraryTabsBar, findsOneWidget);
+    final barRect = tester.getRect(libraryTabsBar);
+    expect(barRect.top, 0.0);
+    expect(barRect.height, closeTo(76.0, 0.5));
+
+    final libTabPill = find.ancestor(
+      of: find.text('Tablet Tab'),
+      matching: find.byType(AnimatedContainer),
+    );
+    expect(libTabPill, findsOneWidget);
+    expect(tester.getRect(libTabPill).height, lessThanOrEqualTo(38.0));
   });
 }
 
