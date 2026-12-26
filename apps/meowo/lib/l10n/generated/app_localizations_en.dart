@@ -1498,6 +1498,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get readerHighlightedNotice => 'Highlighted selection';
 
   @override
+  String get readerRemoveHighlight => 'Remove highlight';
+
+  @override
+  String get readerHighlightRemovedNotice => 'Highlight removed';
+
+  @override
   String readerJumpBack(String page) {
     return 'Back to $page';
   }
@@ -2405,24 +2411,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get strokeStyleAction => 'Ink color & width';
-
-  @override
-  String get companionPeekTitle => 'Companion Notes';
-
-  @override
-  String get companionPeekOpenFull => 'Open board';
-
-  @override
-  String get companionPeekEmpty =>
-      'Jot a quick note or - [ ] task below — it automatically links back to this exact page.';
-
-  @override
-  String companionPeekInputHint(String page) {
-    return 'Note for p. $page…';
-  }
-
-  @override
-  String get companionPeekSave => 'Pin to companion board';
 
   @override
   String get audioNotesTitle => 'Audio Notes';

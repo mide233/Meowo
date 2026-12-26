@@ -1390,6 +1390,15 @@ class EditorController extends ChangeNotifier {
   /// or copy without re-selecting.
   bool highlightSelectedText({ui.Color? color, bool clearSelection = false}) => _highlightSelectedTextImpl(color: color, clearSelection: clearSelection);
 
+  /// Whether any existing highlighter annotation overlaps the current reader
+  /// text selection on a visible unlocked layer.
+  bool get selectedTextHasHighlight => _selectedTextHasHighlightImpl();
+
+  /// Removes (or trims) highlighter strokes overlapping the active reader text
+  /// selection on visible unlocked layers, recording a single undoable step.
+  bool removeSelectedTextHighlights({bool clearSelection = false}) =>
+      _removeSelectedTextHighlightsImpl(clearSelection: clearSelection);
+
   /// Creates a Markdown blockquote [TextElement] from the active PDF/book text
   /// selection, positioned neatly beside the selection within page bounds.
   /// Appends a formatted Markdown quote box onto the active page (used for

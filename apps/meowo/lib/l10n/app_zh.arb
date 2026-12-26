@@ -472,6 +472,8 @@
   "eraserSizeLarge": "大号橡皮",
   "readerHighlightSelection": "高亮",
   "readerHighlightedNotice": "已高亮所选文本",
+  "readerRemoveHighlight": "取消高亮",
+  "readerHighlightRemovedNotice": "已取消高亮",
   "readerJumpBack": "返回 {page}",
   "@readerJumpBack": {
     "description": "通过目录、链接、搜索或书签跳转后返回先前阅读页。",
@@ -921,18 +923,6 @@
   "smartStraightHighlighter": "荧光笔自动拉直",
   "smartStraightHighlighterSubtitle": "抬笔时自动将接近水平或垂直的荧光笔拉成笔直高光条",
   "strokeStyleAction": "笔迹颜色与粗细",
-  "companionPeekTitle": "伴读笔记速览",
-  "companionPeekOpenFull": "全屏打开白板",
-  "companionPeekEmpty": "在下方随时记录灵感或 - [ ] 待办，自动附加当前页双向锚点链接。",
-  "companionPeekInputHint": "记录第 {page} 页笔记…",
-  "@companionPeekInputHint": {
-    "placeholders": {
-      "page": {
-        "type": "String"
-      }
-    }
-  },
-  "companionPeekSave": "固定到伴随白板",
   "audioNotesTitle": "语音笔记",
   "audioRecord": "开始录音",
   "audioStopSave": "停止保存",

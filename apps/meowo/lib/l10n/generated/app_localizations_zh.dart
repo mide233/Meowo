@@ -1464,6 +1464,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get readerHighlightedNotice => '已高亮所选文本';
 
   @override
+  String get readerRemoveHighlight => '取消高亮';
+
+  @override
+  String get readerHighlightRemovedNotice => '已取消高亮';
+
+  @override
   String readerJumpBack(String page) {
     return '返回 $page';
   }
@@ -2354,23 +2360,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get strokeStyleAction => '笔迹颜色与粗细';
-
-  @override
-  String get companionPeekTitle => '伴读笔记速览';
-
-  @override
-  String get companionPeekOpenFull => '全屏打开白板';
-
-  @override
-  String get companionPeekEmpty => '在下方随时记录灵感或 - [ ] 待办，自动附加当前页双向锚点链接。';
-
-  @override
-  String companionPeekInputHint(String page) {
-    return '记录第 $page 页笔记…';
-  }
-
-  @override
-  String get companionPeekSave => '固定到伴随白板';
 
   @override
   String get audioNotesTitle => '语音笔记';

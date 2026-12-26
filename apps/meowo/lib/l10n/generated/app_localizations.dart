@@ -2810,6 +2810,18 @@ abstract class AppLocalizations {
   /// **'Highlighted selection'**
   String get readerHighlightedNotice;
 
+  /// No description provided for @readerRemoveHighlight.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove highlight'**
+  String get readerRemoveHighlight;
+
+  /// No description provided for @readerHighlightRemovedNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Highlight removed'**
+  String get readerHighlightRemovedNotice;
+
   /// Jump back to the previous reading page after following a link, search hit, bookmark or outline entry.
   ///
   /// In en, this message translates to:
@@ -4501,36 +4513,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Ink color & width'**
   String get strokeStyleAction;
-
-  /// No description provided for @companionPeekTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Companion Notes'**
-  String get companionPeekTitle;
-
-  /// No description provided for @companionPeekOpenFull.
-  ///
-  /// In en, this message translates to:
-  /// **'Open board'**
-  String get companionPeekOpenFull;
-
-  /// No description provided for @companionPeekEmpty.
-  ///
-  /// In en, this message translates to:
-  /// **'Jot a quick note or - [ ] task below — it automatically links back to this exact page.'**
-  String get companionPeekEmpty;
-
-  /// No description provided for @companionPeekInputHint.
-  ///
-  /// In en, this message translates to:
-  /// **'Note for p. {page}…'**
-  String companionPeekInputHint(String page);
-
-  /// No description provided for @companionPeekSave.
-  ///
-  /// In en, this message translates to:
-  /// **'Pin to companion board'**
-  String get companionPeekSave;
 
   /// No description provided for @audioNotesTitle.
   ///

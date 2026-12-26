@@ -18,7 +18,6 @@ import 'audio_notes.dart';
 import 'audio_notes_bar.dart';
 import 'book_raster.dart';
 import 'book_region_snapshot.dart';
-import 'companion_peek_sheet.dart';
 import 'document_nav_sheet.dart';
 import 'document_text_search.dart';
 import 'editor_bars.dart';

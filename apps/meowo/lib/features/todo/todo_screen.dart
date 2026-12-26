@@ -1018,7 +1018,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     return Padding(
       padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 8),
       child: Container(
-        padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+        padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
         decoration: MeowoSurface.actionBarDecoration(
           context,
           scheme,
@@ -1094,12 +1094,6 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
             ),
             Row(
               children: [
-                Icon(
-                  Icons.add_circle_outline,
-                  size: MeowoIconSize.md,
-                  color: scheme.primary,
-                ),
-                const SizedBox(width: 8),
                 Expanded(
                   child: TextField(
                     key: const ValueKey('todo-quick-add-input'),
@@ -1127,7 +1121,9 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                         onPressed: canSubmit ? _submitQuickAdd : null,
                         style: FilledButton.styleFrom(
                           shape: const CircleBorder(),
+                          fixedSize: const Size(38, 38),
                           minimumSize: const Size(38, 38),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           padding: EdgeInsets.zero,
                         ),
                         child: const Icon(

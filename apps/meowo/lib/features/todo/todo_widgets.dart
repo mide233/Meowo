@@ -161,6 +161,7 @@ class _TodoTaskTile extends StatelessWidget {
     required this.onToggleImportant,
     this.onOpenSourceRef,
     this.list,
+    this.reorderIndex,
   });
 
   final TodoItemModel item;
@@ -170,6 +171,7 @@ class _TodoTaskTile extends StatelessWidget {
   final bool multiSelectMode;
   final bool multiSelected;
   final bool readOnly;
+  final int? reorderIndex;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
   final VoidCallback onToggleComplete;
@@ -416,6 +418,21 @@ class _TodoTaskTile extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (reorderIndex != null && !multiSelectMode && !readOnly)
+                  ReorderableDragStartListener(
+                    index: reorderIndex!,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 8,
+                      ),
+                      child: Icon(
+                        Icons.drag_indicator_rounded,
+                        size: 18,
+                        color: scheme.onSurfaceVariant.withValues(alpha: 0.45),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),

@@ -60,8 +60,15 @@ class ReaderScrollView extends StatefulWidget {
   State<ReaderScrollView> createState() => ReaderScrollViewState();
 }
 
-class ReaderScrollViewState extends State<ReaderScrollView> {
+class ReaderScrollViewState extends State<ReaderScrollView>
+    with TickerProviderStateMixin {
   void _setState(VoidCallback fn) => setState(fn);
+
+  late final AnimationController _zoomAnimController;
+  double _zoomAnimStartZoom = 1.0;
+  double _zoomAnimTargetZoom = 1.0;
+  Offset? _zoomAnimFocal;
+  bool _zoomAnimating = false;
 
   ScrollController? _scrollController;
   final ScrollController _horizontalController = ScrollController();
@@ -210,22 +217,105 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
     }
   }
 
+  void _cancelZoomAnimation({bool snap = false}) {
+    if (!_zoomAnimating) return;
+    _zoomAnimating = false;
+    _zoomAnimController.stop();
+    final target = _zoomAnimTargetZoom;
+    final focal = _zoomAnimFocal;
+    _zoomAnimFocal = null;
+    _pinchScale = 1.0;
+    _pinchTranslation = Offset.zero;
+    _pinchMatrixNotifier.value = Matrix4.identity();
+    if (snap && !_disposed && mounted) {
+      setScrollZoom(target, focalViewportPoint: focal);
+    } else {
+      _publishScrollZoom();
+    }
+  }
+
+  void _onZoomAnimTick() {
+    if (!_zoomAnimating || _disposed || !mounted) return;
+    final t = MeowoMotion.standard.transform(_zoomAnimController.value);
+    final currentZoom =
+        ui.lerpDouble(_zoomAnimStartZoom, _zoomAnimTargetZoom, t) ??
+        _zoomAnimTargetZoom;
+    final ratio = currentZoom / math.max(0.0001, _scrollZoom);
+    final viewport = _metrics?.viewport ?? context.size ?? Size.zero;
+    final focus = _zoomAnimFocal ?? viewport.center(Offset.zero);
+    final tx = focus.dx * (1.0 - ratio);
+    final ty = focus.dy * (1.0 - ratio);
+    _pinchScale = ratio;
+    _pinchTranslation = _clampPinchTranslation(Offset(tx, ty), ratio);
+    _updatePinchMatrix();
+    _publishScrollZoom();
+  }
+
+  void _onZoomAnimStatus(AnimationStatus status) {
+    if (status != AnimationStatus.completed || !_zoomAnimating) return;
+    _zoomAnimating = false;
+    final target = _zoomAnimTargetZoom;
+    final focal = _zoomAnimFocal;
+    _zoomAnimFocal = null;
+    _pinchScale = 1.0;
+    _pinchTranslation = Offset.zero;
+    _pinchMatrixNotifier.value = Matrix4.identity();
+    if (!_disposed && mounted) {
+      setScrollZoom(target, focalViewportPoint: focal);
+    }
+  }
+
+  void animateScrollZoomTo(
+    double nextZoom, {
+    Offset? focalViewportPoint,
+  }) {
+    if (_disposed || !mounted) return;
+    final clamped = nextZoom.isFinite
+        ? nextZoom.clamp(kReaderScrollMinZoom, kReaderScrollMaxZoom).toDouble()
+        : 1.0;
+    final snapped = (clamped - 1.0).abs() < 0.015 ? 1.0 : clamped;
+    final currentEffective = scrollZoom;
+    if ((snapped - currentEffective).abs() < 0.002) {
+      _cancelZoomAnimation(snap: false);
+      return;
+    }
+    if (MeowoMotion.reduce(context) || _metrics == null) {
+      _cancelZoomAnimation(snap: false);
+      setScrollZoom(snapped, focalViewportPoint: focalViewportPoint);
+      return;
+    }
+    if (_zoomAnimating) {
+      // Re-target seamlessly from current visual zoom.
+      _zoomAnimController.stop();
+      _zoomAnimStartZoom = currentEffective;
+    } else {
+      _haltActiveScrollActivities();
+      _zoomAnimStartZoom = _scrollZoom;
+    }
+    _zoomAnimTargetZoom = snapped;
+    _zoomAnimFocal = focalViewportPoint;
+    _zoomAnimating = true;
+    _zoomAnimController.forward(from: 0.0);
+  }
+
   void zoomBy(double factor) {
     if (!factor.isFinite || factor <= 0) return;
-    setScrollZoom(_scrollZoom * factor);
+    final base = _zoomAnimating ? _zoomAnimTargetZoom : _scrollZoom;
+    animateScrollZoomTo(base * factor);
   }
 
   void resetZoom() {
-    setScrollZoom(1.0);
+    animateScrollZoomTo(1.0);
   }
 
   void toggleDoubleTapZoom(Offset globalPosition) {
     if (_disposed || !mounted || _scrollPinching) return;
     final box = context.findRenderObject() as RenderBox?;
     final local = box?.globalToLocal(globalPosition);
-    final targetZoom = _scrollZoom > 1.35 ? 1.0 : 2.0;
+    final base = _zoomAnimating ? _zoomAnimTargetZoom : _scrollZoom;
+    final targetZoom = base > 1.35 ? 1.0 : 2.0;
     unawaited(HapticFeedback.selectionClick());
-    setScrollZoom(targetZoom, focalViewportPoint: local);
+    animateScrollZoomTo(targetZoom, focalViewportPoint: local);
   }
 
   // Search target observation and pending active-match jump.
@@ -296,6 +386,12 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
   @override
   void initState() {
     super.initState();
+    _zoomAnimController = AnimationController(
+      vsync: this,
+      duration: MeowoMotion.enterMedium,
+    )
+      ..addListener(_onZoomAnimTick)
+      ..addStatusListener(_onZoomAnimStatus);
     _horizontalController.addListener(_onHorizontalScrollChanged);
     controller.addListener(_onControllerChanged);
     _pagesSignature = _signatureFor(controller.pages);
@@ -349,6 +445,10 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
       _commitOutgoingAnchor(outgoing);
     }
     _disposed = true;
+    _zoomAnimating = false;
+    _zoomAnimController.removeListener(_onZoomAnimTick);
+    _zoomAnimController.removeStatusListener(_onZoomAnimStatus);
+    _zoomAnimController.dispose();
     _anchorTimer?.cancel();
     _windowTimer?.cancel();
     controller.removeListener(_onControllerChanged);

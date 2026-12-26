@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../../core/models.dart';
 import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
+import '../../ui/motion.dart';
 import 'book_raster.dart';
 import 'asset_cache.dart';
 import 'editor_controller.dart';
@@ -94,8 +95,11 @@ class ReaderSpreadView extends StatefulWidget {
   State<ReaderSpreadView> createState() => ReaderSpreadViewState();
 }
 
-class ReaderSpreadViewState extends State<ReaderSpreadView> {
+class ReaderSpreadViewState extends State<ReaderSpreadView>
+    with TickerProviderStateMixin {
   final TransformationController _transform = TransformationController();
+  late final AnimationController _zoomAnimController;
+  Animation<Matrix4>? _zoomAnimation;
   // Keyed by immutable pageId so page inserts/deletes/reorders never render a
   // stale or wrong page in a spread slot.
   final Map<String, PageModel> _loadedById = <String, PageModel>{};
@@ -112,12 +116,24 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
   int _lastSpreadRight = -1;
   double _zoom = 1.0;
   bool _isZoomed = false;
+  int _spreadTurnDirection = 0;
+  final Set<int> _activePointers = <int>{};
+  int? _swipePointer;
+  Offset _swipeStart = Offset.zero;
+  Offset _swipeLast = Offset.zero;
+  DateTime? _swipeStartTime;
+  bool _swipeHorizontalLocked = false;
+  double _swipeDragDx = 0.0;
 
   EditorController get controller => widget.controller;
 
   @override
   void initState() {
     super.initState();
+    _zoomAnimController = AnimationController(
+      vsync: this,
+      duration: MeowoMotion.enterMedium,
+    )..addListener(_onZoomAnimTick);
     controller.addListener(_onControllerChanged);
     _transform.addListener(_onTransformChanged);
     _syncCurrentSpread();
@@ -187,6 +203,8 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
 
   @override
   void dispose() {
+    _zoomAnimController.removeListener(_onZoomAnimTick);
+    _zoomAnimController.dispose();
     controller.removeListener(_onControllerChanged);
     _transform.removeListener(_onTransformChanged);
     _transform.dispose();
@@ -194,6 +212,32 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
     _clearZoomTiles(immediate: true);
     _flushRetiredResources();
     super.dispose();
+  }
+
+  void _onZoomAnimTick() {
+    final anim = _zoomAnimation;
+    if (anim != null) {
+      _transform.value = anim.value;
+    }
+  }
+
+  void _animateTransformTo(Matrix4 target, {bool animate = true}) {
+    _zoomAnimController.stop();
+    if (!animate || !mounted || MeowoMotion.reduce(context)) {
+      _zoomAnimation = null;
+      _transform.value = target;
+      return;
+    }
+    _zoomAnimation = Matrix4Tween(
+      begin: _transform.value.clone(),
+      end: target,
+    ).animate(
+      CurvedAnimation(
+        parent: _zoomAnimController,
+        curve: MeowoMotion.standard,
+      ),
+    );
+    _zoomAnimController.forward(from: 0.0);
   }
 
   void _disposeAllPictures({bool immediate = false}) {
@@ -400,8 +444,8 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
     }
   }
 
-  void resetZoom() {
-    _transform.value = Matrix4.identity();
+  void resetZoom({bool animate = false}) {
+    _animateTransformTo(Matrix4.identity(), animate: animate);
     _zoom = 1.0;
     _clearZoomTiles();
     if (_isZoomed && mounted) {
@@ -416,10 +460,11 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
     final next = (prev * factor).clamp(1.0, 4.0);
     if ((next - prev).abs() < 1e-4) return;
     if (next <= 1.001) {
-      resetZoom();
+      resetZoom(animate: true);
       return;
     }
     final size = context.size;
+    Matrix4 target;
     if (size != null && !size.isEmpty) {
       final center = Offset(size.width * 0.5, size.height * 0.5);
       final cur = _transform.value;
@@ -430,7 +475,7 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
       final nextTy = center.dy - (center.dy - ty) * scaleRatio;
       final minTx = size.width * (1.0 - next);
       final minTy = size.height * (1.0 - next);
-      final m = Matrix4.identity()
+      target = Matrix4.identity()
         ..translateByDouble(
           nextTx.clamp(minTx, 0.0).toDouble(),
           nextTy.clamp(minTy, 0.0).toDouble(),
@@ -438,10 +483,10 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
           1.0,
         )
         ..scaleByDouble(next, next, 1.0, 1.0);
-      _transform.value = m;
     } else {
-      _transform.value = Matrix4.diagonal3Values(next, next, 1.0);
+      target = Matrix4.diagonal3Values(next, next, 1.0);
     }
+    _animateTransformTo(target, animate: true);
     _zoom = next;
     _scheduleSettledZoomTiles();
     final nextZoomed = next > 1.05;
@@ -456,7 +501,10 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
       controller.pages.length,
       coverSolo: widget.coverSolo,
     );
-    if (next != null) unawaited(_goTo(next));
+    if (next != null) {
+      _spreadTurnDirection = 1;
+      unawaited(_goTo(next));
+    }
   }
 
   void stepPrev() {
@@ -465,7 +513,10 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
       controller.pages.length,
       coverSolo: widget.coverSolo,
     );
-    if (prev != null) unawaited(_goTo(prev));
+    if (prev != null) {
+      _spreadTurnDirection = -1;
+      unawaited(_goTo(prev));
+    }
   }
 
   void _onControllerChanged() {
@@ -484,6 +535,11 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
     final left = pair.left ?? -1;
     final right = pair.right ?? -1;
     if (left != _lastSpreadLeft || right != _lastSpreadRight) {
+      final prevAnchor = _lastSpreadLeft >= 0 ? _lastSpreadLeft : _lastSpreadRight;
+      final nextAnchor = left >= 0 ? left : right;
+      if (prevAnchor >= 0 && nextAnchor >= 0 && prevAnchor != nextAnchor) {
+        _spreadTurnDirection = nextAnchor > prevAnchor ? 1 : -1;
+      }
       _lastSpreadLeft = left;
       _lastSpreadRight = right;
       resetZoom();
@@ -798,18 +854,120 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
         final slotW = hasBoth ? (availW - 2.0) * 0.5 : math.min(availW, availH * 0.82);
         final slotSize = Size(slotW, availH);
 
-        return GestureDetector(
+        final spreadKey = ValueKey('spread-${pair.left}-${pair.right}');
+        final turnDir = _spreadTurnDirection;
+        final reduced = MeowoMotion.reduce(context);
+        final spreadRow = Row(
+          key: spreadKey,
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (pair.left != null)
+              _buildSpreadPage(
+                context,
+                pair.left!,
+                slotSize,
+                isLeftSide: true,
+                hasNeighbor: hasBoth,
+              ),
+            if (hasBoth)
+              Container(
+                width: 1.0,
+                height: slotSize.height * 0.94,
+                color: Colors.black.withValues(alpha: 0.14),
+              ),
+            if (pair.right != null)
+              _buildSpreadPage(
+                context,
+                pair.right!,
+                slotSize,
+                isLeftSide: false,
+                hasNeighbor: hasBoth,
+              ),
+          ],
+        );
+
+        return Listener(
           behavior: HitTestBehavior.translucent,
-          onHorizontalDragEnd: !_isZoomed
-              ? (details) {
-                  final vx = details.primaryVelocity ?? 0.0;
-                  if (vx < -280) {
-                    stepNext();
-                  } else if (vx > 280) {
-                    stepPrev();
-                  }
-                }
-              : null,
+          onPointerDown: (event) {
+            _activePointers.add(event.pointer);
+            if (_activePointers.length > 1 || _isZoomed) {
+              _swipePointer = null;
+              _swipeHorizontalLocked = false;
+              if (_swipeDragDx != 0.0) {
+                setState(() => _swipeDragDx = 0.0);
+              }
+              return;
+            }
+            _swipePointer = event.pointer;
+            _swipeStart = event.localPosition;
+            _swipeLast = event.localPosition;
+            _swipeStartTime = DateTime.now();
+            _swipeHorizontalLocked = false;
+          },
+          onPointerMove: (event) {
+            if (_swipePointer != event.pointer ||
+                _isZoomed ||
+                _activePointers.length > 1) {
+              return;
+            }
+            _swipeLast = event.localPosition;
+            final delta = event.localPosition - _swipeStart;
+            if (!_swipeHorizontalLocked) {
+              if (delta.dx.abs() > 14.0 &&
+                  delta.dx.abs() > delta.dy.abs() * 1.25) {
+                _swipeHorizontalLocked = true;
+              } else if (delta.dy.abs() > 18.0) {
+                _swipePointer = null;
+                return;
+              }
+            }
+            if (_swipeHorizontalLocked) {
+              final clamped = (delta.dx * 0.28).clamp(-64.0, 64.0).toDouble();
+              if ((clamped - _swipeDragDx).abs() > 0.5) {
+                setState(() => _swipeDragDx = clamped);
+              }
+            }
+          },
+          onPointerUp: (event) {
+            _activePointers.remove(event.pointer);
+            if (_swipePointer != event.pointer) return;
+            final delta = _swipeLast - _swipeStart;
+            final elapsedMs = _swipeStartTime == null
+                ? 1000
+                : math.max(
+                    1,
+                    DateTime.now().difference(_swipeStartTime!).inMilliseconds,
+                  );
+            final vx = delta.dx * 1000.0 / elapsedMs;
+            final shouldTurn =
+                !_isZoomed &&
+                delta.dx.abs() > delta.dy.abs() * 1.2 &&
+                (delta.dx.abs() > 48.0 ||
+                    (delta.dx.abs() > 22.0 && vx.abs() > 280.0));
+            _swipePointer = null;
+            _swipeHorizontalLocked = false;
+            if (_swipeDragDx != 0.0) {
+              setState(() => _swipeDragDx = 0.0);
+            }
+            if (shouldTurn) {
+              if (delta.dx < 0) {
+                stepNext();
+              } else {
+                stepPrev();
+              }
+            }
+          },
+          onPointerCancel: (event) {
+            _activePointers.remove(event.pointer);
+            if (_swipePointer == event.pointer) {
+              _swipePointer = null;
+              _swipeHorizontalLocked = false;
+              if (_swipeDragDx != 0.0) {
+                setState(() => _swipeDragDx = 0.0);
+              }
+            }
+          },
           child: InteractiveViewer(
             key: const ValueKey('reader-spread-viewer'),
             transformationController: _transform,
@@ -823,33 +981,37 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
                   horizontal: padH,
                   vertical: padV,
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    if (pair.left != null)
-                      _buildSpreadPage(
-                        context,
-                        pair.left!,
-                        slotSize,
-                        isLeftSide: true,
-                        hasNeighbor: hasBoth,
-                      ),
-                    if (hasBoth)
-                      Container(
-                        width: 1.0,
-                        height: slotSize.height * 0.94,
-                        color: Colors.black.withValues(alpha: 0.14),
-                      ),
-                    if (pair.right != null)
-                      _buildSpreadPage(
-                        context,
-                        pair.right!,
-                        slotSize,
-                        isLeftSide: false,
-                        hasNeighbor: hasBoth,
-                      ),
-                  ],
+                child: Transform.translate(
+                  offset: Offset(_swipeDragDx, 0),
+                  child: AnimatedSwitcher(
+                    duration: reduced ? Duration.zero : MeowoMotion.enterMedium,
+                    switchInCurve: MeowoMotion.standard,
+                    switchOutCurve: MeowoMotion.exit,
+                    transitionBuilder: (child, animation) {
+                      if (reduced || turnDir == 0) {
+                        return FadeTransition(
+                          opacity: animation,
+                          child: child,
+                        );
+                      }
+                      final isIncoming = child.key == spreadKey;
+                      final slide = Tween<Offset>(
+                        begin: Offset(
+                          isIncoming ? turnDir * 0.08 : -turnDir * 0.08,
+                          0,
+                        ),
+                        end: Offset.zero,
+                      ).animate(animation);
+                      return FadeTransition(
+                        opacity: animation,
+                        child: SlideTransition(
+                          position: slide,
+                          child: child,
+                        ),
+                      );
+                    },
+                    child: spreadRow,
+                  ),
                 ),
               ),
             ),

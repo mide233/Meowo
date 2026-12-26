@@ -415,5 +415,85 @@ void main() {
       expect(result, startsWith('# '));
       expect(result, contains('**bold**'));
     });
+
+    testWidgets(
+      'Batch 4 (READER-06, READER-02): text selection un-highlight removes highlight with Undo, and spread swipe turns pages',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final harness = (await tester.runAsync(createHarness))!;
+        addTearDown(() async => tester.runAsync(harness.dispose));
+
+        final pdfPath = '${harness.dir.path}/batch4_reader.pdf';
+        _writeTwoPageOutlinePdf(File(pdfPath));
+        final doc = (await tester.runAsync(
+          () => harness.repository.importBook(pdfPath, title: 'Batch4 Book'),
+        ))!;
+        await tester.runAsync(() async {
+          await harness.workspace.refresh();
+          await harness.workspace.openDocument(doc.id);
+        });
+        final controller = harness.workspace.activeTab!;
+        controller.setReaderLayout(ReaderLayout.paged);
+
+        await tester.pumpWidget(MeowoApp(workspace: harness.workspace));
+        await tester.pumpAndSettle();
+
+        await tester.runAsync(() => controller.loadCurrentPageReaderData());
+        final lines = controller.currentTextLines;
+        expect(lines, isNotEmpty);
+        final firstPt = lines.first.chars.first.quad.bounds.center;
+        final lastPt = lines.first.chars.last.quad.bounds.center;
+        controller.beginTextSelection(firstPt);
+        controller.extendTextSelection(lastPt);
+        await tester.pumpAndSettle();
+
+        expect(controller.selectedTextHasHighlight, isFalse);
+        expect(find.byKey(const ValueKey('text-selection-unhighlight')), findsNothing);
+
+        // Highlight selection -> un-highlight button appears!
+        await tester.tap(find.byKey(const ValueKey('text-selection-highlight')));
+        await tester.pumpAndSettle();
+        expect(controller.selectedTextHasHighlight, isTrue);
+        expect(
+          find.byKey(const ValueKey('text-selection-unhighlight')),
+          findsOneWidget,
+        );
+
+        // Tap un-highlight -> highlight removed!
+        await tester.tap(find.byKey(const ValueKey('text-selection-unhighlight')));
+        await tester.pumpAndSettle();
+        expect(controller.selectedTextHasHighlight, isFalse);
+        expect(
+          find.byKey(const ValueKey('text-selection-unhighlight')),
+          findsNothing,
+        );
+
+        // Undo restores the highlight cleanly!
+        controller.undo();
+        await tester.pumpAndSettle();
+        expect(controller.selectedTextHasHighlight, isTrue);
+
+        // READER-02: Switch to spread layout and swipe left to turn page!
+        controller.clearTextSelection();
+        controller.setReaderLayout(ReaderLayout.spread);
+        await tester.pumpAndSettle();
+        expect(controller.pageIndex, 0);
+
+        final spreadRect = tester.getRect(
+          find.byKey(const ValueKey('reader-spread-viewer')),
+        );
+        await tester.flingFrom(
+          spreadRect.center + const Offset(180, 0),
+          const Offset(-360, 0),
+          900,
+        );
+        await tester.pumpAndSettle();
+        expect(controller.pageIndex, greaterThan(0));
+      },
+    );
   });
 }

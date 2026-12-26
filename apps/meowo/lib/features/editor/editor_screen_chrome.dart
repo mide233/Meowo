@@ -102,22 +102,6 @@ extension _EditorScreenChrome on EditorScreenState {
       onExportMarkdown: _exportMarkdown,
       onCopyPageLink: () => unawaited(_copyPageLink()),
       onClipRegionToStudyBoard: () => unawaited(_clipRegionToStudyBoard()),
-      onPeekCompanionNote: controller.meta.isBook
-          ? () {
-              final liveIndex = _readerScrollActive
-                  ? (_readerScrollKey.currentState?.currentAnchorIndex ??
-                        controller.scrollAnchorIndex)
-                  : controller.pageIndex;
-              unawaited(
-                showMobileCompanionPeekSheet(
-                  context,
-                  workspace: widget.workspace,
-                  bookController: controller,
-                  pageIndexOverride: liveIndex,
-                ),
-              );
-            }
-          : null,
       onToggleAudioNotes: () {
         _setState(() => _audioBarOpen = !_audioBarOpen);
       },
@@ -571,6 +555,9 @@ extension _EditorScreenChrome on EditorScreenState {
           onHighlightColor: controller.readOnly
               ? null
               : _highlightSelectedTextWithColor,
+          onRemoveHighlight: controller.readOnly
+              ? null
+              : _removeSelectedTextHighlights,
           onCapture: controller.readOnly
               ? null
               : () => unawaited(_openExcerptCapture(ExcerptCaptureTab.memo)),

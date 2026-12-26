@@ -55,7 +55,21 @@ extension _EditorScreenReader on EditorScreenState {
     if (!mounted || !ok) return;
     _showSnack(
       context.l10n.readerHighlightedNotice,
-      bottomMargin: controller.readerMode ? 118.0 : null,
+      bottomMargin: controller.readerMode
+          ? (controller.hasTextSelection ? 176.0 : 118.0)
+          : null,
+    );
+  }
+
+  void _removeSelectedTextHighlights() {
+    if (controller.isDisposed || controller.readOnly) return;
+    final ok = controller.removeSelectedTextHighlights();
+    if (!mounted || !ok) return;
+    _showSnack(
+      context.l10n.readerHighlightRemovedNotice,
+      bottomMargin: controller.readerMode
+          ? (controller.hasTextSelection ? 176.0 : 118.0)
+          : null,
     );
   }
 

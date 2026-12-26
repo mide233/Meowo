@@ -253,7 +253,7 @@ extension _TodoScreenSections on TodoScreenState {
     TodoItemModel item, {
     required String today,
     required bool inlineDetail,
-    bool allowLongPressSelect = true,
+    int? reorderIndex,
   }) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
@@ -267,10 +267,11 @@ extension _TodoScreenSections on TodoScreenState {
       multiSelectMode: _selectionMode,
       multiSelected: isMultiSelected,
       readOnly: todo.readOnly,
+      reorderIndex: reorderIndex,
       onTap: _selectionMode
           ? () => _toggleSelectTask(item.id)
           : () => _openTaskDetail(item, inlineDetail: inlineDetail),
-      onLongPress: (todo.readOnly || !allowLongPressSelect)
+      onLongPress: todo.readOnly
           ? null
           : () {
               if (!_selectionMode) {
@@ -775,15 +776,14 @@ extension _TodoScreenSections on TodoScreenState {
             },
             itemBuilder: (context, index) {
               final item = active[index];
-              return ReorderableDelayedDragStartListener(
+              return KeyedSubtree(
                 key: ValueKey('todo-reorder-${item.id}'),
-                index: index,
                 child: _buildTaskItem(
                   context,
                   item,
                   today: today,
                   inlineDetail: inlineDetail,
-                  allowLongPressSelect: false,
+                  reorderIndex: index,
                 ),
               );
             },

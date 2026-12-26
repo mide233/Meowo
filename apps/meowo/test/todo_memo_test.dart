@@ -423,4 +423,74 @@ void main() {
       }
     },
   );
+
+  testWidgets(
+    'Batch 4 (TODO-07, TODO-08, TODO-03, MEMO-01): long-press multi-select in My Day, empty title editing, no + icon, and flush memo composer',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final todo = workspace.todoController;
+      todo.selectSmartFilter(TodoSmartFilter.myDay);
+      final t1 = todo.addTask(title: 'First My Day Task', myDayDate: todo.today);
+      todo.addTask(title: 'Second My Day Task', myDayDate: todo.today);
+
+      await tester.pumpWidget(MeowoApp(workspace: workspace));
+      await tester.pumpAndSettle();
+
+      // Switch to To Do section.
+      workspace.setHomeSection(HomeSection.todo);
+      await tester.pumpAndSettle();
+
+      // TODO-03: quick-add bar no longer renders misleading add_circle_outline icon.
+      expect(find.byIcon(Icons.add_circle_outline), findsNothing);
+
+      // TODO-07: long-pressing an item in My Day (even with >1 items) enters multi-select!
+      await tester.longPress(find.byKey(ValueKey('todo-item-${t1.id}')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('todo-selection-header')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('todo-select-close')));
+      await tester.pumpAndSettle();
+
+      // TODO-08: clearing task title in detail panel stays empty during debounce,
+      // and only restores original title on close!
+      await tester.tap(find.byKey(ValueKey('todo-item-${t1.id}')));
+      await tester.pumpAndSettle();
+      final detailPanel = find.byKey(ValueKey('todo-detail-${t1.id}'));
+      expect(detailPanel, findsOneWidget);
+      final titleField = find
+          .descendant(of: detailPanel, matching: find.byType(TextField))
+          .first;
+      await tester.enterText(titleField, '');
+      await tester.pump(const Duration(milliseconds: 650));
+      final ctrlText =
+          tester.widget<TextField>(titleField).controller?.text ?? '';
+      expect(ctrlText, isEmpty);
+
+      // Closing restores / preserves original non-empty title in repository.
+      await tester.tap(
+        find
+            .descendant(of: detailPanel, matching: find.byIcon(Icons.close))
+            .first,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        todo.items.firstWhere((i) => i.id == t1.id).title,
+        'First My Day Task',
+      );
+
+      // MEMO-01: switch to Memo and verify composer input and send button bottoms align cleanly.
+      workspace.setHomeSection(HomeSection.memo);
+      await tester.pumpAndSettle();
+      final inputBox = tester.getRect(
+        find.byKey(const ValueKey('memo-composer-input')),
+      );
+      final sendBox = tester.getRect(
+        find.byKey(const ValueKey('memo-composer-send')),
+      );
+      expect((inputBox.bottom - sendBox.bottom).abs(), lessThanOrEqualTo(3.0));
+    },
+  );
 }

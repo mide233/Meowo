@@ -493,6 +493,7 @@ class TextSelectionBar extends StatelessWidget {
     required this.onClear,
     this.onHighlight,
     this.onHighlightColor,
+    this.onRemoveHighlight,
     this.onCapture,
   });
 
@@ -501,6 +502,7 @@ class TextSelectionBar extends StatelessWidget {
   final VoidCallback onClear;
   final VoidCallback? onHighlight;
   final ValueChanged<Color>? onHighlightColor;
+  final VoidCallback? onRemoveHighlight;
   final VoidCallback? onCapture;
 
   @override
@@ -603,6 +605,22 @@ class TextSelectionBar extends StatelessWidget {
                             onPressed: canHighlight ? onHighlight : null,
                             icon: const Icon(
                               Icons.border_color_outlined,
+                              size: 19,
+                            ),
+                          ),
+                        if (!controller.readOnly &&
+                            onRemoveHighlight != null &&
+                            controller.selectedTextHasHighlight)
+                          IconButton(
+                            key: const ValueKey('text-selection-unhighlight'),
+                            tooltip: l10n.readerRemoveHighlight,
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () {
+                              unawaited(HapticFeedback.selectionClick());
+                              onRemoveHighlight!();
+                            },
+                            icon: const Icon(
+                              Icons.format_color_reset_outlined,
                               size: 19,
                             ),
                           ),

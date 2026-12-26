@@ -564,16 +564,6 @@ class ReaderTopChrome extends StatelessWidget {
                           label: l10n.copyPageLink,
                         ),
                       ),
-                    if (actions.onPeekCompanionNote != null &&
-                        controller.meta.isBook)
-                      PopupMenuItem(
-                        key: const ValueKey('reader-companion-peek'),
-                        value: 'companionPeek',
-                        child: _ReaderMenuRow(
-                          icon: Icons.sticky_note_2_outlined,
-                          label: l10n.companionPeekTitle,
-                        ),
-                      ),
                     PopupMenuItem(
                       value: 'markdown',
                       child: _ReaderMenuRow(

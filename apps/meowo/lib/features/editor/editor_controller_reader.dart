@@ -629,6 +629,152 @@ extension _EditorControllerReader on EditorController {
     return true;
   }
 
+  List<ui.Rect> _selectedTextQuadBounds() {
+    final quads = selectedTextQuads;
+    if (quads.isEmpty) return const [];
+    final rects = <ui.Rect>[];
+    for (final q in quads) {
+      final b = q.bounds;
+      if (!b.isEmpty && b.left.isFinite && b.top.isFinite && b.right.isFinite && b.bottom.isFinite) {
+        rects.add(b);
+      }
+    }
+    return rects;
+  }
+
+  bool _strokeOverlapsRects(StrokeElement s, List<ui.Rect> rects) {
+    if (!s.highlighter || s.brush == BrushKind.tape || s.points.isEmpty) {
+      return false;
+    }
+    final sb = s.bounds;
+    if (sb.isEmpty) return false;
+    for (final r in rects) {
+      final inter = sb.intersect(r);
+      if (inter.width > 1.5 && inter.height > 1.5) return true;
+    }
+    return false;
+  }
+
+  bool _selectedTextHasHighlightImpl() {
+    if (!hasTextSelection) return false;
+    final page = _page;
+    if (page == null) return false;
+    final rects = _selectedTextQuadBounds();
+    if (rects.isEmpty) return false;
+    for (final layer in page.layers) {
+      if (!layer.visible || layer.locked) continue;
+      for (final el in layer.elements) {
+        if (el is StrokeElement && _strokeOverlapsRects(el, rects)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /// Splits or removes a 2-point horizontal text highlight stroke against the
+  /// selected quad rects on its line. Multi-point freehand highlights overlapping
+  /// the selection are removed outright.
+  List<CanvasElement> _subtractRectsFromHighlight(
+    StrokeElement s,
+    List<ui.Rect> rects,
+  ) {
+    if (s.points.length != 2) return const [];
+    final p0 = s.points[0].offset;
+    final p1 = s.points[1].offset;
+    if ((p0.dy - p1.dy).abs() > 2.0) return const [];
+    final y = (p0.dy + p1.dy) * 0.5;
+    final halfH = s.width * 0.5;
+    final sx0 = math.min(p0.dx, p1.dx);
+    final sx1 = math.max(p0.dx, p1.dx);
+    var cutMin = double.infinity;
+    var cutMax = -double.infinity;
+    for (final r in rects) {
+      if (r.bottom < y - halfH + 1.5 || r.top > y + halfH - 1.5) continue;
+      final ovL = math.max(sx0, r.left);
+      final ovR = math.min(sx1, r.right);
+      if (ovR - ovL > 1.5) {
+        if (ovL < cutMin) cutMin = ovL;
+        if (ovR > cutMax) cutMax = ovR;
+      }
+    }
+    if (!cutMin.isFinite || !cutMax.isFinite) return [s];
+    const minKeep = 4.0;
+    final pieces = <CanvasElement>[];
+    if (cutMin - sx0 >= minKeep) {
+      pieces.add(
+        StrokeElement(
+          id: IdGenerator.next(),
+          color: s.color,
+          width: s.width,
+          opacity: s.opacity,
+          highlighter: true,
+          brush: s.brush,
+          points: [
+            StrokePoint(ui.Offset(sx0, y), s.points[0].pressure),
+            StrokePoint(ui.Offset(cutMin, y), s.points[1].pressure),
+          ],
+        ),
+      );
+    }
+    if (sx1 - cutMax >= minKeep) {
+      pieces.add(
+        StrokeElement(
+          id: IdGenerator.next(),
+          color: s.color,
+          width: s.width,
+          opacity: s.opacity,
+          highlighter: true,
+          brush: s.brush,
+          points: [
+            StrokePoint(ui.Offset(cutMax, y), s.points[0].pressure),
+            StrokePoint(ui.Offset(sx1, y), s.points[1].pressure),
+          ],
+        ),
+      );
+    }
+    return pieces;
+  }
+
+  bool _removeSelectedTextHighlightsImpl({bool clearSelection = false}) {
+    if (!_requireWritable()) return false;
+    if (!hasTextSelection) return false;
+    final page = _page;
+    if (page == null) return false;
+    final rects = _selectedTextQuadBounds();
+    if (rects.isEmpty) return false;
+    var changed = false;
+    final nextLayers = [
+      for (final layer in page.layers)
+        if (!layer.visible || layer.locked)
+          layer
+        else
+          () {
+            var layerChanged = false;
+            final nextElements = <CanvasElement>[];
+            for (final el in layer.elements) {
+              if (el is StrokeElement && _strokeOverlapsRects(el, rects)) {
+                layerChanged = true;
+                changed = true;
+                nextElements.addAll(_subtractRectsFromHighlight(el, rects));
+              } else {
+                nextElements.add(el);
+              }
+            }
+            return layerChanged ? layer.copyWith(elements: nextElements) : layer;
+          }(),
+    ];
+    if (!changed) return false;
+    if (clearSelection) {
+      _clearTextSelectionState();
+    }
+    _applyPageChange(
+      page.copyWith(layers: nextLayers),
+      label: 'remove_highlight',
+    );
+    return true;
+  }
+
   bool _appendQuotedTextImpl(String rawText, {String? sourceLabel}) {
     if (!_requireWritable()) return false;
     final page = _page;

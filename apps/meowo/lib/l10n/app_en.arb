@@ -472,6 +472,8 @@
   "eraserSizeLarge": "Large eraser",
   "readerHighlightSelection": "Highlight",
   "readerHighlightedNotice": "Highlighted selection",
+  "readerRemoveHighlight": "Remove highlight",
+  "readerHighlightRemovedNotice": "Highlight removed",
   "readerJumpBack": "Back to {page}",
   "@readerJumpBack": {
     "description": "Jump back to the previous reading page after following a link, search hit, bookmark or outline entry.",
@@ -921,18 +923,6 @@
   "smartStraightHighlighter": "Straighten highlighter",
   "smartStraightHighlighterSubtitle": "Snap horizontal & vertical highlight lines cleanly on lift",
   "strokeStyleAction": "Ink color & width",
-  "companionPeekTitle": "Companion Notes",
-  "companionPeekOpenFull": "Open board",
-  "companionPeekEmpty": "Jot a quick note or - [ ] task below — it automatically links back to this exact page.",
-  "companionPeekInputHint": "Note for p. {page}…",
-  "@companionPeekInputHint": {
-    "placeholders": {
-      "page": {
-        "type": "String"
-      }
-    }
-  },
-  "companionPeekSave": "Pin to companion board",
   "audioNotesTitle": "Audio Notes",
   "audioRecord": "Record",
   "audioStopSave": "Stop & save",

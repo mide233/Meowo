@@ -1109,11 +1109,13 @@ class MemoScreenState extends State<MemoScreen> {
               children: [
                 Expanded(
                   child: Container(
+                    constraints: const BoxConstraints(minHeight: 40),
+                    alignment: AlignmentDirectional.centerStart,
                     decoration: BoxDecoration(
                       color: floating
                           ? MeowoSurface.floatingTileColor(scheme)
                           : MeowoSurface.blockColor(scheme),
-                      borderRadius: BorderRadius.circular(18),
+                      borderRadius: BorderRadius.circular(20),
                     ),
                     padding: const EdgeInsets.symmetric(horizontal: 14),
                     child: TextField(
@@ -1130,7 +1132,7 @@ class MemoScreenState extends State<MemoScreen> {
                         hintMaxLines: 1,
                         hintStyle: MeowoType.bodyStyle(scheme.onSurfaceVariant),
                         contentPadding: EdgeInsets.symmetric(
-                          vertical: shortViewport ? 7 : 10,
+                          vertical: shortViewport ? 7 : 9,
                         ),
                       ),
                     ),
@@ -1151,7 +1153,9 @@ class MemoScreenState extends State<MemoScreen> {
                         onPressed: canSend ? _send : null,
                         style: FilledButton.styleFrom(
                           shape: const CircleBorder(),
+                          fixedSize: const Size(40, 40),
                           minimumSize: const Size(40, 40),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           padding: EdgeInsets.zero,
                         ),
                         child: memoController.sending

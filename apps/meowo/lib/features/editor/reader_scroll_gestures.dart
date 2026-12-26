@@ -481,6 +481,7 @@ extension _ReaderScrollGestures on ReaderScrollViewState {
         _pinchLastCenter = (pts[0] + pts[1]) / 2;
         _pinchLastDistance = math.max(1.0, (pts[0] - pts[1]).distance);
         if (!_scrollPinching) {
+          _cancelZoomAnimation(snap: false);
           _cancelActiveTextGesture();
           // Immediately terminate any Finger-1 DragScrollActivity or fling so
           // scrolling never fights the 2-finger pinch.

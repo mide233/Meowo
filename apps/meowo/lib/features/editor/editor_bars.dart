@@ -36,8 +36,6 @@ void handleEditorMenuAction(String value, EditorScreenActions actions) {
       actions.onCopyPageLink?.call();
     case 'clipRegion':
       actions.onClipRegionToStudyBoard?.call();
-    case 'companionPeek':
-      actions.onPeekCompanionNote?.call();
     case 'audioNotes':
       actions.onToggleAudioNotes?.call();
     case 'png':
@@ -168,7 +166,6 @@ class EditorScreenActions {
     required this.onExportMarkdown,
     this.onCopyPageLink,
     this.onClipRegionToStudyBoard,
-    this.onPeekCompanionNote,
     this.onToggleAudioNotes,
     required this.onOpenAttachments,
     required this.onPickColor,
@@ -212,7 +209,6 @@ class EditorScreenActions {
   final VoidCallback onExportMarkdown;
   final VoidCallback? onCopyPageLink;
   final VoidCallback? onClipRegionToStudyBoard;
-  final VoidCallback? onPeekCompanionNote;
   final VoidCallback? onToggleAudioNotes;
   final VoidCallback onOpenAttachments;
   final VoidCallback onPickColor;
@@ -523,16 +519,6 @@ class EditorTopBar extends StatelessWidget {
                           child: _EditorMenuRow(
                             icon: Icons.screenshot_outlined,
                             label: l10n.clipRegionToClipboard,
-                          ),
-                        ),
-                      if (actions.onPeekCompanionNote != null)
-                        PopupMenuItem(
-                          height: 40,
-                          key: const ValueKey('menu-companion-peek'),
-                          value: 'companionPeek',
-                          child: _EditorMenuRow(
-                            icon: Icons.sticky_note_2_outlined,
-                            label: l10n.companionPeekTitle,
                           ),
                         ),
                     ],

@@ -56,7 +56,7 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
     _saveDebounce?.cancel();
     _saveDebounce = Timer(
       const Duration(milliseconds: 500),
-      () => _flushTitleAndNote(fromDispose: false),
+      () => _flushTitleAndNote(fromDispose: false, restoreEmptyTitle: false),
     );
   }
 
@@ -125,14 +125,20 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
     widget.onOpenSourceRef?.call(ref);
   }
 
-  bool _flushTitleAndNote({required bool fromDispose}) {
+  bool _flushTitleAndNote({
+    required bool fromDispose,
+    bool restoreEmptyTitle = true,
+  }) {
     final item = _item;
     if (item == null || widget.controller.readOnly || _deleted) return true;
     final nextTitle = _title.text.trim();
     final nextNote = _note.text;
     final titleChanged = nextTitle.isNotEmpty && nextTitle != item.title;
     final noteChanged = nextNote != item.note;
-    if (!fromDispose && nextTitle.isEmpty && _title.text != item.title) {
+    if (!fromDispose &&
+        restoreEmptyTitle &&
+        nextTitle.isEmpty &&
+        _title.text != item.title) {
       _title.text = item.title;
     }
     if (!titleChanged && !noteChanged) return true;
@@ -177,14 +183,18 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
 
   Widget _sectionBox(BuildContext context, {required Widget child}) {
     final scheme = Theme.of(context).colorScheme;
-    return Container(
-      decoration: BoxDecoration(
-        color: widget.docked
-            ? MeowoSurface.cardColor(scheme)
-            : MeowoSurface.floatingTileColor(scheme),
+    return Material(
+      color: widget.docked
+          ? MeowoSurface.cardColor(scheme)
+          : MeowoSurface.floatingTileColor(scheme),
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(MeowoRadius.md),
-        border: MeowoSurface.hairlineBorder(context),
+        side: BorderSide(
+          color: MeowoSurface.dividerColor(scheme),
+          width: 0.8,
+        ),
       ),
+      clipBehavior: Clip.antiAlias,
       child: child,
     );
   }
