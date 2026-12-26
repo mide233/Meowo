@@ -5,11 +5,6 @@ extension _CanvasViewGestures on CanvasViewState {
     if (controller.requestDrawingAllowed()) return true;
     if (!controller.readOnly && mounted) {
       unawaited(HapticFeedback.lightImpact());
-      final layer = controller.activeLayer;
-      final msg = (layer == null || !layer.visible)
-          ? context.l10n.activeLayerHidden
-          : context.l10n.activeLayerLocked;
-      _showFeedbackBadge(msg);
     }
     return false;
   }

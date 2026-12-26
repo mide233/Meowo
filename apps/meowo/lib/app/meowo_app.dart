@@ -229,11 +229,7 @@ class _MeowoShellState extends State<MeowoShell>
     final nextMode = tab.readerMode;
     if (nextMode == _lastObservedReaderMode) return;
     _lastObservedReaderMode = nextMode;
-    // Only narrow (< 760dp) layouts hide the outer tab bar in reader mode;
-    // tablets (>= 760dp) never need to rebuild the entire shell on editor ticks.
-    if (MediaQuery.sizeOf(context).width < 760) {
-      setState(() {});
-    }
+    setState(() {});
   }
 
   @override
@@ -701,8 +697,18 @@ class _MeowoShellState extends State<MeowoShell>
             }
           }
 
+          final overlayTabsInReader =
+              !splitActive &&
+              currentTab != null &&
+              currentTab.readerMode &&
+              workspace.tabs.isNotEmpty &&
+              !hideOuterTabsInNarrowReader;
           final showOuterTabsBar =
-              workspace.tabs.isNotEmpty && !hideOuterTabsInNarrowReader;
+              workspace.tabs.isNotEmpty &&
+              !hideOuterTabsInNarrowReader &&
+              !overlayTabsInReader;
+          final isWideHome =
+              viewportWidth >= 760 && viewportWidth > viewportHeight;
           final shellViewKey = currentTab == null
               ? 'shell-library'
               : 'shell-workspace';
@@ -999,6 +1005,9 @@ class _MeowoShellState extends State<MeowoShell>
                   controller: displayTab,
                   workspace: workspace,
                   hideTitleInTopBar: showOuterTabsBar,
+                  leadingTabsSlot: overlayTabsInReader
+                      ? buildTabsBar(inline: true)
+                      : null,
                 ),
               );
             }
@@ -1132,10 +1141,19 @@ class _MeowoShellState extends State<MeowoShell>
                 children: [
                   MeowoReveal(
                     visible: showOuterTabsBar,
+                    enterDuration: overlayTabsInReader
+                        ? Duration.zero
+                        : MeowoMotion.enterFast,
+                    exitDuration: overlayTabsInReader
+                        ? Duration.zero
+                        : MeowoMotion.exitFast,
                     slideOffset: const Offset(0, -0.35),
                     alignment: Alignment.topCenter,
                     child: showOuterTabsBar
-                        ? buildTabsBar(inline: false)
+                        ? buildTabsBar(
+                            inline: false,
+                            showLibraryTab: currentTab != null || !isWideHome,
+                          )
                         : const SizedBox.shrink(),
                   ),
                   Expanded(
