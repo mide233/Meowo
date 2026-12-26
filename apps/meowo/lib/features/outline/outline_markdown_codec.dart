@@ -3,19 +3,21 @@ import 'dart:math' as math;
 import '../../core/outline_models.dart';
 import 'outline_block_model.dart';
 
-final RegExp _kHeadingRe = RegExp(r'^(#{1,4})\s+(.*)$');
+final RegExp _kHeadingRe = RegExp(r'^ {0,3}(#{1,6})(?:[ \t]+(.*))?$');
+final RegExp _kSetextLineRe = RegExp(r'^ {0,3}(=+|-+)[ \t]*$');
 final RegExp _kFenceOpenRe = RegExp(r'^ {0,3}(`{3,}|~{3,})[ \t]*(.*)$');
 final RegExp _kDividerRe = RegExp(r'^\s*(?:---+|\*\*\*+|___+)\s*$');
 final RegExp _kTodoRe = RegExp(r'^([ \t]*)[-*+]\s+\[([ xX])\]\s?(.*)$');
 final RegExp _kBulletRe = RegExp(r'^([ \t]*)[-*+]\s+(.*)$');
-final RegExp _kOrderedRe = RegExp(r'^([ \t]*)\d+[.)]\s+(.*)$');
+final RegExp _kOrderedRe = RegExp(r'^([ \t]*)(\d{1,9})([.)])\s+(.*)$');
+final RegExp _kAlphaOrderedRe = RegExp(r'^([ \t]*)([a-zA-Z])\.\s+(.*)$');
 final RegExp _kCalloutOpenRe = RegExp(
   r'^:::\s*(info|tip|success|warning|warn|danger|error)\s*$',
   caseSensitive: false,
 );
 final RegExp _kEmbedOpenRe = RegExp(r'^:::\s*embed\s+(.+)$', caseSensitive: false);
 final RegExp _kImageRe = RegExp(
-  r'^!\[((?:\\.|[^\]])*)\]\((\S+?)(?:\s+"([^"]*)")?\)\s*$',
+  r'^!\[((?:\\.|[^\]])*)\]\((\S+?)(?:\s+"([^"]*)"|\s+=(\d*)x(\d*))?\)\s*$',
 );
 final RegExp _kAttachmentRe = RegExp(
   r'^\[attachment:((?:\\.|[^|\]])*)\|(\d+)\|([^\]]*)\]\(([^)]+)\)\s*$',
@@ -40,21 +42,43 @@ int _indentLevel(String ws) {
   return (spaces ~/ 2).clamp(0, 5);
 }
 
+String _stripAtxClosingHashes(String raw) {
+  final trimmed = raw.trimRight();
+  final m = RegExp(r'(?:^|[ \t])#+$').firstMatch(trimmed);
+  if (m == null) return trimmed;
+  return trimmed.substring(0, m.start).trimRight();
+}
+
 List<String> _splitTableRow(String line) {
   var s = line.trim();
   if (s.startsWith('|')) s = s.substring(1);
   if (s.endsWith('|') && !s.endsWith(r'\|')) s = s.substring(0, s.length - 1);
   final cells = <String>[];
   final buf = StringBuffer();
+  var inCode = 0;
   for (var i = 0; i < s.length; i++) {
-    if (s[i] == r'\' && i + 1 < s.length && s[i + 1] == '|') {
+    final ch = s[i];
+    if (ch == r'\' && i + 1 < s.length && s[i + 1] == '|') {
       buf.write('|');
       i++;
-    } else if (s[i] == '|') {
+    } else if (ch == '`') {
+      var btEnd = i;
+      while (btEnd < s.length && s[btEnd] == '`') {
+        btEnd++;
+      }
+      final btLen = btEnd - i;
+      if (inCode == 0) {
+        inCode = btLen;
+      } else if (inCode == btLen) {
+        inCode = 0;
+      }
+      buf.write(s.substring(i, btEnd));
+      i = btEnd - 1;
+    } else if (inCode == 0 && ch == '|') {
       cells.add(buf.toString().trim());
       buf.clear();
     } else {
-      buf.write(s[i]);
+      buf.write(ch);
     }
   }
   cells.add(buf.toString().trim());
@@ -204,39 +228,43 @@ List<OutlineBlock> parseOutlineMarkdown(String markdown) {
       continue;
     }
 
-    // 2. Display math block ($$ ... $$)
+    // 2. Display math block ($$ ... $$, matching Outline rules/math.ts)
     if (trimmed.startsWith(r'$$')) {
-      if (trimmed.length >= 4 && trimmed.endsWith(r'$$')) {
+      final afterOpen = trimmed.substring(2).trim();
+      final isSingleLine =
+          afterOpen.isNotEmpty && afterOpen.endsWith(r'$$') && afterOpen.length >= 2;
+      final isMultiLineOpen = afterOpen.isEmpty;
+      if (isSingleLine) {
         blocks.add(
           OutlineBlock(
             kind: OutlineBlockKind.math,
-            text: trimmed.substring(2, trimmed.length - 2).trim(),
+            text: afterOpen.substring(0, afterOpen.length - 2).trim(),
           ),
         );
         i++;
         continue;
       }
-      final body = <String>[];
-      final afterOpen = trimmed.substring(2).trim();
-      if (afterOpen.isNotEmpty) body.add(afterOpen);
-      i++;
-      while (i < lines.length) {
-        final lt = lines[i].trim();
-        if (lt == r'$$') {
-          i++;
-          break;
-        }
-        if (lt.endsWith(r'$$')) {
-          final beforeClose = lt.substring(0, lt.length - 2).trim();
-          if (beforeClose.isNotEmpty) body.add(beforeClose);
-          i++;
-          break;
-        }
-        body.add(lines[i]);
+      if (isMultiLineOpen) {
+        final body = <String>[];
         i++;
+        while (i < lines.length) {
+          final lt = lines[i].trim();
+          if (lt == r'$$') {
+            i++;
+            break;
+          }
+          if (lt.endsWith(r'$$')) {
+            final beforeClose = lt.substring(0, lt.length - 2).trimRight();
+            if (beforeClose.isNotEmpty) body.add(beforeClose);
+            i++;
+            break;
+          }
+          body.add(lines[i]);
+          i++;
+        }
+        blocks.add(OutlineBlock(kind: OutlineBlockKind.math, text: body.join('\n')));
+        continue;
       }
-      blocks.add(OutlineBlock(kind: OutlineBlockKind.math, text: body.join('\n')));
-      continue;
     }
 
     // 3. Inline Table of Contents
@@ -341,7 +369,13 @@ List<OutlineBlock> parseOutlineMarkdown(String markdown) {
 
     // 7. Divider
     if (_kDividerRe.hasMatch(line)) {
-      blocks.add(OutlineBlock(kind: OutlineBlockKind.divider));
+      final raw = line.trim();
+      blocks.add(
+        OutlineBlock(
+          kind: OutlineBlockKind.divider,
+          dividerMarker: raw.isEmpty ? '---' : raw,
+        ),
+      );
       i++;
       continue;
     }
@@ -377,12 +411,14 @@ List<OutlineBlock> parseOutlineMarkdown(String markdown) {
       continue;
     }
 
-    // 9. Image block
+    // 9. Image block (Meowo "w=...;align=..." and Outline "=WxH")
     final imgMatch = _kImageRe.firstMatch(trimmed);
     if (imgMatch != null) {
       final caption = _unescapeBracketText(imgMatch.group(1) ?? '');
       final url = imgMatch.group(2) ?? '';
       final opts = imgMatch.group(3) ?? '';
+      final pxW = int.tryParse(imgMatch.group(4) ?? '');
+      final pxH = int.tryParse(imgMatch.group(5) ?? '');
       var width = ImageWidthPreset.medium;
       var align = 'center';
       for (final part in opts.split(';')) {
@@ -402,6 +438,8 @@ List<OutlineBlock> parseOutlineMarkdown(String markdown) {
           url: url,
           imageWidth: width,
           imageAlign: align,
+          imagePxWidth: pxW,
+          imagePxHeight: pxH,
         ),
       );
       i++;
@@ -424,7 +462,7 @@ List<OutlineBlock> parseOutlineMarkdown(String markdown) {
       continue;
     }
 
-    // 11. Heading (H1..H4)
+    // 11. Heading (H1..H6, including optional closing hashes)
     final headingMatch = _kHeadingRe.firstMatch(line);
     if (headingMatch != null) {
       final level = headingMatch.group(1)!.length;
@@ -432,9 +470,16 @@ List<OutlineBlock> parseOutlineMarkdown(String markdown) {
         1 => OutlineBlockKind.heading1,
         2 => OutlineBlockKind.heading2,
         3 => OutlineBlockKind.heading3,
-        _ => OutlineBlockKind.heading4,
+        4 => OutlineBlockKind.heading4,
+        5 => OutlineBlockKind.heading5,
+        _ => OutlineBlockKind.heading6,
       };
-      blocks.add(OutlineBlock(kind: kind, text: headingMatch.group(2) ?? ''));
+      blocks.add(
+        OutlineBlock(
+          kind: kind,
+          text: _stripAtxClosingHashes(headingMatch.group(2) ?? ''),
+        ),
+      );
       i++;
       continue;
     }
@@ -468,39 +513,87 @@ List<OutlineBlock> parseOutlineMarkdown(String markdown) {
       continue;
     }
 
-    // 14. Ordered list item
+    // 14. Ordered list item (preserves custom start number and delimiter)
     final ordMatch = _kOrderedRe.firstMatch(line);
     if (ordMatch != null) {
+      final start = int.tryParse(ordMatch.group(2) ?? '1') ?? 1;
+      final delim = ordMatch.group(3) ?? '.';
       blocks.add(
         OutlineBlock(
           kind: OutlineBlockKind.orderedList,
           indent: _indentLevel(ordMatch.group(1) ?? ''),
-          text: ordMatch.group(2) ?? '',
+          listStart: start < 1 ? 1 : start,
+          listMarker: delim == ')' ? ')' : '',
+          text: ordMatch.group(4) ?? '',
         ),
       );
       i++;
       continue;
     }
 
-    // 15. Blockquote (collapse contiguous `>` lines into one block)
+    // 14b. Alpha ordered list item (`a. Item`, `A. Item`)
+    final alphaMatch = _kAlphaOrderedRe.firstMatch(line);
+    if (alphaMatch != null) {
+      final letter = alphaMatch.group(2)!;
+      final isUpper = letter.codeUnitAt(0) >= 65 && letter.codeUnitAt(0) <= 90;
+      final startOrd = letter.toLowerCase().codeUnitAt(0) - 96;
+      blocks.add(
+        OutlineBlock(
+          kind: OutlineBlockKind.orderedList,
+          indent: _indentLevel(alphaMatch.group(1) ?? ''),
+          listStart: startOrd.clamp(1, 26),
+          listMarker: isUpper ? 'A' : 'a',
+          text: alphaMatch.group(3) ?? '',
+        ),
+      );
+      i++;
+      continue;
+    }
+
+    // 15. Blockquote (collapse contiguous `>` lines, tracking nesting depth)
     if (trimmed.startsWith('>')) {
       final quoteLines = <String>[];
+      var maxDepth = 1;
       while (i < lines.length && lines[i].trim().startsWith('>')) {
-        var ql = lines[i].trim().substring(1);
-        if (ql.startsWith(' ')) ql = ql.substring(1);
-        quoteLines.add(ql);
+        var ql = lines[i].trim();
+        var depth = 0;
+        while (ql.startsWith('>')) {
+          depth++;
+          ql = ql.substring(1);
+          if (ql.startsWith(' ')) ql = ql.substring(1);
+        }
+        if (depth > maxDepth) maxDepth = depth;
+        if (depth > 1) {
+          quoteLines.add('${'> ' * (depth - 1)}$ql');
+        } else {
+          quoteLines.add(ql);
+        }
         i++;
       }
       blocks.add(
         OutlineBlock(
           kind: OutlineBlockKind.blockquote,
+          quoteDepth: maxDepth,
           text: quoteLines.join('\n'),
         ),
       );
       continue;
     }
 
-    // 16. Paragraph (keep consecutive plain text lines in one paragraph block)
+    // 16. Setext heading (`Heading\n===` or `Heading\n---`) or Paragraph
+    if (i + 1 < lines.length && _kSetextLineRe.hasMatch(lines[i + 1])) {
+      final level = lines[i + 1].trim().startsWith('=') ? 1 : 2;
+      blocks.add(
+        OutlineBlock(
+          kind: level == 1
+              ? OutlineBlockKind.heading1
+              : OutlineBlockKind.heading2,
+          text: line.trim(),
+        ),
+      );
+      i += 2;
+      continue;
+    }
     final para = <String>[line];
     i++;
     while (i < lines.length) {
@@ -513,13 +606,16 @@ List<OutlineBlock> parseOutlineMarkdown(String markdown) {
           _kTodoRe.hasMatch(next) ||
           _kBulletRe.hasMatch(next) ||
           _kOrderedRe.hasMatch(next) ||
+          _kAlphaOrderedRe.hasMatch(next) ||
           _kCalloutOpenRe.hasMatch(nt) ||
           _kEmbedOpenRe.hasMatch(nt) ||
           _kDetailsOpenRe.hasMatch(nt) ||
           _kImageRe.hasMatch(nt) ||
           _kAttachmentRe.hasMatch(nt) ||
           nt.startsWith('>') ||
-          nt.startsWith(r'$$') ||
+          (nt.startsWith(r'$$') &&
+              (nt.substring(2).trim().isEmpty ||
+                  (nt.length >= 4 && nt.endsWith(r'$$')))) ||
           nt.startsWith('+++') ||
           nt.toUpperCase() == '[TOC]') {
         break;
@@ -529,19 +625,40 @@ List<OutlineBlock> parseOutlineMarkdown(String markdown) {
           _isTableSeparatorLine(lines[i + 1])) {
         break;
       }
+      if (_kSetextLineRe.hasMatch(next)) {
+        final level = next.trim().startsWith('=') ? 1 : 2;
+        blocks.add(
+          OutlineBlock(
+            kind: level == 1
+                ? OutlineBlockKind.heading1
+                : OutlineBlockKind.heading2,
+            text: para.map((p) => p.trimLeft()).join('\n').trimRight(),
+          ),
+        );
+        para.clear();
+        i++;
+        break;
+      }
       para.add(next);
       i++;
     }
-    blocks.add(
-      OutlineBlock(kind: OutlineBlockKind.paragraph, text: para.join('\n')),
-    );
+    if (para.isNotEmpty) {
+      blocks.add(
+        OutlineBlock(kind: OutlineBlockKind.paragraph, text: para.join('\n')),
+      );
+    }
   }
 
   return blocks.isEmpty ? [OutlineBlock(kind: OutlineBlockKind.paragraph)] : blocks;
 }
 
 /// Serializes [blocks] into clean, human-readable Outline-flavored Markdown.
-String serializeOutlineBlocks(List<OutlineBlock> blocks) {
+/// When [commonMark] is `true`, line breaks inside paragraphs serialize as
+/// two trailing spaces (`  \n`) for portable CommonMark copy/export.
+String serializeOutlineBlocks(
+  List<OutlineBlock> blocks, {
+  bool commonMark = false,
+}) {
   if (blocks.isEmpty) return '';
   final out = StringBuffer();
   final orderedNumbers = computeOrderedListNumbers(blocks);
@@ -560,7 +677,13 @@ String serializeOutlineBlocks(List<OutlineBlock> blocks) {
 
     switch (b.kind) {
       case OutlineBlockKind.paragraph:
-        out.write(b.text);
+        if (commonMark && b.text.contains('\n')) {
+          out.write(
+            b.text.split('\n').map((l) => l.trimRight()).join('  \n'),
+          );
+        } else {
+          out.write(b.text);
+        }
       case OutlineBlockKind.heading1:
         out.write('# ${b.text}');
       case OutlineBlockKind.heading2:
@@ -569,11 +692,15 @@ String serializeOutlineBlocks(List<OutlineBlock> blocks) {
         out.write('### ${b.text}');
       case OutlineBlockKind.heading4:
         out.write('#### ${b.text}');
+      case OutlineBlockKind.heading5:
+        out.write('##### ${b.text}');
+      case OutlineBlockKind.heading6:
+        out.write('###### ${b.text}');
       case OutlineBlockKind.bulletList:
         out.write('${'  ' * b.indent}- ${b.text}');
       case OutlineBlockKind.orderedList:
-        final n = orderedNumbers[i] > 0 ? orderedNumbers[i] : 1;
-        out.write('${'  ' * b.indent}$n. ${b.text}');
+        final marker = formatOrderedListMarker(b, orderedNumbers[i]);
+        out.write('${'  ' * b.indent}$marker ${b.text}');
       case OutlineBlockKind.todoList:
         out.write('${'  ' * b.indent}- [${b.checked ? 'x' : ' '}] ${b.text}');
       case OutlineBlockKind.blockquote:
@@ -604,7 +731,7 @@ String serializeOutlineBlocks(List<OutlineBlock> blocks) {
         final cols = rows.fold<int>(1, (m, r) => math.max(m, r.length));
         String fmtCell(String c) => c
             .replaceAll('|', r'\|')
-            .replaceAll(RegExp(r'\r\n|\r|\n'), ' ');
+            .replaceAll(RegExp(r'\r\n|\r|\n'), commonMark ? '<br>' : ' ');
         out.write('| ');
         out.write(
           List.generate(cols, (c) => fmtCell(c < rows[0].length ? rows[0][c] : '')).join(' | '),
@@ -627,12 +754,20 @@ String serializeOutlineBlocks(List<OutlineBlock> blocks) {
           out.write(' |');
         }
       case OutlineBlockKind.divider:
-        out.write('---');
+        final marker =
+            _kDividerRe.hasMatch(b.dividerMarker) ? b.dividerMarker.trim() : '---';
+        out.write(marker);
       case OutlineBlockKind.math:
         out.write('\$\$\n${b.text}\n\$\$');
       case OutlineBlockKind.image:
-        final opts = 'w=${b.imageWidth.name};align=${b.imageAlign}';
-        out.write('![${_escapeBracketText(b.text)}](${b.url} "$opts")');
+        if (b.imagePxWidth != null || b.imagePxHeight != null) {
+          final w = b.imagePxWidth?.toString() ?? '';
+          final h = b.imagePxHeight?.toString() ?? '';
+          out.write('![${_escapeBracketText(b.text)}](${b.url} =${w}x$h)');
+        } else {
+          final opts = 'w=${b.imageWidth.name};align=${b.imageAlign}';
+          out.write('![${_escapeBracketText(b.text)}](${b.url} "$opts")');
+        }
       case OutlineBlockKind.attachment:
         final safeName = _escapeBracketText(b.metaName);
         out.write('[attachment:$safeName|${b.metaSize}|${b.metaMime}](${b.url})');

@@ -1,0 +1,4562 @@
+[
+  {
+    "src": "katex-spec.ts",
+    "expr": "",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "    x    y    ",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParseLike"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "    x   ^ y    ",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParseLike"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\mathinner{\\langle{\\psi}\\rangle}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\frac 1 {\\mathinner{\\langle{\\psi}\\rangle}}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\KaTeX",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x_3",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x^2_3",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x_2^3",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "^3",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "^3+",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "_2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "^3_2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "_2^3",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x^x^x",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x_x_x",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x_x^x_x",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x_x^x^x",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x^x_x_x",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x^x_x^x",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x^{2+3}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x_{3-2}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x^{2+3}_3",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x^2_{3-2}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x^{2+3}_{3-2}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x_{3-2}^{2+3}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x_3^{2+3}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x_{3-2}^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x^{x^x}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x^{x_x}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x_{x^x}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x_{x_x}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\hskip1em\\relax^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "3\\nolimits_2^2",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\sqrt\\limits_2^2",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "45 +\\nolimits 45",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\int\\limits_2^2 3",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\sum\\nolimits_3^4 4",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\int_2^2\\limits",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\int^2\\nolimits_2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\int_2\\limits^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\int_2\\nolimits^2\\limits 3",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\int\\nolimits\\limits_2^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\int\\limits\\limits\\limits_2^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "{xy}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begingroup xy \\endgroup",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begingroup xy",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begingroup xy }",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\Large x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "abc {abc \\Large xyz} abc",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\div",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\blue x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\frac 1 2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\blue",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\frac",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\frac 1",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\redx",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\frac12",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\;x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\frac{x}{y}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\dfrac{x}{y}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\tfrac{x}{y}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\cfrac{x}{y}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\genfrac ( ] {0.06em}{0}{a}{b+c}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\genfrac ( ] {0.8pt}{}{a}{b+c}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\genfrac {} {} {0.8pt}{}{a}{b+c}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\genfrac [ {} {0.8pt}{}{a}{b+c}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "a \\over b",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "a \\atop b",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "a \\choose b",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "a \\brace b",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "a \\brack b",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{graph: $y = mx + b$}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{graph: \\(y = mx + b\\)}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{hello $x + \\text{world $y$} + z$}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{hello \\(x + \\text{world $y$} + z\\)}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{hello $x + \\text{world \\(y\\)} + z$}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{hello \\(x + \\text{world \\(y\\)} + z\\)}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\(",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{$\\(x\\)$}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "$x$",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{\\($x$\\)}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\)",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{\\)}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "$",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{$}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{$x\\)}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{\\(x$}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "a b\\, \\; \\! \\: \\> ~ \\thinspace \\medspace \\quad \\ ",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\enspace \\thickspace \\qquad \\space \\nobreakspace",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{a \\vdots b ⋮ d}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\lang\\N\\darr\\R\\dArr\\Z\\Darr\\alef\\rang",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\alefsym\\uarr\\Alpha\\uArr\\Beta\\Uarr\\Chi",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\clubs\\diamonds\\hearts\\spades\\cnums\\Complex",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\Dagger\\empty\\harr\\Epsilon\\hArr\\Eta\\Harr\\exist",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\image\\larr\\infin\\lArr\\Iota\\Larr\\isin\\Kappa",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\Mu\\lrarr\\natnums\\lrArr\\Nu\\Lrarr\\Omicron",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\real\\rarr\\plusmn\\rArr\\reals\\Rarr\\Reals\\Rho",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{\\sect}\\sdot\\sub\\sube\\supe",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\Tau\\thetasym\\weierp\\Zeta",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\rlap{\\,/}{=}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\mathrlap{\\,/}{=}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "{=}\\llap{/\\,}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "{=}\\mathllap{/\\,}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\sum_{\\clap{ABCDEFG}}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\sum_{\\mathclap{ABCDEFG}}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\mathrlap{\\frac{a}{b}}{=}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "{=}\\mathllap{\\frac{a}{b}}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\sum_{\\mathclap{\\frac{a}{b}}}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\rlap{\\frac{a}{b}}{=}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "{=}\\llap{\\frac{a}{b}}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\sum_{\\clap{\\frac{a}{b}}}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{matrix}a&b\\\\c&d\\end{matrix}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{array}{cc}a&b\\\\c&d\\end{array}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{aligned}\\end{aligned}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{matrix}\\end{matrix}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{matrix}\\hline a&b\\\\ \\hline c&d\\end{matrix}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{matrix}\\hline a&b\\cr \\hline c&d\\end{matrix}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{matrix}\\hdashline a&b\\\\ \\hdashline c&d\\end{matrix}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\hline",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{matrix}a&b\\\\c&d\\end{pmatrix}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{matrix}a&b\\\\c&d\\right{pmatrix}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{matrix}a&b\\\\c&d",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "{\\begin{matrix}a&b\\\\c&d}\\end{matrix}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{matrix}0&1\\over2&3\\\\4&5&6\\end{matrix}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{matrix}a&b\\cr c&d\\end{matrix}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{matrix}a&b\\cr[c]&d\\end{matrix}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{matrix}a&b\\\\ [c]&d\\end{matrix}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "a\\\\ [b]",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{matrix*}[r] a & -1 \\\\ -1 & d \\end{matrix*}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{pmatrix*}[r] a & -1 \\\\ -1 & d \\end{pmatrix*}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{bmatrix*}[r] a & -1 \\\\ -1 & d \\end{bmatrix*}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{Bmatrix*}[r] a & -1 \\\\ -1 & d \\end{Bmatrix*}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{vmatrix*}[r] a & -1 \\\\ -1 & d \\end{vmatrix*}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{Vmatrix*}[r] a & -1 \\\\ -1 & d \\end{Vmatrix*}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{matrix*} a & -1 \\\\ -1 & d \\end{matrix*}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{matrix*}[] a & -1 \\\\ -1 & d \\end{matrix*}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\Large\\sqrt[3]{x}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\sqrt\\foo",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParseLike"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\sqrt[2]\\foo",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParseLike"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\frac 2 3",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x^",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x_",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x''''",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x_2''",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x''_2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\sqrt^23",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\frac^234",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\frac2^34",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\sqrt2^3",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\frac23^4",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\sqrt \\frac x y",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\sqrt \\text x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x^\\frac x y",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x_\\text x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\int_i^n",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\iint_i^n",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\iiint_i^n",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\int\\nolimits_i^n",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\iint\\nolimits_i^n",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\iiint\\nolimits_i^n",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\oint_i^n",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\oiint_i^n",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\oiiint_i^n",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\oint\\nolimits_i^n",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\oiint\\nolimits_i^n",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\oiiint\\nolimits_i^n",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\mathop{\\int}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\mathop \\int",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\displaystyle x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\textstyle x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\scriptstyle x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\scriptscriptstyle x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\mathrm x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\mathbb x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\mathit x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\mathnormal x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\mathrm {x + 1}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\mathbb {x + 1}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\mathit {x + 1}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\mathnormal {x + 1}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\mathcal{ABC123}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\mathfrak{abcABC123}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\mathbb \\mathrm R",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "e^\\mathbf{x}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\pmb{\\mu}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\pmb{=}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\pmb{+}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\pmb{\\frac{x^2}{x_1}}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\pmb{}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\raisebox{5pt}{text}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\raisebox{-5pt}{text}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\vcenter{\\frac a b}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": false,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\raisebox{5pt}{\\frac a b}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": false,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\raisebox{-5pt}{\\frac a b}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": false,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\hbox{\\frac a b}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": false,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\raisebox5pt{text}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\raisebox-5pt{text}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "a + \\vcenter{\\hbox{$\\frac{\\frac a b}c$}}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x%y",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x%y",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": false,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\vec{x}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\vec{x^2}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\vec{x}^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\vec x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\underbar{X}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\widehat{x}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\widecheck{x}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\overrightarrow{x}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\vec{x}_2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\vec{x}_2^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\widehat{AB}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\widecheck{AB}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\widehat{AB}^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\widehat{AB}_2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\widehat{AB}_2^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\overrightarrow{AB}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\overrightarrow{AB}^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\overrightarrow{AB}_2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\overrightarrow{AB}_2^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\underrightarrow{x}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\underrightarrow{x^2}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\underrightarrow{x}^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\underrightarrow x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\underrightarrow{x}_2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\underrightarrow{x}_2^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\xrightarrow{x}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\xrightarrow{x^2}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\xrightarrow{x}^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\xrightarrow x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\xrightarrow[under]{over}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\xrightarrow{x}_2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\xrightarrow{x}_2^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\overbrace{x}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\overbrace{x^2}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\overbrace{x}^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\overbrace x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\underbrace{x}_2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\underbrace{x}_2^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\overbracket{x}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\underbracket{x}_2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\boxed{x}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\boxed{x^2}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\boxed{x}^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\boxed x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\boxed{x}_2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\boxed{x}_2^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\fbox{\\frac a b}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\colorbox{red}{a b}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\colorbox{red}{x}^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\colorbox{red} x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\colorbox{red}{\\alpha}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\colorbox{red}{\\frac{a}{b}}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\colorbox{#197}{a b}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\colorbox{#1a9b7c}{a b}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\colorbox{red}{a b}^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\fcolorbox{blue}{yellow}{a b}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\fcolorbox{blue}{yellow}{x}^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\fcolorbox{blue}{yellow} x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\fcolorbox{blue}{yellow}{\\alpha}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\fcolorbox{blue}{yellow}{\\frac{a}{b}}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\fcolorbox{blue}{#197}{a b}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\fcolorbox{blue}{#1a9b7c}{a b}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\fcolorbox{blue}{yellow}{a b}^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\cancel{x}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\cancel{x^2}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\cancel{x}^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\cancel x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\cancel{x}_2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\cancel{x}_2^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\sout{x}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": false,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\sout{x}^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": false,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\sout{x}_2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": false,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\sout{x}_2^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": false,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{\\sout{abc}}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\sout{x}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "a_{\\angl{n}}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{a_{\\angl{n}}}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "a_{\\angl{n}i}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "a_{\\angl n}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "a_\\angln",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{\\phase{-78.2^\\circ}}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\phase{-78.2^\\circ}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\phantom{x}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\phantom{x^2}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\phantom{x}^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\phantom x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\hphantom{x}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\hphantom{x^2}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\hphantom{x}^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\hphantom x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\mathstrut",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\smash{x}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\smash{x^2}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\smash{x}^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\smash x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\smash[b]{x}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\smash[b]{x^2}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\smash[b]{x}^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\smash[b] x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\smash[]{x}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\smash[]{x^2}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\smash[]{x}^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\smash[] x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\smash{x}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": false,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\smash{x^2}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": false,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\smash{x}^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": false,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\smash x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": false,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\smash[b]{x}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": false,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\smash[b]{x^2}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": false,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\smash[b]{x}^2",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": false,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\smash[b] x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": false,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\frac[1]{2}{3}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\rule[0.2em]{1em}{1em}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\sqrt[3]{2}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\sqrt{2}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\rule{1em}{2em}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\rule[1]{2em}{3em}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\sqrt[",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{subarray}{cc}a \\\\ b\\end{subarray}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{subarray}{c}a & b \\\\ c & d\\end{subarray}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{subarray}{c}a \\\\ b\\end{subarray}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\sum_{\\substack{ 0<i<m \\\\ 0<j<n }}  P(i,j)",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\sum_{\\substack{ 0<i<\\varPi \\\\ 0<j<\\pi }}  P(i,j)",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\sum_{\\substack{}}  P(i,j)",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{smallmatrix} a & b \\\\ c & d \\end{smallmatrix}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "f(a,b)=\\begin{cases}a+1&\\text{if }b\\text{ is odd}\\\\a&\\text{if }b=0\\\\a-1&\\text{otherwise}\\end{cases}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{rcases} a &\\text{if } b \\\\ c &\\text{if } d \\end{rcases}⇒…",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{aligned}a&=b&c&=d\\\\e&=f\\end{aligned}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{aligned}[a]&[b]\\\\ [c]&[d]\\end{aligned}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{aligned}[a]&[b]\\\\[c]&[d]\\end{aligned}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{gather}a+b\\\\c+d\\end{gather}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": false,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{gather*}a+b\\\\c+d\\end{gather*}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": false,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{align}a&=b+c\\\\d+e&=f\\end{align}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": false,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{align*}a&=b+c\\\\d+e&=f\\end{align*}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": false,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{alignat}{2}10&x+ &3&y = 2\\\\3&x+&13&y = 4\\end{alignat}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": false,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{alignat*}{2}10&x+ &3&y = 2\\\\3&x+&13&y = 4\\end{alignat*}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": false,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{equation}a=b+c\\end{equation}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": false,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{split}a &=b+c\\\\&=e+f\\end{split}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": false,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{CD}A @>a>> B \\\\@VbVV @AAcA\\\\C @= D\\end{CD}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": false,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{gather}a+b\\\\c+d\\end{gather}",
+    "expectPass": true,
+    "displayMode": true,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{gather*}a+b\\\\c+d\\end{gather*}",
+    "expectPass": true,
+    "displayMode": true,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{align}a&=b+c\\\\d+e&=f\\end{align}",
+    "expectPass": true,
+    "displayMode": true,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{align*}a&=b+c\\\\d+e&=f\\end{align*}",
+    "expectPass": true,
+    "displayMode": true,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{alignat}{2}10&x+ &3&y = 2\\\\3&x+&13&y = 4\\end{alignat}",
+    "expectPass": true,
+    "displayMode": true,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{alignat*}{2}10&x+ &3&y = 2\\\\3&x+&13&y = 4\\end{alignat*}",
+    "expectPass": true,
+    "displayMode": true,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{equation}a=b+c\\end{equation}",
+    "expectPass": true,
+    "displayMode": true,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{equation}\\begin{split}a &=b+c\\\\&=e+f\\end{split}\\end{equation}",
+    "expectPass": true,
+    "displayMode": true,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{split}a &=b+c\\\\&=e+f\\end{split}",
+    "expectPass": true,
+    "displayMode": true,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{CD}A @<a<< B @>>b> C @>>> D\\\\@. @| @AcAA @VVdV \\\\@. E @= F @>>> G\\end{CD}",
+    "expectPass": true,
+    "displayMode": true,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{gather}\\end{gather}",
+    "expectPass": true,
+    "displayMode": true,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{gather*}\\end{gather*}",
+    "expectPass": true,
+    "displayMode": true,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{align}\\end{align}",
+    "expectPass": true,
+    "displayMode": true,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{align*}\\end{align*}",
+    "expectPass": true,
+    "displayMode": true,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{alignat}{2}\\end{alignat}",
+    "expectPass": true,
+    "displayMode": true,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{alignat*}{2}\\end{alignat*}",
+    "expectPass": true,
+    "displayMode": true,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{equation}\\end{equation}",
+    "expectPass": true,
+    "displayMode": true,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{split}\\end{split}",
+    "expectPass": true,
+    "displayMode": true,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{CD}\\end{CD}",
+    "expectPass": true,
+    "displayMode": true,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{equation}a=\\cr b+c\\end{equation}",
+    "expectPass": false,
+    "displayMode": true,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{equation}a &=b+c\\end{equation}",
+    "expectPass": false,
+    "displayMode": true,
+    "strict": true,
+    "method": "not.toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{equation}\\begin{split}a &=b &+c\\\\&=e &+f\\end{split}\\end{equation}",
+    "expectPass": false,
+    "displayMode": true,
+    "strict": true,
+    "method": "not.toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{array}{2}a & b & c\\\\d & e  f\\end{array}",
+    "expectPass": false,
+    "displayMode": true,
+    "strict": true,
+    "method": "not.toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\operatorname{x*Π∑\\Pi\\sum\\frac a b}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\operatorname*{x*Π∑\\Pi\\sum\\frac a b}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\operatorname*{x*Π∑\\Pi\\sum\\frac a b}_y x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\operatorname*{x*Π∑\\Pi\\sum\\frac a b}\\limits_y x",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\operatorname{sn}\\limits_{b>c}(b+c)",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\href{http://example.com/}{\\sin}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\url{http://example.com/}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\href{}{example here}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\url{}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\href%end",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParseLike"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\url%end",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParseLike"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\url end",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParseLike"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\href %end",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParseLike"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\url %end",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParseLike"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\href{http://example.com/{a}{bar}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\href{http://example.com/}a}{bar}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\url{http://example.com/{a}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\url{http://example.com/}a}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\error",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "2_\\error",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "3^{\\error}_\\error",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\int\\nolimits^\\error_\\error",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\frac{345}{\\error}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\frac\\error{\\error}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\sqrt\\error",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\sqrt{234\\error}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{\\error}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{\\pmatrix}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{\\error}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{\\error}x\\end{\\error}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{matrix}a\\end{\\pmatrix}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{alignedat}{\\error}a&b\\end{alignedat}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\@char{\\error}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "e^\\foo",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParseLike"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{\\foo}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParseLike"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{\\foo{ x}}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParseLike"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{\\foo }",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParseLike"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{\\\\ }",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParseLike"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{\\% y}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParseLike"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{\\' }",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{\\foo 1 2}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParseLike"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{\\foo {1} {2}}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParseLike"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\foo{e^{x_{12}+3}}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParseLike"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\expandafter\\foo\\def\\foo{x}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\noexpand\\foo y",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParseLike"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\expandafter\\foo\\noexpand\\foo",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParseLike"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\overset{f}{\\rightarrow} Y",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\underset{f}{\\rightarrow} Y",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "X \\iff Y",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "X \\implies Y",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "X \\impliedby Y",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\char",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\char'",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\char\"",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\char'a",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\char\"g",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\@char{\\text{2}}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{\\@char{6 5}}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\char\"110000",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\gvertneqq\\lvertneqq\\ngeqq\\ngeqslant\\nleqq",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\nleqslant\\nshortmid\\nshortparallel\\varsubsetneq",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\varsubsetneqq\\varsupsetneq\\varsupsetneqq",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\gdef\\foo#2{}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\gdef\\foo#a{}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\gdef\\foo#1#3{}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\gdef\\foo#1#2#3#4#5#6#7#8#9{}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\gdef\\foo#1#2#3#4#5#6#7#8#9#10{}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\gdef\\foo1",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\gdef{\\foo}{}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\gdef\\foo\\bar",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\gdef{\\foo\\bar}{}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\gdef{}{}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\gdef\\foo|{}\\foo",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\gdef\\foo#1|{#1}\\foo1",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\gdef\\foo#1|{#1}\\foo1}|",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\xdef\\bar{\\foo}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\gdef\\foo{1}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "2^\\def\\foo{1}2",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\global\\foo",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\global\\bar x",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\long\\foo",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\def\\foo{1}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\def\\foo{c^}\\foo",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\newcommand\\foo{x^2}\\foo+\\foo",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\newcommand\\bar{x^2}\\bar+\\bar",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\newcommand{\\bar}{x^2}\\bar+\\bar",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\newcommand\\lambda{x^2}\\lambda",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\newcommand\\textdollar{x^2}\\textdollar",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\newcommand{\\foo}{1}\\foo\\newcommand{\\foo}{2}\\foo",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\newcommand\\limits{}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\renewcommand\\foo{x^2}\\foo+\\foo",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\renewcommand{\\foo}{x^2}\\foo+\\foo",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\newcommand\\foo[x]{}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\newcommand\\foo[1.5]{}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\tag{hi}x+y",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\tag{1}\\tag{2}x+y",
+    "expectPass": false,
+    "displayMode": true,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{align}\\tag{1}x+y\\tag{2}\\end{align}",
+    "expectPass": false,
+    "displayMode": true,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{align}\\tag{1}x\\\\&+y\\tag{2}\\end{align}",
+    "expectPass": true,
+    "displayMode": true,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\begin{align}\\tag{1}\\nonumber x\\\\&+y\\notag\\end{align}",
+    "expectPass": true,
+    "displayMode": true,
+    "strict": true,
+    "method": "toParseLike"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\tag{hi}x+y",
+    "expectPass": true,
+    "displayMode": true,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "ÀÁÂÃÄÅÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜÝàáâãäåèéêëìíîïñòóôõöùúûüýÿ",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParseLike"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{ÀÁÂÃÄÅÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜÝàáâãäåèéêëìíîïñòóôõöùúûüýÿ}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParseLike"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{\\aa\\AA}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParseLike"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\aa",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\Aa",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "ấā́ắ\\text{ấā́ắ}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": false,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "íȷ́",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": false,
+    "method": "toParseLike"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "∉∤∦≁≆≠≨≩≮≯≰≱⊀⊁⊈⊉⊊⊋⊬⊭⊮⊯⋠⋡⋦⋧⋨⋩⋬⋭⪇⪈⪉⪊⪵⪶⪹⪺⫋⫌",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "∈∋∝∼∽≂≃≅≈≊≍≎≏≐≑≒≓≖≗≜≡≤≥≦≧≪≫≬≳≷≺≻≼≽≾≿∴∵∣≔≕⩴⋘⋙⟂⊨∌",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "⊶⊷",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "∏∐∑∫∬∭∮⋀⋁⋂⋃⨀⨁⨂⨄⨆",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "⊂⊃⊆⊇⊏⊐⊑⊒⊢⊣⊩⊪⊸⋈⋍⋐⋑⋔⋛⋞⋟⌢⌣⩾⪆⪌⪕⪖⪯⪰⪷⪸⫅⫆≘≙≚≛≝≞≟≲⩽⪅≶⋚⪋",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "←↑→↓↔↕↖↗↘↙↚↛↞↠↢↣↦↩↪↫↬↭↮↰↱↶↷↼↽↾↾↿⇀⇁⇂⇃⇄⇆⇇⇈⇉",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "⇊⇋⇌⇍⇎⇏⇐⇑⇒⇓⇔⇕⇚⇛⇝⟵⟶⟷⟸⟹⟺⟼",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "┌x┐ └x┘",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\gdef\\foo{1}\\foo",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\gdef\\foo{1}\\foo",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\gdef\\foo{\\foo}\\foo",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\edef0{x}\\edef0{00}\\edef0{00}\\edef0{00}\\edef0{00}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "hello \\newline[w]orld",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "hello \\cr world",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{\\i\\j}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "A\\;B\\,C\\nobreakspace \\text{A\\;B\\,C\\nobreakspace}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\\\minuso",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "é",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": false,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "試",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": false,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "é",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "試",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "é",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "試",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{é試}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": false,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{é試}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "x\\\\y",
+    "expectPass": true,
+    "displayMode": true,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\origof",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\origof",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": false,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\origof",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "۹۹^{۱۱}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\message{Hello, world}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\errmessage{Hello, world}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\kern2\\relax em",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\reflectbox{abc}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\reflectbox{$x^2$}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\reflectbox{x^2}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\mathreflectbox{x^2}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{\\reflectbox{abc}}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toBuild"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\textcolor{#ff00008g}{x}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\textcolor{#ff00008}{x}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\textcolor{#ff000080f}{x}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\bigl{x}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "not.toParse"
+  },
+  {
+    "src": "katex-spec.ts",
+    "expr": "\\text{a\\rule{1em}{2em}b}",
+    "expectPass": true,
+    "displayMode": false,
+    "strict": true,
+    "method": "toParse"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "1\\over 2\\over 3",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "1\\over 2\\choose 3",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "{1^}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "1_",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "1^\\sqrt{2}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\alpha\\limits\\omega",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\limits\\omega",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "1^2^3",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "1^{2+3}_4^5",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "1'_2^3",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "1^2'",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "1^2_3'",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "1'_2'",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "1_2_3",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "1_{2+3}^4_5",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\begin{foo}bar\\end{foo}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\begin{pmatrix}1&2\\\\3&4\\end{bmatrix}+5",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\begin{ma trix}x\\end{ma trix}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\begin{\\text{a}}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\begin{ma~trix}x\\end{ma~trix}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\begin{alignedat}{\\text{2}}a&b\\end{alignedat}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\begin{alignedat}{2.5}a&b\\end{alignedat}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\begin{alignedat}{0}a&b\\end{alignedat}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\text{\\sqrt2 is irrational}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "$",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\'echec",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "2\\sqrt",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "1^{2\\sqrt}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\sqrt\\over2",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\xyz",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\verb|hello",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "{1+2}}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "x\\end{matrix}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "1&2",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\left(1+2)",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "{\\left(1+2}\\right)",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\textcolor#ffffff{text}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\rule{1em}[2em]",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\textcolor{#ffffff{text}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\rule[1em{2em}{3em}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\rule[1em",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\textcolor{#123456",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\sqrt{2",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\sqrt[3",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\sqrt[3{2}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\begin{matrix}1",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "{\\begin{matrix}1}\\end{matrix}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\begin{array}{cba}\\end{array}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\bigl 1 + 2 \\bigr",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\bigl(1+2\\bigr=3",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\bigl{((}1+2\\bigr)3",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\begin x\\end y",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\textcolor{1a2}{foo}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\rule{0}{2em}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\rule{1au}{2em}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  },
+  {
+    "src": "errors-spec.ts",
+    "expr": "\\rule{em}{2em}",
+    "expectPass": false,
+    "displayMode": false,
+    "strict": true,
+    "method": "toFailWithParseError"
+  }
+]

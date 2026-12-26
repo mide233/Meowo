@@ -6,7 +6,9 @@ import 'package:meowo/app/workspace_controller.dart';
 import 'package:meowo/core/models.dart';
 import 'package:meowo/data/repository.dart';
 import 'package:meowo/features/editor/editor_controller.dart';
+import 'package:meowo/features/editor/math_box_painter.dart';
 import 'package:meowo/features/outline/outline_block_model.dart';
+import 'package:meowo/features/outline/outline_block_widgets.dart';
 import 'package:meowo/features/outline/outline_code_syntax.dart';
 import 'package:meowo/features/outline/outline_controller.dart';
 import 'package:meowo/features/outline/outline_inline_editor.dart';
@@ -1634,6 +1636,291 @@ final greeting = 'hello';
         await ctrl.trashPage(parent.id);
         expect(ctrl.activePage?.id, isNot(child.id));
         ctrl.dispose();
+      },
+    );
+
+    test(
+      'divider *** preserves syntax, supports editing, re-committing, and backspace delete',
+      () async {
+        final created = repo.createDocument(
+          title: 'Divider Edit',
+          kind: DocumentKind.outline,
+        );
+        final ctrl = OutlineController(
+          repository: repo,
+          meta: created.document,
+          readOnly: false,
+        );
+        await ctrl.initialize();
+
+        // *** input rule creates a divider and preserves '***' marker.
+        ctrl.updateBlockText(0, '***', cursorOffset: 3);
+        expect(ctrl.blocks, hasLength(2));
+        expect(ctrl.blocks[0].kind, OutlineBlockKind.divider);
+        expect(ctrl.blocks[0].dividerMarker, '***');
+        expect(serializeOutlineBlocks([ctrl.blocks[0]]), '***');
+        expect(
+          serializeOutlineBlocks([OutlineBlock(kind: OutlineBlockKind.divider)]),
+          '---',
+        );
+
+        // Round-trip parse preserves '***' and '___'.
+        final reparsed = parseOutlineMarkdown('***\n\n___\n\n---');
+        expect(
+          reparsed.map((b) => b.dividerMarker).toList(),
+          ['***', '___', '---'],
+        );
+
+        // editDividerBlock converts '***' divider back to a focused paragraph.
+        ctrl.editDividerBlock(0);
+        expect(ctrl.blocks[0].kind, OutlineBlockKind.paragraph);
+        expect(ctrl.blocks[0].text, '***');
+        expect(ctrl.focusedBlockId, ctrl.blocks[0].id);
+        expect(ctrl.consumePendingFocusOffset(), 3);
+
+        // Editing '***' into text does not re-trigger divider rule.
+        ctrl.updateBlockText(0, '***bold italic***', cursorOffset: 17);
+        expect(ctrl.blocks[0].kind, OutlineBlockKind.paragraph);
+        expect(ctrl.blocks[0].text, '***bold italic***');
+
+        // Reverting text to '***' while focused stays editable until blur or Enter.
+        ctrl.updateBlockText(0, '***', cursorOffset: 3, applyInputRules: false);
+        expect(ctrl.blocks[0].kind, OutlineBlockKind.paragraph);
+        ctrl.focusBlock(null);
+        ctrl.commitDividerIfSyntax(0);
+        expect(ctrl.blocks[0].kind, OutlineBlockKind.divider);
+        expect(ctrl.blocks[0].dividerMarker, '***');
+
+        // Edit again and press Enter (splitBlockAtWithText) -> commits divider & focuses paragraph below.
+        ctrl.editDividerBlock(0);
+        ctrl.splitBlockAtWithText(0, '***', 3);
+        expect(ctrl.blocks[0].kind, OutlineBlockKind.divider);
+        expect(ctrl.blocks[0].dividerMarker, '***');
+        expect(ctrl.focusedBlockId, ctrl.blocks[1].id);
+
+        // Backspace from empty paragraph below deletes the divider and keeps paragraph focused.
+        ctrl.mergeWithPreviousBlock(1);
+        expect(ctrl.blocks, hasLength(2));
+        expect(ctrl.blocks[0].kind, OutlineBlockKind.paragraph);
+        expect(ctrl.focusedBlockId, ctrl.blocks[0].id);
+
+        // Backspace from non-empty paragraph below also deletes the divider without losing text.
+        ctrl.updateBlockText(0, '---', cursorOffset: 3);
+        ctrl.updateBlockText(1, 'Keep me', cursorOffset: 7);
+        ctrl.mergeWithPreviousBlock(1);
+        expect(ctrl.blocks, hasLength(1));
+        expect(ctrl.blocks[0].text, 'Keep me');
+        expect(ctrl.focusedBlockId, ctrl.blocks[0].id);
+
+        ctrl.dispose();
+      },
+    );
+
+    testWidgets(
+      'tapping *** divider in OutlineBlockRow switches to editable TextField',
+      (tester) async {
+        final created = repo.createDocument(
+          title: 'Divider Tap',
+          kind: DocumentKind.outline,
+        );
+        final ctrl = OutlineController(
+          repository: repo,
+          meta: created.document,
+          readOnly: false,
+        );
+        await tester.runAsync(() async {
+          await ctrl.initialize();
+          ctrl.updateBlockText(0, '***', cursorOffset: 3);
+        });
+        try {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: MeowoTheme.light(),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: Scaffold(
+                body: ListenableBuilder(
+                  listenable: ctrl,
+                  builder: (context, _) => OutlineBlockRow(
+                    index: 0,
+                    block: ctrl.blocks[0],
+                    orderedNumber: 0,
+                    controller: ctrl,
+                    isFocused: ctrl.focusedBlockId == ctrl.blocks[0].id,
+                    isActiveFind: false,
+                    onWikiLinkTap: (_) {},
+                    onLinkTap: (_) {},
+                    onOpenPage: (_) {},
+                    onOpenAttachment: (_, _, _) {},
+                    onCopyFeedback: () {},
+                    onActiveControllerChanged: (_, {previous}) {},
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(find.byType(Divider), findsOneWidget);
+          expect(find.byType(TextField), findsNothing);
+
+          await tester.tap(find.byType(Divider));
+          await tester.pumpAndSettle();
+
+          expect(ctrl.blocks[0].kind, OutlineBlockKind.paragraph);
+          expect(ctrl.blocks[0].text, '***');
+          final field = tester.widget<TextField>(find.byType(TextField));
+          expect(field.controller?.text.replaceAll('\u200B', ''), '***');
+        } finally {
+          ctrl.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'live inline preview: unfocused renders 2D MathBoxWidget, focused shows live math preview pill & diagnostics',
+      (tester) async {
+        final opened = repo.createDocument(
+          title: 'Live Math Preview',
+          kind: DocumentKind.outline,
+        );
+        final ctrl = OutlineController(
+          repository: repo,
+          meta: opened.document,
+          readOnly: false,
+        );
+        await tester.runAsync(() async {
+          await ctrl.initialize();
+          ctrl.updateBlockText(
+            0,
+            r'Euler: $e^{i\pi}+1=0$ done',
+            applyInputRules: false,
+          );
+          ctrl.focusBlock(null);
+        });
+        try {
+          await tester.pumpWidget(
+            MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              theme: MeowoTheme.light(),
+              home: Scaffold(
+                body: ListenableBuilder(
+                  listenable: ctrl,
+                  builder: (context, _) => OutlineBlockRow(
+                    index: 0,
+                    block: ctrl.blocks[0],
+                    orderedNumber: 0,
+                    controller: ctrl,
+                    isFocused: ctrl.focusedBlockId == ctrl.blocks[0].id,
+                    isActiveFind: false,
+                    onWikiLinkTap: (_) {},
+                    onLinkTap: (_) {},
+                    onOpenPage: (_) {},
+                    onOpenAttachment: (_, _, _) {},
+                    onCopyFeedback: () {},
+                    onActiveControllerChanged: (_, {previous}) {},
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          // Unfocused WYSIWYG mode renders inline MathBoxWidget directly.
+          expect(find.byType(MathBoxWidget), findsOneWidget);
+
+          // Focus block & place cursor inside `$...$` -> live preview pill appears.
+          ctrl.focusBlock(ctrl.blocks[0].id, offset: 12);
+          await tester.pump();
+          await tester.pump();
+          expect(find.byType(TextField), findsOneWidget);
+          expect(find.byType(MathBoxWidget), findsOneWidget);
+
+          // Invalid LaTeX inside `$...$` shows gentle diagnostic without crashing.
+          ctrl.updateBlockText(
+            0,
+            r'Bad: $\frac{1{2}$ end',
+            cursorOffset: 12,
+            applyInputRules: false,
+          );
+          final tf = tester.widget<TextField>(find.byType(TextField));
+          (tf.controller! as OutlineTextEditingController).setLogicalText(
+            r'Bad: $\frac{1{2}$ end',
+            collapsedOffset: 12,
+          );
+          await tester.pump();
+          await tester.pump();
+          expect(find.byType(MathBoxWidget), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        } finally {
+          ctrl.dispose();
+        }
+      },
+    );
+
+    test(
+      'offset-preserving nested inline spans, smart Markdown paste, and extended input rules',
+      () async {
+        // 1. UTF-16 offset preservation across nested bold/italic/code/math/CJK
+        final tc = OutlineTextEditingController(useLeadingSentinel: true);
+        const sample = r'你好 ***粗斜体*** **加粗 *斜体* `code`** $x^2$ __下划线__';
+        tc.setLogicalValue(
+          const TextEditingValue(
+            text: sample,
+            selection: TextSelection.collapsed(offset: 6),
+            composing: TextRange(start: 0, end: 2),
+          ),
+        );
+        expect(tc.logicalText, sample);
+        expect(activeInlineMathAtCursor(sample, sample.indexOf('x^2')), 'x^2');
+        expect(activeInlineMathAtCursor(r'Price $10 or $20', 8), isNull);
+        tc.dispose();
+
+        // 2. Smart Markdown paste + single-step undo + extended input rules
+        final opened = repo.createDocument(
+          title: 'Smart Paste & Rules',
+          kind: DocumentKind.outline,
+        );
+        final ctrl = OutlineController(
+          repository: repo,
+          meta: opened.document,
+          readOnly: false,
+        );
+        try {
+          await ctrl.initialize();
+          ctrl.insertMultilineText(0, '# Title\n\n- Item A\n- Item B\n\n```dart\nfinal x = 1;\n```', 0);
+          expect(ctrl.blocks.length, 4);
+          expect(ctrl.blocks[0].kind, OutlineBlockKind.heading1);
+          expect(ctrl.blocks[1].kind, OutlineBlockKind.bulletList);
+          expect(ctrl.blocks[3].kind, OutlineBlockKind.code);
+          expect(ctrl.blocks[3].language, 'dart');
+
+          // Single undo reverts entire pasted Markdown.
+          ctrl.undo();
+          expect(ctrl.blocks.length, 1);
+
+          // Extended input rules: H5, H6, alpha list, fenced lang, nested quote.
+          ctrl.updateBlockText(0, '##### ');
+          expect(ctrl.blocks[0].kind, OutlineBlockKind.heading5);
+          ctrl.convertBlockKind(0, OutlineBlockKind.paragraph);
+          ctrl.updateBlockText(0, '###### ');
+          expect(ctrl.blocks[0].kind, OutlineBlockKind.heading6);
+          ctrl.convertBlockKind(0, OutlineBlockKind.paragraph);
+          ctrl.updateBlockText(0, '```python ');
+          expect(ctrl.blocks[0].kind, OutlineBlockKind.code);
+          expect(ctrl.blocks[0].language, 'python');
+          ctrl.convertBlockKind(0, OutlineBlockKind.paragraph);
+          ctrl.updateBlockText(0, 'a. ');
+          expect(ctrl.blocks[0].kind, OutlineBlockKind.orderedList);
+          expect(ctrl.blocks[0].listMarker, 'a');
+          ctrl.convertBlockKind(0, OutlineBlockKind.paragraph);
+          ctrl.updateBlockText(0, '>> ');
+          expect(ctrl.blocks[0].kind, OutlineBlockKind.blockquote);
+          expect(ctrl.blocks[0].quoteDepth, 2);
+        } finally {
+          ctrl.dispose();
+        }
       },
     );
   });

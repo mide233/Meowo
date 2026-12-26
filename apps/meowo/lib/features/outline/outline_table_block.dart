@@ -5,6 +5,7 @@ import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
 import 'outline_block_model.dart';
 import 'outline_controller.dart';
+import 'outline_inline_editor.dart';
 
 class OutlineTableBlockWidget extends StatelessWidget {
   const OutlineTableBlockWidget({
@@ -94,6 +95,7 @@ class OutlineTableBlockWidget extends StatelessWidget {
                           key: ValueKey('${block.id}-$r-$c'),
                           bufferVersion: bufferVersion,
                           initialValue: c < rows[r].length ? rows[r][c] : '',
+                          findQuery: findQuery,
                           isHeader: r == 0,
                           readOnly: readOnly,
                           isFindMatch: query.isNotEmpty &&
@@ -176,6 +178,7 @@ class _TableCellEditor extends StatefulWidget {
     super.key,
     required this.bufferVersion,
     required this.initialValue,
+    required this.findQuery,
     required this.isHeader,
     required this.readOnly,
     required this.isFindMatch,
@@ -192,6 +195,7 @@ class _TableCellEditor extends StatefulWidget {
 
   final int bufferVersion;
   final String initialValue;
+  final String findQuery;
   final bool isHeader;
   final bool readOnly;
   final bool isFindMatch;
@@ -210,8 +214,16 @@ class _TableCellEditor extends StatefulWidget {
 }
 
 class _TableCellEditorState extends State<_TableCellEditor> {
-  late final TextEditingController _ctrl =
-      TextEditingController(text: widget.initialValue);
+  late final OutlineTextEditingController _ctrl =
+      OutlineTextEditingController(text: widget.initialValue);
+  late final FocusNode _focusNode = FocusNode()
+    ..addListener(_onFocusChanged);
+  bool _focused = false;
+
+  void _onFocusChanged() {
+    if (!mounted) return;
+    setState(() => _focused = _focusNode.hasFocus);
+  }
 
   @override
   void didUpdateWidget(covariant _TableCellEditor oldWidget) {
@@ -230,6 +242,8 @@ class _TableCellEditorState extends State<_TableCellEditor> {
 
   @override
   void dispose() {
+    _focusNode.removeListener(_onFocusChanged);
+    _focusNode.dispose();
     _ctrl.dispose();
     super.dispose();
   }
@@ -255,14 +269,29 @@ class _TableCellEditorState extends State<_TableCellEditor> {
       child: Row(
         children: [
           Expanded(
-            child: widget.readOnly
-                ? Text(
-                    widget.initialValue,
-                    textAlign: widget.align,
-                    style: style,
+            child: (widget.readOnly || !_focused)
+                ? GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: widget.readOnly
+                        ? null
+                        : () {
+                            setState(() => _focused = true);
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              if (mounted) _focusNode.requestFocus();
+                            });
+                          },
+                    child: OutlineInlineDisplay(
+                      text: widget.readOnly ? widget.initialValue : _ctrl.text,
+                      style: style,
+                      textAlign: widget.align,
+                      allowTableBr: true,
+                      highlightQuery: widget.findQuery,
+                      isActiveFindBlock: widget.isActiveFindMatch,
+                    ),
                   )
                 : TextField(
                     controller: _ctrl,
+                    focusNode: _focusNode,
                     textAlign: widget.align,
                     style: style,
                     maxLines: null,

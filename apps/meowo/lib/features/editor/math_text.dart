@@ -5,48 +5,9 @@
 /// visual rendering pass used during rich Markdown block layout.
 library;
 
-const Map<String, String> _kLatexSymbols = {
-  // Lowercase Greek
-  'alpha': 'α', 'beta': 'β', 'gamma': 'γ', 'delta': 'δ', 'epsilon': 'ε',
-  'varepsilon': 'ε', 'zeta': 'ζ', 'eta': 'η', 'theta': 'θ', 'vartheta': 'ϑ',
-  'iota': 'ι', 'kappa': 'κ', 'lambda': 'λ', 'mu': 'μ', 'nu': 'ν', 'xi': 'ξ',
-  'pi': 'π', 'varpi': 'ϖ', 'rho': 'ρ', 'sigma': 'σ', 'varsigma': 'ς',
-  'tau': 'τ', 'upsilon': 'υ', 'phi': 'φ', 'varphi': 'φ', 'chi': 'χ',
-  'psi': 'ψ', 'omega': 'ω',
-  // Uppercase Greek
-  'Gamma': 'Γ', 'Delta': 'Δ', 'Theta': 'Θ', 'Lambda': 'Λ', 'Xi': 'Ξ',
-  'Pi': 'Π', 'Sigma': 'Σ', 'Upsilon': 'Υ', 'Phi': 'Φ', 'Psi': 'Ψ',
-  'Omega': 'Ω',
-  // Calculus & operators
-  'sum': '∑', 'prod': '∏', 'coprod': '∐', 'int': '∫', 'iint': '∬',
-  'iiint': '∭', 'oint': '∮', 'partial': '∂', 'nabla': '∇', 'infty': '∞',
-  'pm': '±', 'mp': '∓', 'times': '×', 'div': '÷', 'cdot': '·', 'ast': '∗',
-  'star': '⋆', 'circ': '∘', 'bullet': '•', 'oplus': '⊕', 'otimes': '⊗',
-  // Relations
-  'leq': '≤', 'le': '≤', 'geq': '≥', 'ge': '≥', 'neq': '≠', 'ne': '≠',
-  'approx': '≈', 'equiv': '≡', 'sim': '∼', 'simeq': '≃', 'cong': '≅',
-  'propto': '∝', 'll': '≪', 'gg': '≫', 'perp': '⊥', 'parallel': '∥',
-  // Sets & logic
-  'forall': '∀', 'exists': '∃', 'nexists': '∄', 'in': '∈', 'notin': '∉',
-  'ni': '∋', 'subset': '⊂', 'subseteq': '⊆', 'supset': '⊃', 'supseteq': '⊇',
-  'cup': '∪', 'cap': '∩', 'emptyset': '∅', 'varnothing': '∅', 'neg': '¬',
-  'lnot': '¬', 'land': '∧', 'lor': '∨', 'implies': '⇒', 'iff': '⇔',
-  'therefore': '∴', 'because': '∵',
-  // Arrows
-  'to': '→', 'rightarrow': '→', 'leftarrow': '←', 'leftrightarrow': '↔',
-  'Rightarrow': '⇒', 'Leftarrow': '⇐', 'Leftrightarrow': '⇔', 'mapsto': '↦',
-  'uparrow': '↑', 'downarrow': '↓',
-  // Misc & spacing
-  'cdots': '⋯', 'ldots': '…', 'dots': '…', 'vdots': '⋮', 'ddots': '⋱',
-  'angle': '∠', 'degree': '°', 'hbar': 'ℏ', 'ell': 'ℓ', 'Re': 'ℜ', 'Im': 'ℑ',
-  'aleph': 'ℵ', 'wp': '℘', 'quad': '  ', 'qquad': '    ',
-  // Common functions (kept clean upright)
-  'sin': 'sin', 'cos': 'cos', 'tan': 'tan', 'cot': 'cot', 'sec': 'sec',
-  'csc': 'csc', 'arcsin': 'arcsin', 'arccos': 'arccos', 'arctan': 'arctan',
-  'sinh': 'sinh', 'cosh': 'cosh', 'tanh': 'tanh', 'log': 'log', 'ln': 'ln',
-  'exp': 'exp', 'lim': 'lim', 'max': 'max', 'min': 'min', 'sup': 'sup',
-  'inf': 'inf', 'det': 'det', 'dim': 'dim', 'ker': 'ker', 'arg': 'arg',
-};
+import 'latex_symbols.dart';
+
+const Map<String, String> _kLatexSymbols = kLatexSymbols;
 
 const Map<String, String> _kSuperscripts = {
   '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶',
@@ -171,10 +132,28 @@ String renderLatexToUnicode(String latex, {int depth = 0}) {
         out.write(inner.length <= 1 ? '√$inner' : '√($inner)');
         continue;
       }
-      if (cmd == 'text' || cmd == 'mathrm' || cmd == 'mathbf' || cmd == 'mathbb') {
+      if (cmd == 'text' || cmd == 'mathrm' || cmd == 'mathbf') {
         final g = _readBraceGroup(s, i);
         i = g.nextIndex;
         out.write(g.group);
+        continue;
+      }
+      if (cmd == 'mathbb' || cmd == 'Bbb') {
+        final g = _readBraceGroup(s, i);
+        i = g.nextIndex;
+        out.write(applyMathAlphabet(g.group, kBlackboardBold));
+        continue;
+      }
+      if (cmd == 'mathcal' || cmd == 'cal' || cmd == 'mathscr') {
+        final g = _readBraceGroup(s, i);
+        i = g.nextIndex;
+        out.write(applyMathAlphabet(g.group, kCalligraphic));
+        continue;
+      }
+      if (cmd == 'mathfrak' || cmd == 'frak') {
+        final g = _readBraceGroup(s, i);
+        i = g.nextIndex;
+        out.write(applyMathAlphabet(g.group, kFraktur));
         continue;
       }
       if (cmd == 'bar' || cmd == 'overline') {

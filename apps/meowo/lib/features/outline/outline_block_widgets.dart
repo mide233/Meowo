@@ -9,6 +9,7 @@ import '../../ui/home_chrome.dart';
 import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
+import '../editor/latex_parser.dart';
 import '../editor/math_box_painter.dart';
 import 'outline_block_model.dart';
 import 'outline_code_syntax.dart';
@@ -63,6 +64,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
   late final OutlineTextEditingController _textCtrl;
   OutlineTextEditingController? _toggleBodyCtrl;
   FocusNode? _toggleBodyFocus;
+  bool _toggleBodyFocused = false;
   late final FocusNode _focusNode;
   int _lastVer = -1;
   bool _editingMath = false;
@@ -71,6 +73,11 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
     final fn = _toggleBodyFocus;
     final tc = _toggleBodyCtrl;
     if (fn == null || tc == null) return;
+    if (_toggleBodyFocused != fn.hasFocus && mounted) {
+      setState(() => _toggleBodyFocused = fn.hasFocus);
+    } else {
+      _toggleBodyFocused = fn.hasFocus;
+    }
     if (fn.hasFocus) {
       widget.onActiveControllerChanged(tc);
     } else {
@@ -222,9 +229,16 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
     if (_focusNode.hasFocus) {
       widget.onActiveControllerChanged(_textCtrl);
       widget.controller.focusBlock(widget.block.id);
-    } else if (widget.controller.focusedBlockId == widget.block.id) {
+    } else {
       widget.onActiveControllerChanged(null, previous: _textCtrl);
-      widget.controller.focusBlock(null);
+      if (widget.controller.focusedBlockId == widget.block.id) {
+        widget.controller.focusBlock(null);
+      }
+      if (!widget.controller.readOnly &&
+          !widget.controller.readMode &&
+          widget.block.kind == OutlineBlockKind.paragraph) {
+        widget.controller.commitDividerIfSyntax(widget.index);
+      }
     }
   }
 
@@ -370,7 +384,14 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
                 case 'del':
                   ctrl.deleteBlock(widget.index);
                 case 'p':
-                  ctrl.convertBlockKind(widget.index, OutlineBlockKind.paragraph);
+                  if (widget.block.kind == OutlineBlockKind.divider) {
+                    ctrl.editDividerBlock(widget.index);
+                  } else {
+                    ctrl.convertBlockKind(
+                      widget.index,
+                      OutlineBlockKind.paragraph,
+                    );
+                  }
                 case 'h1':
                   ctrl.convertBlockKind(widget.index, OutlineBlockKind.heading1);
                 case 'h2':
@@ -431,6 +452,15 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
                 PopupMenuItem(value: 'quote', child: MeowoMenuRow(icon: Icons.format_quote_rounded, label: l10n.outlineTurnInto(l10n.outlineSlashQuote))),
                 PopupMenuItem(value: 'callout', child: MeowoMenuRow(icon: Icons.info_outline_rounded, label: l10n.outlineTurnInto(l10n.outlineSlashNoticeInfo))),
                 PopupMenuItem(value: 'toggle', child: MeowoMenuRow(icon: Icons.arrow_right_rounded, label: l10n.outlineTurnInto(l10n.outlineSlashToggle))),
+              ] else if (widget.block.kind == OutlineBlockKind.divider) ...[
+                const PopupMenuDivider(),
+                PopupMenuItem(
+                  value: 'p',
+                  child: MeowoMenuRow(
+                    icon: Icons.notes_rounded,
+                    label: l10n.outlineTurnInto(l10n.outlineSlashText),
+                  ),
+                ),
               ],
               const PopupMenuDivider(),
               PopupMenuItem(
@@ -482,6 +512,13 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
       OutlineBlockKind.heading2 => base.copyWith(fontSize: 21, fontWeight: FontWeight.w700, height: 1.3),
       OutlineBlockKind.heading3 => base.copyWith(fontSize: 18, fontWeight: FontWeight.w600, height: 1.35),
       OutlineBlockKind.heading4 => base.copyWith(fontSize: 16, fontWeight: FontWeight.w600, height: 1.4),
+      OutlineBlockKind.heading5 => base.copyWith(fontSize: 14.5, fontWeight: FontWeight.w600, height: 1.45),
+      OutlineBlockKind.heading6 => base.copyWith(
+        fontSize: 13.5,
+        fontWeight: FontWeight.w600,
+        height: 1.45,
+        color: scheme.onSurfaceVariant,
+      ),
       _ => base.copyWith(fontSize: 15.5),
     };
   }
@@ -666,24 +703,88 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
         );
       },
     );
-    return Stack(
-      alignment: AlignmentDirectional.topStart,
+    final fieldWithPreview = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        if (useOverlayHint)
+        Stack(
+          alignment: AlignmentDirectional.topStart,
+          children: [
+            if (useOverlayHint)
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: _textCtrl,
+                builder: (context, _, _) {
+                  if (_textCtrl.logicalText.isNotEmpty) {
+                    return const SizedBox.shrink();
+                  }
+                  return IgnorePointer(child: Text(placeholder, style: hintStyle));
+                },
+              )
+            else
+              const SizedBox.shrink(),
+            field,
+          ],
+        ),
+        if (widget.block.isTextual)
           ValueListenableBuilder<TextEditingValue>(
             valueListenable: _textCtrl,
             builder: (context, _, _) {
-              if (_textCtrl.logicalText.isNotEmpty) {
-                return const SizedBox.shrink();
-              }
-              return IgnorePointer(child: Text(placeholder, style: hintStyle));
+              final lv = _textCtrl.logicalValue;
+              final offset = lv.selection.isValid ? lv.selection.baseOffset : -1;
+              if (offset < 0) return const SizedBox.shrink();
+              final expr = activeInlineMathAtCursor(lv.text, offset);
+              if (expr == null) return const SizedBox.shrink();
+              final diag = parseLatexWithDiagnostics(expr, displayMode: false);
+              final scheme = Theme.of(context).colorScheme;
+              return Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: MeowoSurface.insetColor(scheme),
+                      borderRadius: BorderRadius.circular(MeowoRadius.sm),
+                      border: Border.all(
+                        color: diag.hasError
+                            ? scheme.error.withValues(alpha: 0.45)
+                            : scheme.primary.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        MathBoxWidget(
+                          latex: expr,
+                          fontSize: (effectiveStyle.fontSize ?? 15.5) * 1.05,
+                          color: scheme.onSurface,
+                          displayMode: false,
+                        ),
+                        if (diag.hasError)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 3),
+                            child: Text(
+                              diag.error!.message,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: scheme.error,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
             },
-          )
-        else
-          const SizedBox.shrink(),
-        field,
+          ),
       ],
     );
+    return fieldWithPreview;
   }
 
   Widget _buildBody(BuildContext context, bool readOnly) {
@@ -706,6 +807,8 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
       case OutlineBlockKind.heading2:
       case OutlineBlockKind.heading3:
       case OutlineBlockKind.heading4:
+      case OutlineBlockKind.heading5:
+      case OutlineBlockKind.heading6:
         return _buildTextFieldOrDisplay(
           context,
           readOnly,
@@ -744,7 +847,7 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
               Padding(
                 padding: const EdgeInsets.only(top: 1, right: 8),
                 child: Text(
-                  '${widget.orderedNumber}.',
+                  formatOrderedListMarker(b, widget.orderedNumber),
                   style: textStyle.copyWith(
                     color: scheme.onSurfaceVariant,
                     fontFeatures: const [FontFeature.tabularFigures()],
@@ -790,18 +893,25 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
         );
 
       case OutlineBlockKind.blockquote:
-        return Container(
-          padding: const EdgeInsets.fromLTRB(14, 4, 8, 4),
-          decoration: BoxDecoration(
-            border: Border(
-              left: BorderSide(color: scheme.primary.withValues(alpha: 0.7), width: 3),
+        final depthPad = ((b.quoteDepth - 1).clamp(0, 4)) * 12.0;
+        return Padding(
+          padding: EdgeInsetsDirectional.only(start: depthPad),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(14, 4, 8, 4),
+            decoration: BoxDecoration(
+              border: Border(
+                left: BorderSide(
+                  color: scheme.primary.withValues(alpha: 0.7),
+                  width: 3,
+                ),
+              ),
             ),
-          ),
-          child: _buildTextFieldOrDisplay(
-            context,
-            readOnly,
-            textStyle.copyWith(color: scheme.onSurfaceVariant),
-            placeholder: l10n.outlineQuoteHint,
+            child: _buildTextFieldOrDisplay(
+              context,
+              readOnly,
+              textStyle.copyWith(color: scheme.onSurfaceVariant),
+              placeholder: l10n.outlineQuoteHint,
+            ),
           ),
         );
 
@@ -851,11 +961,24 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
         );
 
       case OutlineBlockKind.divider:
-        return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 14),
-          child: Divider(
-            height: 1,
-            color: MeowoSurface.dividerColor(scheme),
+        return MouseRegion(
+          cursor: readOnly
+              ? SystemMouseCursors.basic
+              : SystemMouseCursors.click,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: readOnly ? null : () => ctrl.editDividerBlock(widget.index),
+            child: Semantics(
+              button: !readOnly,
+              label: l10n.outlineSlashDivider,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                child: Divider(
+                  height: 1,
+                  color: MeowoSurface.dividerColor(scheme),
+                ),
+              ),
+            ),
           ),
         );
 
@@ -1001,16 +1124,29 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
             exitDuration: MeowoMotion.exitFast,
             child: Padding(
               padding: const EdgeInsetsDirectional.fromSTEB(30, 4, 6, 6),
-              child: readOnly
-                  ? OutlineInlineDisplay(
-                      text: b.secondaryText,
-                      style: style,
-                      highlightQuery: widget.controller.findOpen
-                          ? widget.controller.findQuery
-                          : '',
-                      isActiveFindBlock: widget.isActiveFind,
-                      onWikiLinkTap: widget.onWikiLinkTap,
-                      onLinkTap: widget.onLinkTap,
+              child: (readOnly || !_toggleBodyFocused)
+                  ? GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: readOnly
+                          ? null
+                          : () {
+                              _ensureToggleBodyCtrl();
+                              setState(() => _toggleBodyFocused = true);
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                if (mounted) _toggleBodyFocus?.requestFocus();
+                              });
+                            },
+                      child: OutlineInlineDisplay(
+                        text: b.secondaryText,
+                        style: style,
+                        placeholder: readOnly ? '' : l10n.outlineToggleBodyHint,
+                        highlightQuery: widget.controller.findOpen
+                            ? widget.controller.findQuery
+                            : '',
+                        isActiveFindBlock: widget.isActiveFind,
+                        onWikiLinkTap: widget.onWikiLinkTap,
+                        onLinkTap: widget.onLinkTap,
+                      ),
                     )
                   : TextField(
                       controller: _ensureToggleBodyCtrl(),
@@ -1075,6 +1211,22 @@ class _OutlineBlockRowState extends State<OutlineBlockRow> {
           ),
           if (!readOnly && _editingMath) ...[
             const SizedBox(height: 10),
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _textCtrl,
+              builder: (context, _, _) {
+                final expr = _textCtrl.logicalText.trim();
+                if (expr.isEmpty) return const SizedBox.shrink();
+                final diag = parseLatexWithDiagnostics(expr, displayMode: true);
+                if (!diag.hasError) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Text(
+                    diag.error!.message,
+                    style: TextStyle(fontSize: 11.5, color: scheme.error),
+                  ),
+                );
+              },
+            ),
             TextField(
               controller: _textCtrl,
               maxLines: null,

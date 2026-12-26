@@ -10,6 +10,7 @@ import '../editor/editor_controller.dart';
 import '../todo/embedded_task_harvester.dart' show toggleVerifiedMarkdownTaskAt;
 import 'outline_block_model.dart';
 import 'outline_markdown_codec.dart';
+import 'outline_markdown_utils.dart';
 import 'outline_templates.dart';
 
 part 'outline_controller_editing.dart';

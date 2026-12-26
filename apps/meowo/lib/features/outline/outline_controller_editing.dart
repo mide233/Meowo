@@ -1,5 +1,7 @@
 part of 'outline_controller.dart';
 
+final RegExp _kDividerSyntaxRe = RegExp(r'^\s*(?:---+|\*\*\*+|___+)\s*$');
+
 extension OutlineControllerEditing on OutlineController {
   String _outlineFindFieldText(OutlineBlock b, OutlineFindField field) {
     return switch (field) {
@@ -330,13 +332,41 @@ extension OutlineControllerEditing on OutlineController {
     if (text == '#### ') {
       return cur.copyWith(kind: OutlineBlockKind.heading4, text: '');
     }
-    if (text == '- ' || text == '* ') {
+    if (text == '##### ') {
+      return cur.copyWith(kind: OutlineBlockKind.heading5, text: '');
+    }
+    if (text == '###### ') {
+      return cur.copyWith(kind: OutlineBlockKind.heading6, text: '');
+    }
+    if (text == '- ' || text == '* ' || text == '+ ') {
       return cur.copyWith(kind: OutlineBlockKind.bulletList, text: '', indent: 0);
     }
-    if (RegExp(r'^\d+[.)] $').hasMatch(text)) {
-      return cur.copyWith(kind: OutlineBlockKind.orderedList, text: '', indent: 0);
+    final ordMatch = RegExp(r'^(\d{1,9})([.)]) $').firstMatch(text);
+    if (ordMatch != null) {
+      final start = int.tryParse(ordMatch.group(1)!) ?? 1;
+      final delim = ordMatch.group(2)!;
+      return cur.copyWith(
+        kind: OutlineBlockKind.orderedList,
+        text: '',
+        indent: 0,
+        listStart: start < 1 ? 1 : start,
+        listMarker: delim == ')' ? ')' : '',
+      );
     }
-    if (text == '[] ' || text == '[ ] ') {
+    final alphaMatch = RegExp(r'^([a-zA-Z])\. $').firstMatch(text);
+    if (alphaMatch != null) {
+      final letter = alphaMatch.group(1)!;
+      final isUpper = letter.codeUnitAt(0) >= 65 && letter.codeUnitAt(0) <= 90;
+      final start = letter.toLowerCase().codeUnitAt(0) - 96;
+      return cur.copyWith(
+        kind: OutlineBlockKind.orderedList,
+        text: '',
+        indent: 0,
+        listStart: start.clamp(1, 26),
+        listMarker: isUpper ? 'A' : 'a',
+      );
+    }
+    if (text == '[] ' || text == '[ ] ' || text == '[_] ' || text == '[-] ') {
       return cur.copyWith(
         kind: OutlineBlockKind.todoList,
         text: '',
@@ -352,34 +382,22 @@ extension OutlineControllerEditing on OutlineController {
         indent: 0,
       );
     }
-    if (text == '> ') {
-      return cur.copyWith(kind: OutlineBlockKind.blockquote, text: '');
-    }
-    if (text == ':::info ') {
+    final quoteMatch = RegExp(r'^(>{1,6}) $').firstMatch(text);
+    if (quoteMatch != null) {
       return cur.copyWith(
-        kind: OutlineBlockKind.callout,
-        calloutVariant: CalloutVariant.info,
+        kind: OutlineBlockKind.blockquote,
+        quoteDepth: quoteMatch.group(1)!.length,
         text: '',
       );
     }
-    if (text == ':::tip ') {
+    final calloutMatch = RegExp(
+      r'^:::\s*(info|tip|success|warning|warn|danger|error) $',
+      caseSensitive: false,
+    ).firstMatch(text);
+    if (calloutMatch != null) {
       return cur.copyWith(
         kind: OutlineBlockKind.callout,
-        calloutVariant: CalloutVariant.tip,
-        text: '',
-      );
-    }
-    if (text == ':::warning ') {
-      return cur.copyWith(
-        kind: OutlineBlockKind.callout,
-        calloutVariant: CalloutVariant.warning,
-        text: '',
-      );
-    }
-    if (text == ':::danger ') {
-      return cur.copyWith(
-        kind: OutlineBlockKind.callout,
-        calloutVariant: CalloutVariant.danger,
+        calloutVariant: CalloutVariant.parse(calloutMatch.group(1)),
         text: '',
       );
     }
@@ -391,11 +409,21 @@ extension OutlineControllerEditing on OutlineController {
         collapsed: false,
       );
     }
-    if (text == '``` ') {
-      return cur.copyWith(kind: OutlineBlockKind.code, language: '', text: '');
+    final codeFenceMatch = RegExp(r'^(?:```|~~~)([A-Za-z0-9_+\-#.]*) $')
+        .firstMatch(text);
+    if (codeFenceMatch != null) {
+      return cur.copyWith(
+        kind: OutlineBlockKind.code,
+        language: codeFenceMatch.group(1) ?? '',
+        text: '',
+      );
     }
-    if (text == '---' || text == '***') {
-      return cur.copyWith(kind: OutlineBlockKind.divider, text: '');
+    if (text == '---' || text == '***' || text == '___') {
+      return cur.copyWith(
+        kind: OutlineBlockKind.divider,
+        text: '',
+        dividerMarker: text,
+      );
     }
     if (text == r'$$ ') {
       return cur.copyWith(kind: OutlineBlockKind.math, text: '');
@@ -701,6 +729,11 @@ extension OutlineControllerEditing on OutlineController {
         text: '',
         secondaryText: '',
         indent: 0,
+        dividerMarker: targetKind == OutlineBlockKind.divider
+            ? (_kDividerSyntaxRe.hasMatch(cur.text)
+                ? cur.text.trim()
+                : cur.dividerMarker)
+            : cur.dividerMarker,
       );
       if (cur.kind == OutlineBlockKind.toggle && cur.secondaryText.isNotEmpty) {
         final trailing = OutlineBlock(
@@ -748,8 +781,51 @@ extension OutlineControllerEditing on OutlineController {
     _notify();
   }
 
+  void editDividerBlock(int index) {
+    if (readOnly || index < 0 || index >= _blocks.length) return;
+    final cur = _blocks[index];
+    if (cur.kind != OutlineBlockKind.divider) return;
+    _pushUndo(null);
+    final marker = _kDividerSyntaxRe.hasMatch(cur.dividerMarker)
+        ? cur.dividerMarker.trim()
+        : '---';
+    _blocks[index] = cur.copyWith(
+      kind: OutlineBlockKind.paragraph,
+      text: marker,
+      indent: 0,
+      secondaryText: '',
+    );
+    _focusedBlockId = cur.id;
+    _pendingFocusOffset = marker.length;
+    _bufferVersion++;
+    _onBlockContentChanged(headings: false);
+    _markDirty();
+    _notify();
+  }
+
+  void commitDividerIfSyntax(int index) {
+    if (readOnly || index < 0 || index >= _blocks.length) return;
+    final cur = _blocks[index];
+    if (cur.kind != OutlineBlockKind.paragraph) return;
+    if (_focusedBlockId == cur.id) return;
+    if (!_kDividerSyntaxRe.hasMatch(cur.text)) return;
+    _blocks[index] = cur.copyWith(
+      kind: OutlineBlockKind.divider,
+      text: '',
+      indent: 0,
+      secondaryText: '',
+      dividerMarker: cur.text.trim(),
+    );
+    _bufferVersion++;
+    _onBlockContentChanged(headings: false);
+    _markDirty();
+    _notify();
+  }
+
   /// Splits multi-line pasted text into separate blocks cleanly so headings,
   /// list items, and paragraphs never retain raw embedded newlines.
+  /// If the pasted text looks like Markdown (`isMarkdown`), parses it into
+  /// structured [OutlineBlock]s in a single undoable step.
   void insertMultilineText(int index, String text, int cursorOffset) {
     if (readOnly || index < 0 || index >= _blocks.length) return;
     final cur = _blocks[index];
@@ -758,6 +834,27 @@ extension OutlineControllerEditing on OutlineController {
     if (lines.length <= 1) {
       updateBlockText(index, normalized, cursorOffset: cursorOffset);
       return;
+    }
+
+    if (cur.kind == OutlineBlockKind.paragraph && isMarkdown(normalized)) {
+      final parsed = parseOutlineMarkdown(normalizePastedMarkdown(normalized));
+      if (parsed.isNotEmpty) {
+        _pushUndo(null);
+        _blocks[index] = parsed.first.copyWith(id: cur.id);
+        if (parsed.length > 1) {
+          _blocks.insertAll(index + 1, parsed.sublist(1));
+        }
+        final last = _blocks[index + parsed.length - 1];
+        _focusedBlockId = last.isTextual ? last.id : null;
+        _pendingFocusOffset = last.isTextual ? last.text.length : -1;
+        _bufferVersion++;
+        _slashTrigger = null;
+        _wikiTrigger = null;
+        _onBlockContentChanged();
+        _markDirty();
+        _notify();
+        return;
+      }
     }
     final safeCursor = cursorOffset.clamp(0, text.length);
     final beforeCursorNorm = text
@@ -861,6 +958,28 @@ extension OutlineControllerEditing on OutlineController {
     final safeOff = offset.clamp(0, text.length);
     final left = text.substring(0, safeOff);
     final right = text.substring(safeOff);
+    if (cur.kind == OutlineBlockKind.paragraph &&
+        _kDividerSyntaxRe.hasMatch(left)) {
+      _pushUndo(null);
+      _blocks[index] = cur.copyWith(
+        kind: OutlineBlockKind.divider,
+        text: '',
+        indent: 0,
+        secondaryText: '',
+        dividerMarker: left.trim(),
+      );
+      final nb = OutlineBlock(kind: OutlineBlockKind.paragraph, text: right);
+      _blocks.insert(index + 1, nb);
+      _focusedBlockId = nb.id;
+      _pendingFocusOffset = 0;
+      _bufferVersion++;
+      _slashTrigger = null;
+      _wikiTrigger = null;
+      _onBlockContentChanged();
+      _markDirty();
+      _notify();
+      return;
+    }
     final nextKind = cur.isList ? cur.kind : OutlineBlockKind.paragraph;
     final nextIndent = cur.isList ? cur.indent : 0;
 
@@ -905,6 +1024,17 @@ extension OutlineControllerEditing on OutlineController {
     }
     final prev = _blocks[index - 1];
     if (!prev.isTextual) {
+      if (prev.kind == OutlineBlockKind.divider) {
+        _pushUndo(null);
+        _blocks.removeAt(index - 1);
+        _focusedBlockId = cur.id;
+        _pendingFocusOffset = 0;
+        _bufferVersion++;
+        _onBlockContentChanged();
+        _markDirty();
+        _notify();
+        return;
+      }
       if (cur.text.isEmpty) deleteBlock(index);
       return;
     }
@@ -967,6 +1097,7 @@ extension OutlineControllerEditing on OutlineController {
         metaSize: copy.metaSize,
         imageWidth: copy.imageWidth,
         imageAlign: copy.imageAlign,
+        dividerMarker: copy.dividerMarker,
       ),
     );
     _bufferVersion++;

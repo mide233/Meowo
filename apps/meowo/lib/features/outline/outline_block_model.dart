@@ -8,6 +8,8 @@ enum OutlineBlockKind {
   heading2,
   heading3,
   heading4,
+  heading5,
+  heading6,
   bulletList,
   orderedList,
   todoList,
@@ -27,13 +29,17 @@ enum OutlineBlockKind {
       this == heading1 ||
       this == heading2 ||
       this == heading3 ||
-      this == heading4;
+      this == heading4 ||
+      this == heading5 ||
+      this == heading6;
 
   int get headingLevel => switch (this) {
     heading1 => 1,
     heading2 => 2,
     heading3 => 3,
     heading4 => 4,
+    heading5 => 5,
+    heading6 => 6,
     _ => 0,
   };
 
@@ -115,6 +121,12 @@ class OutlineBlock {
     this.metaSize = 0,
     this.imageWidth = ImageWidthPreset.medium,
     this.imageAlign = 'center',
+    this.dividerMarker = '---',
+    this.listStart = 1,
+    this.listMarker = '',
+    this.quoteDepth = 1,
+    this.imagePxWidth,
+    this.imagePxHeight,
   }) : id = id ?? IdGenerator.next();
 
   final String id;
@@ -166,6 +178,25 @@ class OutlineBlock {
   /// Alignment (`left`, `center`, `right`) for [image].
   final String imageAlign;
 
+  /// Original Markdown marker (`---`, `***`, `___`) for [divider].
+  final String dividerMarker;
+
+  /// Custom starting ordinal for [orderedList] (default `1`).
+  final int listStart;
+
+  /// Optional marker style for [orderedList]: `''`/`.`/`)` for numeric,
+  /// `'a'` for lowercase alpha (`a.`, `b.`), `'A'` for uppercase alpha.
+  final String listMarker;
+
+  /// Nesting depth (>=1) for [blockquote].
+  final int quoteDepth;
+
+  /// Optional explicit pixel width parsed from Outline `=WxH` image syntax.
+  final int? imagePxWidth;
+
+  /// Optional explicit pixel height parsed from Outline `=WxH` image syntax.
+  final int? imagePxHeight;
+
   bool get isHeading => kind.isHeading;
   int get headingLevel => kind.headingLevel;
   bool get isList => kind.isList;
@@ -203,6 +234,14 @@ class OutlineBlock {
     int? metaSize,
     ImageWidthPreset? imageWidth,
     String? imageAlign,
+    String? dividerMarker,
+    int? listStart,
+    String? listMarker,
+    int? quoteDepth,
+    int? imagePxWidth,
+    bool clearImagePxWidth = false,
+    int? imagePxHeight,
+    bool clearImagePxHeight = false,
   }) {
     return OutlineBlock(
       id: id ?? this.id,
@@ -222,6 +261,14 @@ class OutlineBlock {
       metaSize: metaSize ?? this.metaSize,
       imageWidth: imageWidth ?? this.imageWidth,
       imageAlign: imageAlign ?? this.imageAlign,
+      dividerMarker: dividerMarker ?? this.dividerMarker,
+      listStart: (listStart ?? this.listStart).clamp(1, 999999),
+      listMarker: listMarker ?? this.listMarker,
+      quoteDepth: (quoteDepth ?? this.quoteDepth).clamp(1, 6),
+      imagePxWidth: clearImagePxWidth ? null : (imagePxWidth ?? this.imagePxWidth),
+      imagePxHeight: clearImagePxHeight
+          ? null
+          : (imagePxHeight ?? this.imagePxHeight),
     );
   }
 
@@ -234,23 +281,49 @@ class OutlineBlock {
 }
 
 /// Computes the displayed 1-based ordinal for ordered-list blocks across
-/// consecutive sibling runs at the same [indent].
+/// consecutive sibling runs at the same [indent], honoring custom [listStart].
 List<int> computeOrderedListNumbers(List<OutlineBlock> blocks) {
   final numbers = List<int>.filled(blocks.length, 0);
   final counters = <int, int>{};
+  final markers = <int, String>{};
   for (var i = 0; i < blocks.length; i++) {
     final b = blocks[i];
     if (b.kind == OutlineBlockKind.orderedList) {
       counters.removeWhere((k, _) => k > b.indent);
-      final next = (counters[b.indent] ?? 0) + 1;
+      markers.removeWhere((k, _) => k > b.indent);
+      final prev = counters[b.indent];
+      final prevMarker = markers[b.indent];
+      final sameStyle = prevMarker == null || prevMarker == b.listMarker;
+      final next = (prev == null || !sameStyle) ? b.listStart : prev + 1;
       counters[b.indent] = next;
+      markers[b.indent] = b.listMarker;
       numbers[i] = next;
     } else if (!b.isList) {
       counters.clear();
+      markers.clear();
     } else {
       // Bullet or todo at a deeper indent does not reset parent ordered run.
       counters.removeWhere((k, _) => k >= b.indent);
+      markers.removeWhere((k, _) => k >= b.indent);
     }
   }
   return numbers;
+}
+
+/// Formats an ordered-list marker (`1.`, `1)`, `a.`, `A.`) for display and
+/// Markdown serialization.
+String formatOrderedListMarker(OutlineBlock block, int ordinal) {
+  final n = ordinal > 0 ? ordinal : block.listStart;
+  if (block.listMarker == 'a' || block.listMarker == 'A') {
+    final base = block.listMarker == 'A' ? 65 : 97;
+    var v = n - 1;
+    var label = '';
+    do {
+      label = String.fromCharCode(base + (v % 26)) + label;
+      v = (v ~/ 26) - 1;
+    } while (v >= 0);
+    return '$label.';
+  }
+  if (block.listMarker == ')') return '$n)';
+  return '$n.';
 }
