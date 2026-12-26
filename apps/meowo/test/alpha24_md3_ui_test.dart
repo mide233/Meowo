@@ -191,26 +191,23 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('tabs-split-toggle')));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 80));
-    final midSplitRect = tester.getRect(find.byKey(const ValueKey('meowo-split-view')));
-    expect(midSplitRect.top, greaterThanOrEqualTo(28.0));
-    expect(find.byKey(const ValueKey('split-screen-divider')), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byKey(const ValueKey('meowo-split-tabs-flight')), findsOneWidget);
     await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('meowo-split-tabs-flight')), findsNothing);
     final fullSplitRect = tester.getRect(find.byKey(const ValueKey('meowo-split-view')));
     expect(fullSplitRect.top, closeTo(76.0, 1.0));
 
     // Close split screen smoothly back to single merged 48dp top bar:
-    // the outgoing secondary document stays mounted while sliding out
-    // (must NOT flash into the empty split library picker!).
+    // outgoing secondary document stays intact behind the veil until peak swap
+    // (must NOT flash into the empty split library picker!) and tabs glide back.
     await tester.tap(find.byKey(const ValueKey('tabs-split-toggle')));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 80));
-    expect(
-      tester.getRect(find.byKey(const ValueKey('meowo-split-view'))).top,
-      greaterThanOrEqualTo(28.0),
-    );
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byKey(const ValueKey('meowo-split-tabs-flight')), findsOneWidget);
     expect(find.byKey(const ValueKey('split-library-picker-pane')), findsNothing);
     await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('meowo-split-tabs-flight')), findsNothing);
     expect(find.byKey(const ValueKey('meowo-split-view')), findsNothing);
   });
 

@@ -196,19 +196,26 @@ class _MeowoShellState extends State<MeowoShell>
       GlobalKey<EditorScreenState>();
   final GlobalKey<_HomeWorkspaceHostState> _homeHostKey =
       GlobalKey<_HomeWorkspaceHostState>();
+  final GlobalKey _shellRootKey = GlobalKey();
   final GlobalKey _libraryRootKey = GlobalKey();
   final GlobalKey _editorRootKey = GlobalKey();
   final GlobalKey _editorRepaintKey = GlobalKey();
   final GlobalKey _libraryTabsSlotKey = GlobalKey();
   final GlobalKey _editorTabsSlotKey = GlobalKey();
+  final GlobalKey _splitOuterTabsSlotKey = GlobalKey();
   late final AnimationController _shellTransitionController;
   late final AnimationController _splitResetController;
-  late final AnimationController _splitOpenController;
-  late final CurvedAnimation _splitOpenCurve;
+  late final AnimationController _splitVeilController;
   double _splitResetFrom = 0.5;
   bool _lastSplitActive = false;
   bool _lastSplitHadDoc = false;
-  bool _suppressSplitStatus = false;
+  bool _splitViewShowing = false;
+  bool _splitTargetActive = false;
+  bool _splitSwappedAtPeak = false;
+  bool _splitFlightActive = false;
+  Rect? _lastSplitOuterTabsRect;
+  Rect? _splitFlightFromRect;
+  Rect? _splitFlightToRect;
   EditorController? _closingSplitCompanion;
   late final CurvedAnimation _shellCurve;
   late final CurvedAnimation _editorFadeEnter;
@@ -309,26 +316,54 @@ class _MeowoShellState extends State<MeowoShell>
       });
     _lastSplitActive = workspace.isSplitScreen;
     _lastSplitHadDoc = workspace.activeTab != null;
-    _splitOpenController = AnimationController(
+    _splitViewShowing = workspace.isSplitScreen;
+    _splitTargetActive = workspace.isSplitScreen;
+    _splitVeilController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 240),
-      reverseDuration: const Duration(milliseconds: 200),
-      value: workspace.isSplitScreen ? 1.0 : 0.0,
-    )..addStatusListener((status) {
-        if (_suppressSplitStatus || !mounted) return;
-        if (status == AnimationStatus.dismissed) {
+      duration: const Duration(milliseconds: 220),
+    )
+      ..addListener(() {
+        if (!_splitSwappedAtPeak && _splitVeilController.value >= 0.35) {
+          _splitSwappedAtPeak = true;
+          if (!mounted) return;
           setState(() {
-            _closingSplitCompanion = null;
+            _splitViewShowing = _splitTargetActive;
+            if (!_splitViewShowing) _closingSplitCompanion = null;
           });
-        } else if (status == AnimationStatus.completed) {
-          setState(() {});
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || !_splitFlightActive) return;
+            final measuredTo = _measureRectInRoot(
+              _splitViewShowing ? _splitOuterTabsSlotKey : _editorTabsSlotKey,
+              _shellRootKey,
+            );
+            if (measuredTo != null &&
+                !measuredTo.isEmpty &&
+                measuredTo.top >= -2.0) {
+              if (_splitViewShowing) {
+                _lastSplitOuterTabsRect = measuredTo;
+              } else if (workspace.activeTab != null) {
+                _cachedEditorTabsRects[_editorTabsCacheKey(
+                  workspace.activeTab,
+                )] = measuredTo;
+              }
+              _splitFlightToRect = measuredTo;
+            }
+          });
         }
+      })
+      ..addStatusListener((status) {
+        if (status != AnimationStatus.completed || !mounted) return;
+        setState(() {
+          _splitViewShowing = _splitTargetActive;
+          _closingSplitCompanion = null;
+          _splitFlightActive = false;
+          _splitSwappedAtPeak = false;
+          if (!_tabsFlightActive) {
+            _tabsSlotVisibility.visible = true;
+          }
+        });
+        _recordSplitOuterTabsRect();
       });
-    _splitOpenCurve = CurvedAnimation(
-      parent: _splitOpenController,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInOutCubic,
-    );
     _shellTransitionController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 240),
@@ -442,8 +477,7 @@ class _MeowoShellState extends State<MeowoShell>
     _editorFadeEnter.dispose();
     _shellCurve.dispose();
     _tabsScrollOffset.dispose();
-    _splitOpenCurve.dispose();
-    _splitOpenController.dispose();
+    _splitVeilController.dispose();
     _splitResetController.dispose();
     _shellTransitionController.dispose();
     _openTempCleanupTimer?.cancel();
@@ -511,6 +545,19 @@ class _MeowoShellState extends State<MeowoShell>
         _lastLibraryTabsRect = measured;
       } else if (tab != null) {
         _cachedEditorTabsRects[_editorTabsCacheKey(tab)] = measured;
+      }
+    });
+  }
+
+  void _recordSplitOuterTabsRect() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final measured = _measureRectInRoot(
+        _splitOuterTabsSlotKey,
+        _shellRootKey,
+      );
+      if (measured != null && !measured.isEmpty && measured.top >= -2.0) {
+        _lastSplitOuterTabsRect = measured;
       }
     });
   }
@@ -715,14 +762,114 @@ class _MeowoShellState extends State<MeowoShell>
               viewportWidth >= 680 &&
               currentTab != null &&
               workspace.isSplitScreen;
+          final reducedNow = MeowoMotion.reduce(context);
+          // Capture previous secondary tab BEFORE updating _renderedSecondaryTab
+          // so exiting Split Screen keeps the real outgoing right pane visible
+          // during the fade-out phase (never flashing to the empty picker).
+          final prevRenderedSecondary = _renderedSecondaryTab;
+          if ((viewportWidth - _lastTabsViewportWidth).abs() > 1.0 ||
+              (viewportHeight - _lastTabsViewportHeight).abs() > 1.0 ||
+              (topPadding - _lastTabsTopPadding).abs() > 0.5) {
+            _lastTabsViewportWidth = viewportWidth;
+            _lastTabsViewportHeight = viewportHeight;
+            _lastTabsTopPadding = topPadding;
+            _lastLibraryTabsRect = null;
+            _lastSplitOuterTabsRect = null;
+            _cachedEditorTabsRects.clear();
+          }
+          // Drive the cohesive Zero-FBO Fade-Through Veil + Flying Tab Strip
+          // transition when toggling Split Screen while inside a document.
+          final nowInDoc = currentTab != null;
+          if (splitActive != _lastSplitActive || nowInDoc != _lastSplitHadDoc) {
+            final toggledInWorkspace =
+                _lastSplitHadDoc && nowInDoc && (splitActive != _lastSplitActive);
+            final wasSplit = _lastSplitActive;
+            _lastSplitActive = splitActive;
+            _lastSplitHadDoc = nowInDoc;
+            _splitTargetActive = splitActive;
+            if (reducedNow || !toggledInWorkspace || !useTabletShell) {
+              _splitVeilController.stop();
+              _splitVeilController.value = 0.0;
+              _splitViewShowing = splitActive;
+              _splitSwappedAtPeak = false;
+              _closingSplitCompanion = null;
+              if (_splitFlightActive) {
+                _splitFlightActive = false;
+                if (!_tabsFlightActive) _tabsSlotVisibility.visible = true;
+              }
+            } else {
+              // Entering or exiting Split Screen on tablet: keep the outgoing
+              // view intact for 0.0..0.35 while the surface veil fades to 1.0,
+              // swap layout invisibly behind the opaque veil at t == 0.35, and
+              // glide the tab strip smoothly horizontally at y == topPadding+5!
+              final measuredFrom = _measureRectInRoot(
+                wasSplit ? _splitOuterTabsSlotKey : _editorTabsSlotKey,
+                _shellRootKey,
+              );
+              final fallbackTop =
+                  topPadding +
+                  (MeowoControl.topBarHeight - MeowoControl.tabHeight) / 2.0;
+              final fallbackH = MeowoControl.tabHeight + 6.0;
+              final splitFallback = Rect.fromLTWH(
+                58.0,
+                fallbackTop,
+                (viewportWidth - 220.0).clamp(180.0, viewportWidth - 58.0),
+                fallbackH,
+              );
+              final editorFallback = Rect.fromLTWH(
+                84.0,
+                fallbackTop,
+                (viewportWidth - 360.0).clamp(180.0, viewportWidth - 84.0),
+                fallbackH,
+              );
+              if (measuredFrom != null &&
+                  !measuredFrom.isEmpty &&
+                  measuredFrom.top >= -2.0) {
+                if (wasSplit) {
+                  _lastSplitOuterTabsRect = measuredFrom;
+                } else {
+                  _cachedEditorTabsRects[_editorTabsCacheKey(currentTab)] =
+                      measuredFrom;
+                }
+              }
+              _closingSplitCompanion = !splitActive &&
+                      prevRenderedSecondary != null &&
+                      !prevRenderedSecondary.isDisposed
+                  ? prevRenderedSecondary
+                  : null;
+              _splitSwappedAtPeak = false;
+              _splitFlightFromRect =
+                  measuredFrom ?? (wasSplit ? splitFallback : editorFallback);
+              _splitFlightToRect = splitActive
+                  ? (_lastSplitOuterTabsRect ?? splitFallback)
+                  : (_cachedEditorTabsRects[_editorTabsCacheKey(currentTab)] ??
+                        editorFallback);
+              _splitFlightActive =
+                  workspace.tabs.isNotEmpty &&
+                  _splitFlightFromRect != null &&
+                  _splitFlightToRect != null &&
+                  _splitFlightFromRect!.top >= -2.0;
+              if (_splitFlightActive) {
+                _tabsSlotVisibility.visible = false;
+              }
+              _splitVeilController.duration = Duration(
+                milliseconds: splitActive ? 220 : 210,
+              );
+              _splitVeilController.forward(from: 0.0);
+            }
+          }
+          final effectiveSplitActive =
+              useTabletShell && currentTab != null
+                  ? _splitViewShowing
+                  : splitActive;
           // On tablets (>= 600dp, both portrait and landscape), merge open tabs
           // directly into the single 48dp document top bar (zero wasted vertical
           // space, unified portrait/landscape UX). Narrow phones (< 600dp) show
           // a single title bar for 1 tab and a compact outer tab bar for 2+.
           final inlineTabsInEditor =
-              currentTab != null && !splitActive && useTabletShell;
+              currentTab != null && !effectiveSplitActive && useTabletShell;
           final hideOuterTabsInNarrowReader =
-              !splitActive &&
+              !effectiveSplitActive &&
               currentTab != null &&
               currentTab.readerMode &&
               !useTabletShell &&
@@ -826,19 +973,6 @@ class _MeowoShellState extends State<MeowoShell>
           } else if (currentTab == null) {
             _lastActiveDocId = null;
           }
-          if ((viewportWidth - _lastTabsViewportWidth).abs() > 1.0 ||
-              (viewportHeight - _lastTabsViewportHeight).abs() > 1.0 ||
-              (topPadding - _lastTabsTopPadding).abs() > 0.5) {
-            _lastTabsViewportWidth = viewportWidth;
-            _lastTabsViewportHeight = viewportHeight;
-            _lastTabsTopPadding = topPadding;
-            _lastLibraryTabsRect = null;
-            _cachedEditorTabsRects.clear();
-          }
-          // Capture previous secondary tab BEFORE updating _renderedSecondaryTab
-          // so closing Split Screen preserves the real outgoing right pane
-          // throughout the reverse slide animation (never flashing to picker).
-          final prevRenderedSecondary = _renderedSecondaryTab;
           // Keep live editor controller synced while active; clear safely if
           // disposed (e.g. closing the last tab).
           if (currentTab != null) {
@@ -877,40 +1011,10 @@ class _MeowoShellState extends State<MeowoShell>
           final shellViewKey = currentTab == null
               ? 'shell-library'
               : 'shell-workspace';
-          final reducedNow = MeowoMotion.reduce(context);
-          // Drive the choreographed Split Screen open/close animation only
-          // when toggling Split while staying inside the document workspace.
-          final nowInDoc = currentTab != null;
-          if (splitActive != _lastSplitActive || nowInDoc != _lastSplitHadDoc) {
-            final toggledInWorkspace =
-                _lastSplitHadDoc && nowInDoc && (splitActive != _lastSplitActive);
-            _lastSplitActive = splitActive;
-            _lastSplitHadDoc = nowInDoc;
-            if (reducedNow || !toggledInWorkspace || !useTabletShell) {
-              _closingSplitCompanion = null;
-              _suppressSplitStatus = true;
-              _splitOpenController.value = splitActive ? 1.0 : 0.0;
-              _suppressSplitStatus = false;
-            } else if (splitActive) {
-              _closingSplitCompanion = null;
-              _splitOpenController.forward();
-            } else {
-              _closingSplitCompanion =
-                  (prevRenderedSecondary != null &&
-                          !prevRenderedSecondary.isDisposed)
-                      ? prevRenderedSecondary
-                      : null;
-              _splitOpenController.reverse();
-            }
-          }
-          final splitChromeVisible =
-              useTabletShell &&
-              currentTab != null &&
-              (splitActive || !_splitOpenController.isDismissed);
           if (_tabsFlightActive &&
-              (!useTabletShell || splitActive || workspace.tabs.isEmpty)) {
+              (!useTabletShell || effectiveSplitActive || workspace.tabs.isEmpty)) {
             _tabsFlightActive = false;
-            _tabsSlotVisibility.visible = true;
+            if (!_splitFlightActive) _tabsSlotVisibility.visible = true;
           }
           if (shellViewKey != _lastShellKey) {
             final enteringDoc = shellViewKey == 'shell-workspace';
@@ -1128,7 +1232,7 @@ class _MeowoShellState extends State<MeowoShell>
           final displayTab = currentTab ?? _renderedEditorTab;
           final rawCompanion = currentTab != null
               ? (companionTab ??
-                    (!splitActive && !_splitOpenController.isDismissed
+                    (effectiveSplitActive && !splitActive
                         ? _closingSplitCompanion
                         : null))
               : _renderedSecondaryTab;
@@ -1142,9 +1246,7 @@ class _MeowoShellState extends State<MeowoShell>
           final displaySplitActive =
               viewportWidth >= 680 &&
               displayTab != null &&
-              (workspace.isSplitScreen ||
-                  hasCompanionDoc ||
-                  (currentTab != null && !_splitOpenController.isDismissed));
+              (effectiveSplitActive || (currentTab == null && hasCompanionDoc));
 
           final useExitSnapshot =
               currentTab == null &&
@@ -1192,32 +1294,28 @@ class _MeowoShellState extends State<MeowoShell>
                       ? constraints.maxWidth
                       : viewportWidth;
 
-                  return AnimatedBuilder(
-                    animation: Listenable.merge([
-                      workspace.splitRatioNotifier,
-                      _splitOpenCurve,
-                    ]),
-                    builder: (context, _) {
-                      final splitRatio = workspace.splitRatioNotifier.value;
-                      final splitT = _splitOpenCurve.value.clamp(0.0, 1.0);
+                  return ValueListenableBuilder<double>(
+                    valueListenable: workspace.splitRatioNotifier,
+                    builder: (context, splitRatio, _) {
                       const dividerW = 14.0;
                       final usableW = math.max(0.0, totalWidth - dividerW);
                       final targetRightW =
-                          (usableW * (1.0 - splitRatio)).clamp(
-                            math.min(180.0, usableW),
-                            usableW,
-                          );
-                      final focusLineH = 2.0 * splitT;
+                          (usableW * (1.0 - splitRatio))
+                              .clamp(math.min(180.0, usableW), usableW)
+                              .toDouble();
                       final leftPane = Listener(
                         behavior: HitTestBehavior.translucent,
                         onPointerDown: (_) =>
                             workspace.setSplitFocusSecondary(false),
                         child: Column(
                           children: [
-                            Container(
-                              height: focusLineH,
-                              color: (!rightFocused && splitActive)
-                                  ? scheme.primary.withValues(alpha: splitT)
+                            AnimatedContainer(
+                              duration: MeowoMotion.reduce(context)
+                                  ? Duration.zero
+                                  : MeowoMotion.enterFast,
+                              height: 2,
+                              color: !rightFocused
+                                  ? scheme.primary
                                   : Colors.transparent,
                             ),
                             Expanded(
@@ -1276,10 +1374,13 @@ class _MeowoShellState extends State<MeowoShell>
                             workspace.setSplitFocusSecondary(true),
                         child: Column(
                           children: [
-                            Container(
-                              height: focusLineH,
-                              color: (rightFocused && splitActive)
-                                  ? scheme.primary.withValues(alpha: splitT)
+                            AnimatedContainer(
+                              duration: MeowoMotion.reduce(context)
+                                  ? Duration.zero
+                                  : MeowoMotion.enterFast,
+                              height: 2,
+                              color: rightFocused
+                                  ? scheme.primary
                                   : Colors.transparent,
                             ),
                             Expanded(
@@ -1315,30 +1416,11 @@ class _MeowoShellState extends State<MeowoShell>
                           ],
                         ),
                       );
-                      // Constant 2-child Row topology across resting (t == 1)
-                      // and opening/closing (0 < t < 1) so neither pane ever
-                      // reparents or flashes on animation start/end!
                       return Row(
                         children: [
                           Expanded(child: leftPane),
-                          ClipRect(
-                            clipBehavior: splitT >= 0.999
-                                ? Clip.none
-                                : Clip.hardEdge,
-                            child: Align(
-                              alignment: AlignmentDirectional.centerStart,
-                              widthFactor: splitT,
-                              child: SizedBox(
-                                width: targetRightW + dividerW,
-                                child: Row(
-                                  children: [
-                                    dividerWidget,
-                                    Expanded(child: rightPane),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
+                          dividerWidget,
+                          SizedBox(width: targetRightW, child: rightPane),
                         ],
                       );
                     },
@@ -1494,52 +1576,39 @@ class _MeowoShellState extends State<MeowoShell>
               }
             },
             child: Scaffold(
-              body: Column(
+              body: Stack(
+                key: _shellRootKey,
+                fit: StackFit.expand,
                 children: [
-                  if (splitChromeVisible)
-                    AnimatedBuilder(
-                      animation: _splitOpenCurve,
-                      child: buildTabsBar(
-                        inline: false,
-                        includeTopSafeArea: false,
+                  Column(
+                    children: [
+                      MeowoReveal(
+                        visible: showOuterTabsBar,
+                        enterDuration: useTabletShell
+                            ? Duration.zero
+                            : MeowoMotion.enterFast,
+                        exitDuration: useTabletShell
+                            ? Duration.zero
+                            : MeowoMotion.exitFast,
+                        slideOffset: const Offset(0, -0.35),
+                        alignment: Alignment.topCenter,
+                        child: showOuterTabsBar
+                            ? buildTabsBar(
+                                inline: false,
+                                tabsStripKey: effectiveSplitActive
+                                    ? _splitOuterTabsSlotKey
+                                    : null,
+                                tabsVisibility: effectiveSplitActive
+                                    ? _tabsSlotVisibility
+                                    : null,
+                              )
+                            : const SizedBox.shrink(),
                       ),
-                      builder: (context, child) {
-                        final splitT = _splitOpenCurve.value.clamp(0.0, 1.0);
-                        return Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            ColoredBox(
-                              color: Theme.of(context).colorScheme.surface,
-                              child: SizedBox(
-                                width: double.infinity,
-                                height: topPadding,
-                              ),
-                            ),
-                            ClipRect(
-                              child: Align(
-                                alignment: Alignment.bottomCenter,
-                                heightFactor: splitT,
-                                child: child,
-                              ),
-                            ),
-                          ],
-                        );
-                      },
-                    )
-                  else
-                    MeowoReveal(
-                      visible: showOuterTabsBar,
-                      slideOffset: const Offset(0, -0.35),
-                      alignment: Alignment.topCenter,
-                      child: showOuterTabsBar
-                          ? buildTabsBar(inline: false)
-                          : const SizedBox.shrink(),
-                    ),
-                  Expanded(
-                    child: MediaQuery.removePadding(
-                      context: context,
-                      removeTop: splitChromeVisible || showOuterTabsBar,
-                      child: Stack(
+                      Expanded(
+                        child: MediaQuery.removePadding(
+                          context: context,
+                          removeTop: showOuterTabsBar,
+                          child: Stack(
                         fit: StackFit.expand,
                         children: [
                           TickerMode(
@@ -1790,6 +1859,84 @@ class _MeowoShellState extends State<MeowoShell>
                       ),
                     ),
                   ),
+                ],
+              ),
+                  // Zero-FBO Material 3 Fade-Through veil for Split Screen
+                  // enter & exit: hides responsive breakpoint switches (760dp
+                  // floating dock / 1040dp Nav Panel / outer<->inline chrome)
+                  // seamlessly behind an opaque peak while tabs glide above!
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: AnimatedBuilder(
+                        animation: _splitVeilController,
+                        builder: (context, _) {
+                          if (!_splitVeilController.isAnimating) {
+                            return const SizedBox.shrink();
+                          }
+                          final t = _splitVeilController.value;
+                          final double alpha;
+                          if (t < 0.35) {
+                            alpha = Curves.easeInCubic.transform(
+                              (t / 0.35).clamp(0.0, 1.0),
+                            );
+                          } else {
+                            alpha =
+                                1.0 -
+                                Curves.easeOutCubic.transform(
+                                  ((t - 0.35) / 0.65).clamp(0.0, 1.0),
+                                );
+                          }
+                          final clamped = alpha.clamp(0.0, 1.0);
+                          if (clamped <= 0.002) return const SizedBox.shrink();
+                          return ColoredBox(
+                            color: pageColor.withValues(alpha: clamped),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                  if (_splitFlightActive &&
+                      _splitFlightFromRect != null &&
+                      _splitFlightToRect != null &&
+                      workspace.tabs.isNotEmpty)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: AnimatedBuilder(
+                          animation: _splitVeilController,
+                          child: RepaintBoundary(
+                            child: Material(
+                              color: Colors.transparent,
+                              child: buildTabsBar(
+                                barKey: const ValueKey('meowo-split-tabs-flight'),
+                                inline: true,
+                                showLibraryTab: false,
+                                showSplitActions: false,
+                                showSaveIndicator: false,
+                              ),
+                            ),
+                          ),
+                          builder: (context, child) {
+                            final fromRect = _splitFlightFromRect!;
+                            final toRect = _splitFlightToRect!;
+                            final t = Curves.easeOutCubic.transform(
+                              _splitVeilController.value.clamp(0.0, 1.0),
+                            );
+                            final rect = Rect.lerp(fromRect, toRect, t)!;
+                            return Stack(
+                              children: [
+                                Positioned(
+                                  left: rect.left,
+                                  top: rect.top,
+                                  width: rect.width,
+                                  height: rect.height,
+                                  child: child!,
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
