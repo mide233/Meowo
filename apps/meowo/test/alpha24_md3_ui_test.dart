@@ -199,7 +199,9 @@ void main() {
     final fullSplitRect = tester.getRect(find.byKey(const ValueKey('meowo-split-view')));
     expect(fullSplitRect.top, closeTo(76.0, 1.0));
 
-    // Close split screen smoothly back to single merged 48dp top bar.
+    // Close split screen smoothly back to single merged 48dp top bar:
+    // the outgoing secondary document stays mounted while sliding out
+    // (must NOT flash into the empty split library picker!).
     await tester.tap(find.byKey(const ValueKey('tabs-split-toggle')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 80));
@@ -207,6 +209,7 @@ void main() {
       tester.getRect(find.byKey(const ValueKey('meowo-split-view'))).top,
       greaterThanOrEqualTo(28.0),
     );
+    expect(find.byKey(const ValueKey('split-library-picker-pane')), findsNothing);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('meowo-split-view')), findsNothing);
   });

@@ -835,6 +835,10 @@ class _MeowoShellState extends State<MeowoShell>
             _lastLibraryTabsRect = null;
             _cachedEditorTabsRects.clear();
           }
+          // Capture previous secondary tab BEFORE updating _renderedSecondaryTab
+          // so closing Split Screen preserves the real outgoing right pane
+          // throughout the reverse slide animation (never flashing to picker).
+          final prevRenderedSecondary = _renderedSecondaryTab;
           // Keep live editor controller synced while active; clear safely if
           // disposed (e.g. closing the last tab).
           if (currentTab != null) {
@@ -880,7 +884,6 @@ class _MeowoShellState extends State<MeowoShell>
           if (splitActive != _lastSplitActive || nowInDoc != _lastSplitHadDoc) {
             final toggledInWorkspace =
                 _lastSplitHadDoc && nowInDoc && (splitActive != _lastSplitActive);
-            final prevSecondary = _renderedSecondaryTab;
             _lastSplitActive = splitActive;
             _lastSplitHadDoc = nowInDoc;
             if (reducedNow || !toggledInWorkspace || !useTabletShell) {
@@ -893,16 +896,13 @@ class _MeowoShellState extends State<MeowoShell>
               _splitOpenController.forward();
             } else {
               _closingSplitCompanion =
-                  (prevSecondary != null && !prevSecondary.isDisposed)
-                      ? prevSecondary
+                  (prevRenderedSecondary != null &&
+                          !prevRenderedSecondary.isDisposed)
+                      ? prevRenderedSecondary
                       : null;
               _splitOpenController.reverse();
             }
           }
-          final splitAnimating =
-              useTabletShell &&
-              currentTab != null &&
-              _splitOpenController.isAnimating;
           final splitChromeVisible =
               useTabletShell &&
               currentTab != null &&
@@ -1200,25 +1200,22 @@ class _MeowoShellState extends State<MeowoShell>
                     builder: (context, _) {
                       final splitRatio = workspace.splitRatioNotifier.value;
                       final splitT = _splitOpenCurve.value.clamp(0.0, 1.0);
-                      final isAnimatingSplit =
-                          splitAnimating ||
-                          (splitT > 0.001 && splitT < 0.999);
-                      final leftFlex = (splitRatio * 1000).round().clamp(
-                        100,
-                        900,
-                      );
-                      final rightFlex = 1000 - leftFlex;
+                      const dividerW = 14.0;
+                      final usableW = math.max(0.0, totalWidth - dividerW);
+                      final targetRightW =
+                          (usableW * (1.0 - splitRatio)).clamp(
+                            math.min(180.0, usableW),
+                            usableW,
+                          );
+                      final focusLineH = 2.0 * splitT;
                       final leftPane = Listener(
                         behavior: HitTestBehavior.translucent,
                         onPointerDown: (_) =>
                             workspace.setSplitFocusSecondary(false),
                         child: Column(
                           children: [
-                            AnimatedContainer(
-                              duration: MeowoMotion.reduce(context)
-                                  ? Duration.zero
-                                  : MeowoMotion.enterFast,
-                              height: 2,
+                            Container(
+                              height: focusLineH,
                               color: (!rightFocused && splitActive)
                                   ? scheme.primary.withValues(alpha: splitT)
                                   : Colors.transparent,
@@ -1256,7 +1253,7 @@ class _MeowoShellState extends State<MeowoShell>
                           onHorizontalDragCancel: () =>
                               workspace.setSplitRatio(workspace.splitRatio),
                           child: Container(
-                            width: 14,
+                            width: dividerW,
                             color: scheme.surfaceContainerHighest.withValues(
                               alpha: 0.72,
                             ),
@@ -1279,11 +1276,8 @@ class _MeowoShellState extends State<MeowoShell>
                             workspace.setSplitFocusSecondary(true),
                         child: Column(
                           children: [
-                            AnimatedContainer(
-                              duration: MeowoMotion.reduce(context)
-                                  ? Duration.zero
-                                  : MeowoMotion.enterFast,
-                              height: 2,
+                            Container(
+                              height: focusLineH,
                               color: (rightFocused && splitActive)
                                   ? scheme.primary.withValues(alpha: splitT)
                                   : Colors.transparent,
@@ -1321,37 +1315,30 @@ class _MeowoShellState extends State<MeowoShell>
                           ],
                         ),
                       );
-                      if (isAnimatingSplit) {
-                        const dividerW = 14.0;
-                        final targetRightW =
-                            ((totalWidth - dividerW) * (1.0 - splitRatio))
-                                .clamp(180.0, totalWidth - dividerW);
-                        return Row(
-                          children: [
-                            Expanded(child: leftPane),
-                            ClipRect(
-                              child: Align(
-                                alignment: AlignmentDirectional.centerStart,
-                                widthFactor: splitT,
-                                child: SizedBox(
-                                  width: targetRightW + dividerW,
-                                  child: Row(
-                                    children: [
-                                      dividerWidget,
-                                      Expanded(child: rightPane),
-                                    ],
-                                  ),
+                      // Constant 2-child Row topology across resting (t == 1)
+                      // and opening/closing (0 < t < 1) so neither pane ever
+                      // reparents or flashes on animation start/end!
+                      return Row(
+                        children: [
+                          Expanded(child: leftPane),
+                          ClipRect(
+                            clipBehavior: splitT >= 0.999
+                                ? Clip.none
+                                : Clip.hardEdge,
+                            child: Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              widthFactor: splitT,
+                              child: SizedBox(
+                                width: targetRightW + dividerW,
+                                child: Row(
+                                  children: [
+                                    dividerWidget,
+                                    Expanded(child: rightPane),
+                                  ],
                                 ),
                               ),
                             ),
-                          ],
-                        );
-                      }
-                      return Row(
-                        children: [
-                          Expanded(flex: leftFlex, child: leftPane),
-                          dividerWidget,
-                          Expanded(flex: rightFlex, child: rightPane),
+                          ),
                         ],
                       );
                     },
