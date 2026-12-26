@@ -2347,6 +2347,32 @@ final greeting = 'hello';
             ),
             4,
           );
+
+          // Decimal numbers, inline highlights/bold, bare URLs, autolinks, and
+          // character counts stay accurate (regression from tablet screenshot).
+          final stats = countOutlineStats(
+            parseOutlineMarkdown(
+              'ghurxr7xt8zt8zt8x58\n\n'
+              't8xr7xt8x\n\n'
+              '58d8\n\n'
+              't7x58\n\n'
+              '7r58dd d5d5f\n\n'
+              '==mark==\n\n'
+              '9.99',
+            ),
+          );
+          expect(stats.words, 8);
+          expect(stats.chars, 56);
+
+          final richStats = countOutlineStats(
+            parseOutlineMarkdown(
+              'foo**bar** 1,000.50 v1.0.27 https://github.com/outline/outline '
+              '<https://example.com/a/b> ２０２６年 \\\$100 和 \\\$200 \$\\alpha + \\beta\$',
+            ),
+          );
+          // foo**bar**(1) + 1,000.50(1) + v1.0.27(1) + url1(1) + url2(1)
+          // + ２０２６(1) + 年(1) + 100(1) + 和(1) + 200(1) + math(1) = 11
+          expect(richStats.words, 11);
         } finally {
           ctrl.dispose();
         }

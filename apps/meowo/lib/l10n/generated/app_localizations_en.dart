@@ -2794,8 +2794,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get outlinePinnedBadge => 'Pinned';
 
   @override
-  String outlineWordReadStats(int words, int minutes) {
-    return '$words words · $minutes min read';
+  String outlineWordReadStats(int words, int chars, int minutes) {
+    return '$words words · $chars chars · $minutes min read';
   }
 
   @override

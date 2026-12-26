@@ -2722,8 +2722,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get outlinePinnedBadge => '已置顶';
 
   @override
-  String outlineWordReadStats(int words, int minutes) {
-    return '$words 字 · 约 $minutes 分钟';
+  String outlineWordReadStats(int words, int chars, int minutes) {
+    return '$words 词 · $chars 字符 · 约 $minutes 分钟';
   }
 
   @override

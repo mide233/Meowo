@@ -184,10 +184,16 @@ class _OutlinePageHeaderState extends State<OutlinePageHeader> {
                   ValueListenableBuilder<int>(
                     valueListenable: ctrl.wordCountNotifier,
                     builder: (context, _, _) {
-                      final w = ctrl.wordCount;
-                      final m = w <= 0 ? 0 : (w / 260).ceil().clamp(1, 999);
+                      final stats = ctrl.textStats;
+                      final m = stats.words <= 0
+                          ? 0
+                          : (stats.words / 260).ceil().clamp(1, 999);
                       return Text(
-                        l10n.outlineWordReadStats(w, m),
+                        l10n.outlineWordReadStats(
+                          stats.words,
+                          stats.chars,
+                          m,
+                        ),
                         style: MeowoType.captionStyle(
                           scheme.onSurfaceVariant,
                           tabularFigures: true,

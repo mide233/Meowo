@@ -698,6 +698,27 @@ TEST(Outline, PersistsWordCountExcerptAndCleansIndexesOnDelete) {
   const int wc = page["wordCount"].get<int>();
   EXPECT_EQ(wc, 6);
 
+  // Decimals, checked tasks, ordered markers, inline formatting & bare URLs
+  // match Dart countOutlineWords semantics.
+  const json rich = core.call(
+      {{"op", "create_outline_page"},
+       {"documentId", doc_id},
+       {"title", "Rich Word Count"},
+       {"contentMarkdown",
+        "ghurxr7xt8zt8zt8x58\n\nt8xr7xt8x\n\n58d8\n\nt7x58\n\n"
+        "7r58dd d5d5f\n\n==mark==\n\n9.99"}});
+  EXPECT_EQ(rich["wordCount"].get<int>(), 8);
+
+  const json md_page = core.call(
+      {{"op", "create_outline_page"},
+       {"documentId", doc_id},
+       {"title", "Markdown Strip"},
+       {"contentMarkdown",
+        "- [x] Done task\n1. First item\nfoo**bar** 1,000.50 "
+        "https://github.com/outline/outline <https://example.com/a>"}});
+  // Done(1) task(1) First(1) item(1) foobar(1) 1,000.50(1) url1(1) url2(1) = 8
+  EXPECT_EQ(md_page["wordCount"].get<int>(), 8);
+
   // Metadata-only update must preserve stored wordCount & excerpt.
   const json meta_upd = core.call({{"op", "update_outline_page"},
                                    {"documentId", doc_id},

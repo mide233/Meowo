@@ -33,7 +33,16 @@ final RegExp _kCjkCharRe = RegExp(
   r'[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]',
 );
 final RegExp _kLatinWordRe = RegExp(
-  r"[A-Za-z0-9\u00C0-\u024F\u0400-\u04FF]+(?:['’_-][A-Za-z0-9\u00C0-\u024F\u0400-\u04FF]+)*",
+  r"[A-Za-z0-9\u00C0-\u024F\u0400-\u04FF\uFF10-\uFF19\uFF21-\uFF3A\uFF41-\uFF5A]+"
+  r"(?:(?:['’_-][A-Za-z0-9\u00C0-\u024F\u0400-\u04FF\uFF10-\uFF19\uFF21-\uFF3A\uFF41-\uFF5A]+)|(?:[.,][0-9\uFF10-\uFF19]+))*",
+);
+final RegExp _kAutolinkWordRe = RegExp(
+  r'<(https?://[^>\s]+|mailto:[^>\s]+)>',
+  caseSensitive: false,
+);
+final RegExp _kBareUrlWordRe = RegExp(
+  r'(?:https?://|mailto:)[^\s<>()]+',
+  caseSensitive: false,
 );
 final RegExp _kInlineImageWordRe = RegExp(
   r'!\[([^\]]*)\]\((?:[^()\s]|\([^()]*\))*(?:\s+[^)]*)?\)',
@@ -46,7 +55,19 @@ final RegExp _kHtmlTagWordRe = RegExp(r'</?[a-zA-Z][^>]*>');
 final RegExp _kLatexEnvCmdRe = RegExp(
   r'\\(?:begin|end)\{[a-zA-Z*]+\}|\\[a-zA-Z]+',
 );
-final RegExp _kInlineMathSpanRe = RegExp(r'\$\$([^$]+)\$\$|\$([^$\n]+)\$');
+final RegExp _kInlineMathSpanRe = RegExp(
+  r'(?<!\\)\$\$([^$]+)\$\$|(?<!\\)\$([^$\n]+)(?<!\\)\$',
+);
+final RegExp _kInlineCodeSpanRe = RegExp(r'(`+)([^\n`]+?)\1');
+final RegExp _kDoubleMarkerRe = RegExp(r'(\*\*|__|~~|==)(?=\S)(.+?)(?<=\S)\1');
+final RegExp _kSingleStarItalicRe = RegExp(
+  r'(?<!\*)\*(?!\s)([^*\n]+?)(?<!\s)\*(?!\*)',
+);
+final RegExp _kSingleUnderItalicRe = RegExp(
+  r'(?<![A-Za-z0-9_])_(?!\s)([^_\n]+?)(?<!\s)_(?![A-Za-z0-9_])',
+);
+final RegExp _kMarkdownEscapeRe = RegExp(r'\\([\\`*_{}\[\]()#+\-.!~=$|<>])');
+final RegExp _kNonWsCharRe = RegExp(r'[^\s\u200B]');
 
 int _indentLevel(String ws) {
   var spaces = 0;
@@ -828,25 +849,63 @@ List<OutlineHeadingAnchor> extractOutlineHeadings(List<OutlineBlock> blocks) {
   return headings;
 }
 
+typedef OutlineTextStats = ({int words, int chars});
+
+String _stripInlineFormattingForStats(String input) {
+  var s = input
+      .replaceAllMapped(_kInlineCodeSpanRe, (m) => m.group(2) ?? '')
+      .replaceAllMapped(_kMarkdownEscapeRe, (m) => m.group(1) ?? '');
+  // Unwrap nested formatting markers (e.g. ***bold italic***, ==**mark**==).
+  for (var pass = 0; pass < 3; pass++) {
+    final next = s
+        .replaceAllMapped(_kDoubleMarkerRe, (m) => m.group(2) ?? '')
+        .replaceAllMapped(_kSingleStarItalicRe, (m) => m.group(1) ?? '')
+        .replaceAllMapped(_kSingleUnderItalicRe, (m) => m.group(1) ?? '');
+    if (next == s) break;
+    s = next;
+  }
+  return s;
+}
+
 String _plainProseForWordCount(String raw) {
   if (raw.isEmpty) return '';
-  return raw
+  final stripped = raw
       .replaceAllMapped(_kInlineImageWordRe, (m) => ' ${m.group(1) ?? ''} ')
       .replaceAllMapped(_kInlineLinkWordRe, (m) => ' ${m.group(1) ?? ''} ')
       .replaceAllMapped(
         _kWikiLinkWordRe,
         (m) => ' ${m.group(2) ?? m.group(1) ?? ''} ',
       )
-      .replaceAllMapped(
-        _kInlineMathSpanRe,
-        (m) => ' ${(m.group(1) ?? m.group(2) ?? '').replaceAll(_kLatexEnvCmdRe, ' ')} ',
-      )
+      .replaceAllMapped(_kAutolinkWordRe, (m) => ' ${m.group(1) ?? ''} ')
+      .replaceAllMapped(_kInlineMathSpanRe, (m) {
+        final inner = (m.group(1) ?? m.group(2) ?? '').trim();
+        final cleaned = inner.replaceAll(_kLatexEnvCmdRe, ' ');
+        final hasWords =
+            _kCjkCharRe.hasMatch(cleaned) || _kLatinWordRe.hasMatch(cleaned);
+        if (hasWords) return ' $cleaned ';
+        return inner.isNotEmpty ? ' _math_ ' : ' ';
+      })
       .replaceAll(_kHtmlTagWordRe, ' ');
+  return _stripInlineFormattingForStats(stripped);
 }
 
-/// CJK-aware word counter that strips Markdown syntax and non-prose blocks.
-int countOutlineWords(List<OutlineBlock> blocks) {
-  var total = 0;
+int _countWordsInText(String text) {
+  if (text.isEmpty) return 0;
+  var count = 0;
+  final withoutUrls = text.replaceAllMapped(_kBareUrlWordRe, (_) {
+    count++;
+    return ' ';
+  });
+  count += _kCjkCharRe.allMatches(withoutUrls).length;
+  count += _kLatinWordRe.allMatches(withoutUrls).length;
+  return count;
+}
+
+/// Computes CJK-aware word count and Markdown-stripped non-whitespace
+/// character count for an Outline page.
+OutlineTextStats countOutlineStats(List<OutlineBlock> blocks) {
+  var totalWords = 0;
+  var totalChars = 0;
   for (final b in blocks) {
     if (b.kind.isVoid ||
         b.kind == OutlineBlockKind.attachment ||
@@ -855,17 +914,32 @@ int countOutlineWords(List<OutlineBlock> blocks) {
     }
     final raw = b.plainTextForSearch;
     if (raw.isEmpty) continue;
-    final String text;
     if (b.kind == OutlineBlockKind.code) {
-      text = raw;
-    } else if (b.kind == OutlineBlockKind.math) {
-      text = raw.replaceAll(_kLatexEnvCmdRe, ' ');
-    } else {
-      text = _plainProseForWordCount(raw);
+      totalWords += _countWordsInText(raw);
+      totalChars += _kNonWsCharRe.allMatches(raw).length;
+      continue;
     }
-    if (text.isEmpty) continue;
-    total += _kCjkCharRe.allMatches(text).length;
-    total += _kLatinWordRe.allMatches(text).length;
+    if (b.kind == OutlineBlockKind.math) {
+      final cleaned = raw.replaceAll(_kLatexEnvCmdRe, ' ');
+      final w = _countWordsInText(cleaned);
+      totalWords += (w == 0 && raw.trim().isNotEmpty) ? 1 : w;
+      final strippedChars = _kNonWsCharRe.allMatches(
+        cleaned.replaceAll(RegExp(r'[{}]'), ''),
+      ).length;
+      totalChars +=
+          strippedChars > 0 ? strippedChars : (raw.trim().isNotEmpty ? 1 : 0);
+      continue;
+    }
+    final plain = _plainProseForWordCount(raw);
+    if (plain.isEmpty) continue;
+    totalWords += _countWordsInText(plain);
+    totalChars += _kNonWsCharRe
+        .allMatches(plain.replaceAll('_math_', 'x'))
+        .length;
   }
-  return total;
+  return (words: totalWords, chars: totalChars);
 }
+
+/// CJK-aware word counter that strips Markdown syntax and non-prose blocks.
+int countOutlineWords(List<OutlineBlock> blocks) =>
+    countOutlineStats(blocks).words;

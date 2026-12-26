@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meowo/app/meowo_app.dart';
+import 'package:meowo/app/workspace_controller.dart';
 import 'package:meowo/core/models.dart';
 import 'package:meowo/features/library/library_screen.dart';
 import 'package:meowo/features/memo/memo_screen.dart';
@@ -586,6 +587,68 @@ void main() {
       expect(builtCount, lessThan(28));
       // Plain text memos bypass MarkdownBody AST parsing completely.
       expect(find.byType(MarkdownBody), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Tablet portrait grid shows Hero Spotlight for updated/opened sort, hides in list/phone/title sort, and animates >8 cards',
+    (tester) async {
+      tester.view.physicalSize = const Size(711, 1138);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final harness = (await tester.runAsync(createHarness))!;
+      addTearDown(() => tester.runAsync(harness.dispose));
+      await tester.runAsync(() async {
+        for (var i = 1; i <= 14; i++) {
+          harness.workspace.repository.createDocument(
+            title: 'Portrait Doc $i',
+            kind: DocumentKind.paged,
+          );
+        }
+        await harness.workspace.refresh();
+      });
+
+      await tester.pumpWidget(MeowoApp(workspace: harness.workspace));
+      await tester.pump();
+      // During the initial entrance wave on 711x1138 portrait tablet, cards
+      // beyond index 8 (e.g. 10+ visible cards) must also receive FadeTransition
+      // entrance animations instead of popping in statically at index >= 8.
+      final entranceFades = find.descendant(
+        of: find.byType(LibraryScreen),
+        matching: find.byType(FadeTransition),
+      );
+      expect(entranceFades.evaluate().length, greaterThan(8));
+
+      await tester.pumpAndSettle();
+
+      // Tablet portrait grid (>= 600dp) shows Hero Spotlight by default.
+      expect(find.byKey(const ValueKey('library-hero-spotlight')), findsOneWidget);
+
+      // List view hides Hero Spotlight.
+      await tester.tap(find.byKey(const ValueKey('library-view-toggle')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('library-hero-spotlight')), findsNothing);
+
+      // Back to grid restores Hero Spotlight.
+      await tester.tap(find.byKey(const ValueKey('library-view-toggle')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('library-hero-spotlight')), findsOneWidget);
+
+      // Sorting by title hides Hero Spotlight.
+      await tester.runAsync(() => harness.workspace.setSort(LibrarySort.title));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('library-hero-spotlight')), findsNothing);
+
+      // Restoring updated sort restores Hero Spotlight on tablet portrait.
+      await tester.runAsync(() => harness.workspace.setSort(LibrarySort.updated));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('library-hero-spotlight')), findsOneWidget);
+
+      // Narrow phone portrait (< 600dp) hides Hero Spotlight.
+      tester.view.physicalSize = const Size(390, 844);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('library-hero-spotlight')), findsNothing);
     },
   );
 }

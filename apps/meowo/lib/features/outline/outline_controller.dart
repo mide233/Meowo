@@ -135,7 +135,7 @@ class OutlineController extends ChangeNotifier {
   // Cached block-derived lists (invalidated on _blocks change).
   List<OutlineHeadingAnchor>? _cachedHeadings;
   List<int>? _cachedOrderedListNumbers;
-  int? _cachedWordCount;
+  OutlineTextStats? _cachedTextStats;
 
   void _invalidateTreeCaches() {
     _cachedActivePages = null;
@@ -150,7 +150,7 @@ class OutlineController extends ChangeNotifier {
   void _invalidateBlockCaches() {
     _cachedHeadings = null;
     _cachedOrderedListNumbers = null;
-    _cachedWordCount = null;
+    _cachedTextStats = null;
   }
 
   /// Invalidates block-derived caches after a content mutation and schedules
@@ -254,7 +254,12 @@ class OutlineController extends ChangeNotifier {
   List<int> get orderedListNumbers =>
       _cachedOrderedListNumbers ??= computeOrderedListNumbers(_blocks);
 
-  int get wordCount => _cachedWordCount ??= countOutlineWords(_blocks);
+  OutlineTextStats get textStats =>
+      _cachedTextStats ??= countOutlineStats(_blocks);
+
+  int get wordCount => textStats.words;
+
+  int get charCount => textStats.chars;
 
   List<OutlinePageSummary> get breadcrumbs {
     final activeId = _activePage?.id;

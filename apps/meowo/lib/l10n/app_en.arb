@@ -1120,10 +1120,13 @@
   "outlineAddCover": "Add cover",
   "outlineUntitledPage": "Untitled",
   "outlinePinnedBadge": "Pinned",
-  "outlineWordReadStats": "{words} words · {minutes} min read",
+  "outlineWordReadStats": "{words} words · {chars} chars · {minutes} min read",
   "@outlineWordReadStats": {
     "placeholders": {
       "words": {
+        "type": "int"
+      },
+      "chars": {
         "type": "int"
       },
       "minutes": {

@@ -93,9 +93,10 @@ extension _LibraryScreenActions on LibraryScreenState {
   }
 
   Widget _wrapCardEntrance({required int index, required Widget child}) {
-    // Only animate initial cards during the destination entrance window; once
-    // settled, scrolling back up past row 4 never replays fade/slide FBOs.
-    if (index >= 8) return child;
+    // Animate every initial viewport card during the destination entrance
+    // window (including tall portrait screens showing 12-18 cards at once);
+    // once settled past `_destEntranceCutoff`, scrolling never replays fades.
+    if (index >= 24) return child;
     final cutoff = _destEntranceCutoff;
     if (cutoff != null && DateTime.now().isAfter(cutoff)) return child;
     return _LibraryCardEntrance(
@@ -103,6 +104,23 @@ extension _LibraryScreenActions on LibraryScreenState {
       direction: _destDirection,
       child: child,
     );
+  }
+
+  bool _shouldShowHeroSpotlight({
+    required double availableWidth,
+    required int docCount,
+  }) {
+    final sortAllowsHero =
+        workspace.sort == LibrarySort.updated ||
+        workspace.sort == LibrarySort.opened;
+    return availableWidth >= 600 &&
+        !_listView &&
+        !_selecting &&
+        sortAllowsHero &&
+        workspace.loadedFilter == LibraryFilter.all &&
+        workspace.loadedFolderId == null &&
+        workspace.query.trim().isEmpty &&
+        docCount >= 2;
   }
 
   Widget _buildList(BuildContext context, {required bool wide}) {
@@ -155,19 +173,19 @@ extension _LibraryScreenActions on LibraryScreenState {
     } else {
       final hPad = paneHorizontalPadding(context, wide: wide);
       final docs = workspace.documents;
-      final showHero =
-          wide &&
-          !_selecting &&
-          workspace.loadedFilter == LibraryFilter.all &&
-          workspace.loadedFolderId == null &&
-          workspace.query.trim().isEmpty &&
-          docs.length >= 2;
       content = LayoutBuilder(
         key: viewKey,
         builder: (context, constraints) {
+          final availW = constraints.maxWidth - (hPad * 2);
+          final showHero =
+              wide &&
+              _shouldShowHeroSpotlight(
+                availableWidth: constraints.maxWidth,
+                docCount: docs.length,
+              );
           final delegate = _gridDelegate(
             context,
-            availableWidth: constraints.maxWidth - (hPad * 2),
+            availableWidth: availW,
           );
           if (!showHero) {
             return GridView.builder(

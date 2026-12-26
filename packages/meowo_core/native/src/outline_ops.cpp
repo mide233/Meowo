@@ -220,15 +220,95 @@ bool is_cjk_word_cp(uint32_t cp) {
          (cp >= 0xAC00u && cp <= 0xD7AFu);
 }
 
+bool is_digit_cp(uint32_t cp) {
+  return (cp >= '0' && cp <= '9') || (cp >= 0xFF10u && cp <= 0xFF19u);
+}
+
 bool is_latin_word_cp(uint32_t cp) {
   return (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') ||
          (cp >= '0' && cp <= '9') ||
          (cp >= 0x00C0u && cp <= 0x024Fu) ||
-         (cp >= 0x0400u && cp <= 0x04FFu);
+         (cp >= 0x0400u && cp <= 0x04FFu) ||
+         (cp >= 0xFF10u && cp <= 0xFF19u) ||
+         (cp >= 0xFF21u && cp <= 0xFF3Au) ||
+         (cp >= 0xFF41u && cp <= 0xFF5Au);
 }
 
 bool is_word_joiner_cp(uint32_t cp) {
   return cp == '\'' || cp == 0x2019u || cp == '_' || cp == '-';
+}
+
+bool starts_with_url_scheme_ci(std::string_view sv, size_t pos) {
+  const auto match_ci = [&](std::string_view prefix) {
+    if (pos + prefix.size() > sv.size()) return false;
+    for (size_t k = 0; k < prefix.size(); ++k) {
+      if (std::tolower(static_cast<unsigned char>(sv[pos + k])) != prefix[k]) {
+        return false;
+      }
+    }
+    return true;
+  };
+  return match_ci("https://") || match_ci("http://") || match_ci("mailto:");
+}
+
+std::string_view strip_leading_block_prefix(std::string_view line) {
+  while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) {
+    line.remove_prefix(1);
+  }
+  while (!line.empty() && line.front() == '>') {
+    line.remove_prefix(1);
+    while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) {
+      line.remove_prefix(1);
+    }
+  }
+  // ATX heading prefix (# .. ###### ).
+  if (!line.empty() && line.front() == '#') {
+    size_t h = 0;
+    while (h < line.size() && h < 6 && line[h] == '#') ++h;
+    if (h == line.size() || line[h] == ' ' || line[h] == '\t') {
+      line.remove_prefix(h);
+      while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) {
+        line.remove_prefix(1);
+      }
+      return line;
+    }
+  }
+  // Task list or bullet list (- [x] , - [ ] , - , * , + ).
+  if (line.size() >= 2 &&
+      (line[0] == '-' || line[0] == '*' || line[0] == '+') &&
+      (line[1] == ' ' || line[1] == '\t')) {
+    line.remove_prefix(2);
+    while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) {
+      line.remove_prefix(1);
+    }
+    if (line.size() >= 3 && line[0] == '[' &&
+        (line[1] == ' ' || line[1] == 'x' || line[1] == 'X') &&
+        line[2] == ']') {
+      line.remove_prefix(3);
+      while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) {
+        line.remove_prefix(1);
+      }
+    }
+    return line;
+  }
+  // Numeric ordered list (1. , 12) ) or single-letter alpha list (a. , A. ).
+  size_t d = 0;
+  while (d < line.size() && d < 9 &&
+         std::isdigit(static_cast<unsigned char>(line[d]))) {
+    ++d;
+  }
+  if (d > 0 && d + 1 < line.size() && (line[d] == '.' || line[d] == ')') &&
+      (line[d + 1] == ' ' || line[d + 1] == '\t')) {
+    line.remove_prefix(d + 2);
+    return line;
+  }
+  if (line.size() >= 3 &&
+      std::isalpha(static_cast<unsigned char>(line[0])) &&
+      line[1] == '.' && (line[2] == ' ' || line[2] == '\t')) {
+    line.remove_prefix(3);
+    return line;
+  }
+  return line;
 }
 
 std::string strip_outline_markdown_for_words(std::string_view md) {
@@ -326,7 +406,10 @@ std::string strip_outline_markdown_for_words(std::string_view md) {
       continue;
     }
 
-    // Inline strip: images/links URLs, wiki-link targets, HTML tags, LaTeX \cmds.
+    line = strip_leading_block_prefix(line);
+
+    // Inline strip: images/links URLs, wiki-link targets, autolinks, bare URLs,
+    // HTML tags, LaTeX \cmds, and inline formatting delimiters.
     for (size_t i = 0; i < line.size();) {
       if (line[i] == '[' && i + 1 < line.size() && line[i + 1] == '[') {
         const size_t close = line.find("]]", i + 2);
@@ -362,6 +445,26 @@ std::string strip_outline_markdown_for_words(std::string_view md) {
           }
         }
       }
+      if (line[i] == '<' && starts_with_url_scheme_ci(line, i + 1)) {
+        const size_t close = line.find('>', i + 1);
+        if (close != std::string_view::npos) {
+          out.append(" u ");
+          i = close + 1;
+          continue;
+        }
+      }
+      if (starts_with_url_scheme_ci(line, i)) {
+        size_t j = i;
+        while (j < line.size() &&
+               !std::isspace(static_cast<unsigned char>(line[j])) &&
+               line[j] != '<' && line[j] != '>' && line[j] != '(' &&
+               line[j] != ')') {
+          ++j;
+        }
+        out.append(" u ");
+        i = j;
+        continue;
+      }
       if (line[i] == '<' && i + 1 < line.size() &&
           (std::isalpha(static_cast<unsigned char>(line[i + 1])) ||
            line[i + 1] == '/')) {
@@ -372,21 +475,39 @@ std::string strip_outline_markdown_for_words(std::string_view md) {
           continue;
         }
       }
-      if (line[i] == '\\' && i + 1 < line.size() &&
-          std::isalpha(static_cast<unsigned char>(line[i + 1]))) {
-        ++i;
-        size_t cmd_start = i;
-        while (i < line.size() &&
-               std::isalpha(static_cast<unsigned char>(line[i]))) {
+      if (line[i] == '\\' && i + 1 < line.size()) {
+        if (std::isalpha(static_cast<unsigned char>(line[i + 1]))) {
           ++i;
+          size_t cmd_start = i;
+          while (i < line.size() &&
+                 std::isalpha(static_cast<unsigned char>(line[i]))) {
+            ++i;
+          }
+          std::string_view cmd = line.substr(cmd_start, i - cmd_start);
+          if ((cmd == "begin" || cmd == "end") && i < line.size() &&
+              line[i] == '{') {
+            const size_t close = line.find('}', i + 1);
+            if (close != std::string_view::npos) i = close + 1;
+          }
+          out.push_back(' ');
+          continue;
         }
-        std::string_view cmd = line.substr(cmd_start, i - cmd_start);
-        if ((cmd == "begin" || cmd == "end") && i < line.size() &&
-            line[i] == '{') {
-          const size_t close = line.find('}', i + 1);
-          if (close != std::string_view::npos) i = close + 1;
+        if (std::ispunct(static_cast<unsigned char>(line[i + 1]))) {
+          out.push_back(line[i + 1]);
+          i += 2;
+          continue;
         }
-        out.push_back(' ');
+      }
+      if (i + 1 < line.size() &&
+          ((line[i] == '*' && line[i + 1] == '*') ||
+           (line[i] == '~' && line[i + 1] == '~') ||
+           (line[i] == '=' && line[i + 1] == '=') ||
+           (line[i] == '_' && line[i + 1] == '_'))) {
+        i += 2;
+        continue;
+      }
+      if (line[i] == '`' || line[i] == '*') {
+        ++i;
         continue;
       }
       out.push_back(line[i++]);
@@ -416,6 +537,13 @@ int count_outline_words(std::string_view md) {
       // Only bridge within a Latin word if followed by another Latin word char.
       size_t peek = i;
       if (peek < text.size() && is_latin_word_cp(decode_utf8_cp(text, peek))) {
+        continue;
+      }
+      in_word = false;
+    } else if (in_word && (cp == '.' || cp == ',')) {
+      // Keep decimals, grouped numbers, and dotted versions (e.g. 9.99, 1,000, v1.0.27) as 1 word.
+      size_t peek = i;
+      if (peek < text.size() && is_digit_cp(decode_utf8_cp(text, peek))) {
         continue;
       }
       in_word = false;

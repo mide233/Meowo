@@ -1120,10 +1120,13 @@
   "outlineAddCover": "添加封面",
   "outlineUntitledPage": "无标题页面",
   "outlinePinnedBadge": "已置顶",
-  "outlineWordReadStats": "{words} 字 · 约 {minutes} 分钟",
+  "outlineWordReadStats": "{words} 词 · {chars} 字符 · 约 {minutes} 分钟",
   "@outlineWordReadStats": {
     "placeholders": {
       "words": {
+        "type": "int"
+      },
+      "chars": {
         "type": "int"
       },
       "minutes": {

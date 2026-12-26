@@ -169,7 +169,7 @@ class LibraryScreenState extends State<LibraryScreen> {
       _lastLoadedDestOrdinal = ordinal;
       _destDirection = 1;
       _lastListView = _listView;
-      _destEntranceCutoff = DateTime.now().add(const Duration(milliseconds: 280));
+      _destEntranceCutoff = DateTime.now().add(const Duration(milliseconds: 320));
       return;
     }
     if (key != _lastLoadedDestKey) {
@@ -177,12 +177,12 @@ class LibraryScreenState extends State<LibraryScreen> {
       _lastLoadedDestKey = key;
       _lastLoadedDestOrdinal = ordinal;
       _lastListView = _listView;
-      _destEntranceCutoff = DateTime.now().add(const Duration(milliseconds: 280));
+      _destEntranceCutoff = DateTime.now().add(const Duration(milliseconds: 320));
     } else if (_listView != _lastListView) {
       // Neutral fade-through for Grid <-> List layout swaps on the same page.
       _destDirection = 0;
       _lastListView = _listView;
-      _destEntranceCutoff = DateTime.now().add(const Duration(milliseconds: 280));
+      _destEntranceCutoff = DateTime.now().add(const Duration(milliseconds: 320));
     }
   }
 
@@ -985,6 +985,11 @@ class LibraryScreenState extends State<LibraryScreen> {
         builder: (context, constraints) {
           final availW = constraints.maxWidth - 28;
           final delegate = _gridDelegate(context, availableWidth: availW);
+          final showHero = _shouldShowHeroSpotlight(
+            availableWidth: constraints.maxWidth,
+            docCount: docs.length,
+          );
+          final gridDocs = showHero ? docs.sublist(1) : docs;
           return CustomScrollView(
             slivers: [
               ...destinationSlivers,
@@ -1013,11 +1018,25 @@ class LibraryScreenState extends State<LibraryScreen> {
                     ),
                   ),
                 )
-              else
+              else ...[
+                if (showHero)
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
+                    sliver: SliverToBoxAdapter(
+                      child: _wrapCardEntrance(
+                        index: 0,
+                        child: _buildDocumentCard(
+                          context,
+                          docs.first,
+                          heroSpotlight: true,
+                        ),
+                      ),
+                    ),
+                  ),
                 SliverPadding(
                   padding: EdgeInsets.fromLTRB(
                     14,
-                    4,
+                    showHero ? 0 : 4,
                     14,
                     28 + widget.bottomContentInset,
                   ),
@@ -1025,13 +1044,14 @@ class LibraryScreenState extends State<LibraryScreen> {
                     gridDelegate: delegate,
                     delegate: SliverChildBuilderDelegate(
                       (context, index) => _wrapCardEntrance(
-                        index: index,
-                        child: _buildDocumentCard(context, docs[index]),
+                        index: showHero ? index + 1 : index,
+                        child: _buildDocumentCard(context, gridDocs[index]),
                       ),
-                      childCount: docs.length,
+                      childCount: gridDocs.length,
                     ),
                   ),
                 ),
+              ],
             ],
           );
         },

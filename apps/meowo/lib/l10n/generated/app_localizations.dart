@@ -5201,8 +5201,8 @@ abstract class AppLocalizations {
   /// No description provided for @outlineWordReadStats.
   ///
   /// In en, this message translates to:
-  /// **'{words} words · {minutes} min read'**
-  String outlineWordReadStats(int words, int minutes);
+  /// **'{words} words · {chars} chars · {minutes} min read'**
+  String outlineWordReadStats(int words, int chars, int minutes);
 
   /// No description provided for @outlineChangeCover.
   ///

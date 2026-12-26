@@ -158,9 +158,10 @@ class _LibraryHeaderAxisSwitcher extends StatelessWidget {
   }
 }
 
-/// Tight GPU-composited micro-stagger wave for the top visible cards when a
-/// Library destination mounts (initial launch or sidebar switch). Cards past
-/// index 7 bypass this widget so scrolling stays 100% immediate.
+/// Tight GPU-composited micro-stagger wave for the initial visible cards when a
+/// Library destination mounts (initial launch or sidebar/filter switch). Cards
+/// past the entrance window or index 23 bypass this widget so scrolling stays
+/// 100% immediate.
 class _LibraryCardEntrance extends StatefulWidget {
   const _LibraryCardEntrance({
     required this.index,
@@ -198,7 +199,7 @@ class _LibraryCardEntranceState extends State<_LibraryCardEntrance>
       _controller.value = 1.0;
       return;
     }
-    final delayMs = (widget.index * 16).clamp(0, 96);
+    final delayMs = (widget.index * 12).clamp(0, 120);
     if (delayMs == 0) {
       _controller.forward();
     } else {
